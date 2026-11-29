@@ -499,7 +499,7 @@ class TestGitHubSecuritySection:
             "dependabot_security_updates": {"ok": None, "value": "unknown"},
             "secret_scanning": {"ok": True, "value": "enabled"},
             "secret_scanning_push_protection": {"ok": False, "value": "disabled"},
-            "codeql_workflow": {"ok": True, "value": ".github/workflows/codeql.yml"},
+            "codeql": {"ok": True, "value": "found in codeql.yml"},
             "code_scanning_alerts": {"ok": True, "value": "scope present"},
         }
         output = render(format_github_security_section(result, SYMBOLS))
@@ -509,6 +509,6 @@ class TestGitHubSecuritySection:
             row("Dependabot security", "[WARN]", "unknown"),
             row("Secret scanning", "[OK]", "enabled"),
             row("Secret push protection", "[ERR]", "disabled"),
-            row("CodeQL workflow", "[OK]", ".github/workflows/codeql.yml"),
+            row("CodeQL", "[OK]", "found in codeql.yml"),
             row("Code scanning alerts", "[OK]", "scope present"),
         ]

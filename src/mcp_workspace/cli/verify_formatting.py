@@ -39,7 +39,7 @@ _LABEL_MAP: dict[str, str] = {
     "dependabot_security_updates": "Dependabot security",
     "secret_scanning": "Secret scanning",
     "secret_scanning_push_protection": "Secret push protection",
-    "codeql_workflow": "CodeQL workflow",
+    "codeql": "CodeQL",
     "code_scanning_alerts": "Code scanning alerts",
     # Git section
     "git_binary": "Git binary",

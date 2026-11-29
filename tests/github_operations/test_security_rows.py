@@ -6,6 +6,7 @@ no-token outcome that ``_map_security_row`` relies on. No live calls.
 """
 
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -15,8 +16,9 @@ from mcp_workspace.cli.verify_formatting import format_github_security_section
 from mcp_workspace.github_operations import GithubException
 from mcp_workspace.github_operations._types import CheckResult
 from mcp_workspace.github_operations.security_rows import (
-    _check_codeql_workflow,
     _check_dependabot_config,
+    _combine_codeql,
+    _find_codeql_workflow,
     _map_security_row,
     github_security_rows,
 )
@@ -194,29 +196,25 @@ def _write_workflow(project_dir: Path, filename: str, content: str) -> None:
     (workflows_dir / filename).write_text(content, encoding="utf-8")
 
 
-class TestCheckCodeqlWorkflow:
-    """``_check_codeql_workflow`` scans workflow files for a CodeQL step."""
+def _step_workflow(uses: str) -> str:
+    """Return a one-job workflow whose single step uses ``uses``."""
+    return f"name: W\non: push\njobs:\n  build:\n    steps:\n      - uses: {uses}\n"
 
-    def test_no_workflows_dir_returns_false(self, tmp_path: Path) -> None:
-        result = _check_codeql_workflow(tmp_path)
 
-        assert result["ok"] is False
-        assert result["value"] == "no workflow step uses github/codeql-action"
-        assert result["severity"] == "warning"
+class TestFindCodeqlWorkflow:
+    """``_find_codeql_workflow`` returns the first workflow running a CodeQL analysis."""
 
-    def test_workflow_with_unrelated_content_returns_false(
-        self, tmp_path: Path
-    ) -> None:
+    def test_no_workflows_dir_returns_none(self, tmp_path: Path) -> None:
+        assert _find_codeql_workflow(tmp_path) is None
+
+    def test_workflow_with_unrelated_content_returns_none(self, tmp_path: Path) -> None:
         _write_workflow(
             tmp_path,
             "ci.yml",
             "name: CI\non: push\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n",
         )
 
-        result = _check_codeql_workflow(tmp_path)
-
-        assert result["ok"] is False
-        assert result["value"] == "no workflow step uses github/codeql-action"
+        assert _find_codeql_workflow(tmp_path) is None
 
     def test_codeql_step_in_non_obvious_filename(self, tmp_path: Path) -> None:
         _write_workflow(
@@ -225,10 +223,7 @@ class TestCheckCodeqlWorkflow:
             "name: Build\non: push\njobs:\n  build:\n    steps:\n      - uses: github/codeql-action/analyze@v3\n",
         )
 
-        result = _check_codeql_workflow(tmp_path)
-
-        assert result["ok"] is True
-        assert result["value"] == "found in build.yml"
+        assert _find_codeql_workflow(tmp_path) == "build.yml"
 
     def test_quoted_uses_value(self, tmp_path: Path) -> None:
         _write_workflow(
@@ -237,10 +232,7 @@ class TestCheckCodeqlWorkflow:
             'name: Build\non: push\njobs:\n  build:\n    steps:\n      - uses: "github/codeql-action/analyze@v3"\n',
         )
 
-        result = _check_codeql_workflow(tmp_path)
-
-        assert result["ok"] is True
-        assert result["value"] == "found in build.yml"
+        assert _find_codeql_workflow(tmp_path) == "build.yml"
 
     def test_commented_out_uses_not_detected(self, tmp_path: Path) -> None:
         _write_workflow(
@@ -251,9 +243,7 @@ class TestCheckCodeqlWorkflow:
             "      - uses: actions/checkout@v4\n",
         )
 
-        result = _check_codeql_workflow(tmp_path)
-
-        assert result["ok"] is False
+        assert _find_codeql_workflow(tmp_path) is None
 
     def test_uses_text_inside_run_not_detected(self, tmp_path: Path) -> None:
         _write_workflow(
@@ -264,18 +254,14 @@ class TestCheckCodeqlWorkflow:
             "          echo uses: github/codeql-action/analyze@v3\n",
         )
 
-        result = _check_codeql_workflow(tmp_path)
-
-        assert result["ok"] is False
+        assert _find_codeql_workflow(tmp_path) is None
 
     def test_invalid_yaml_workflow_skipped(self, tmp_path: Path) -> None:
         _write_workflow(tmp_path, "a.yml", "jobs: [unterminated")
         _write_workflow(tmp_path, "b.yml", "- just\n- a list\n")
         _write_workflow(tmp_path, "c.yml", "jobs:\n  x: null\n  y:\n    steps: 3\n")
 
-        result = _check_codeql_workflow(tmp_path)
-
-        assert result["ok"] is False
+        assert _find_codeql_workflow(tmp_path) is None
 
     def test_non_utf8_file_skipped_and_others_scanned(self, tmp_path: Path) -> None:
         workflows_dir = tmp_path / ".github" / "workflows"
@@ -287,10 +273,46 @@ class TestCheckCodeqlWorkflow:
             "jobs:\n  build:\n    steps:\n      - uses: github/codeql-action/analyze@v3\n",
         )
 
-        result = _check_codeql_workflow(tmp_path)
+        assert _find_codeql_workflow(tmp_path) == "b.yml"
 
-        assert result["ok"] is True
-        assert result["value"] == "found in b.yml"
+    def test_upload_sarif_only_not_detected(self, tmp_path: Path) -> None:
+        """Uploading third-party SARIF (e.g. Scorecard) is not a CodeQL analysis."""
+        _write_workflow(
+            tmp_path,
+            "scorecard.yml",
+            _step_workflow("github/codeql-action/upload-sarif@v4"),
+        )
+
+        assert _find_codeql_workflow(tmp_path) is None
+
+    def test_init_step_detected(self, tmp_path: Path) -> None:
+        _write_workflow(
+            tmp_path, "codeql.yml", _step_workflow("github/codeql-action/init@v3")
+        )
+
+        assert _find_codeql_workflow(tmp_path) == "codeql.yml"
+
+    @pytest.mark.parametrize(
+        "uses",
+        [
+            pytest.param("github/codeql-action/autobuild@v3", id="autobuild"),
+            pytest.param("github/codeql-action@v3", id="bare"),
+        ],
+    )
+    def test_other_codeql_actions_not_detected(self, uses: str, tmp_path: Path) -> None:
+        _write_workflow(tmp_path, "codeql.yml", _step_workflow(uses))
+
+        assert _find_codeql_workflow(tmp_path) is None
+
+    def test_job_level_uses_not_detected(self, tmp_path: Path) -> None:
+        """Only step-level ``uses:`` is read; a reusable-workflow call is ignored."""
+        _write_workflow(
+            tmp_path,
+            "codeql.yml",
+            "name: W\non: push\njobs:\n  x:\n    uses: github/codeql-action/analyze@v3\n",
+        )
+
+        assert _find_codeql_workflow(tmp_path) is None
 
 
 def _check(ok: bool | None, value: str, error: str | None = None) -> CheckResult:
@@ -378,6 +400,78 @@ class TestMapSecurityRow:
         assert row["value"] == "not checked"
 
 
+class TestCombineCodeql:
+    """``_combine_codeql`` merges the default-setup probe with the workflow scan."""
+
+    @pytest.mark.parametrize(
+        ("default_setup", "workflow_file", "expected_ok", "expected_value"),
+        [
+            pytest.param(
+                _check(True, "python"),
+                "codeql.yml",
+                True,
+                "default setup (python)",
+                id="default-setup-with-workflow",
+            ),
+            pytest.param(
+                _check(False, "not configured"),
+                "codeql.yml",
+                True,
+                "found in codeql.yml",
+                id="no-default-setup-with-workflow",
+            ),
+            pytest.param(
+                _check(False, "not configured"),
+                None,
+                False,
+                "no default setup and no CodeQL analyze workflow",
+                id="neither",
+            ),
+            pytest.param(
+                _check(None, "not accessible", error="HTTP 403"),
+                "codeql.yml",
+                True,
+                "found in codeql.yml",
+                id="probe-unknown-with-workflow",
+            ),
+            pytest.param(
+                _check(None, "not accessible", error="HTTP 403"),
+                None,
+                None,
+                "not accessible (HTTP 403)",
+                id="probe-unknown-no-workflow",
+            ),
+            pytest.param(
+                _check(None, "not checked", error="repository not accessible"),
+                None,
+                None,
+                "not accessible (repository not accessible)",
+                id="repo-unresolvable",
+            ),
+        ],
+    )
+    def test_combine(
+        self,
+        default_setup: CheckResult,
+        workflow_file: str | None,
+        expected_ok: bool | None,
+        expected_value: str,
+    ) -> None:
+        result = _combine_codeql(default_setup, workflow_file)
+
+        assert result["ok"] is expected_ok
+        assert result["value"] == expected_value
+        assert result["severity"] == "warning"
+
+    def test_err_row_has_no_error_key(self) -> None:
+        result = _combine_codeql(
+            _check(False, "not configured", error="stale detail"), None
+        )
+
+        assert result["ok"] is False
+        assert "error" not in result
+
+
 class TestGithubSecurityRows:
     """``github_security_rows`` assembles local and API rows in display order."""
 
@@ -390,6 +484,7 @@ class TestGithubSecurityRows:
                 "secret_scanning",
                 "secret_scanning_push_protection",
                 "code_scanning_alerts",
+                "codeql_default_setup",
             )
         }
         with patch(f"{_SECURITY_ROWS}.verify_github_security", return_value=api):
@@ -401,7 +496,7 @@ class TestGithubSecurityRows:
             "dependabot_security_updates",
             "secret_scanning",
             "secret_scanning_push_protection",
-            "codeql_workflow",
+            "codeql",
             "code_scanning_alerts",
         ]
         assert all(row["severity"] == "warning" for row in result.values())
@@ -427,12 +522,33 @@ def _line(output: str, label: str) -> str:
     return rows[0]
 
 
-def _make_repo(code_scanning_effect: BaseException | None) -> MagicMock:
+def _make_repo(
+    code_scanning_effect: BaseException | None = None,
+    default_setup: dict[str, Any] | None = None,
+    default_setup_effect: BaseException | None = None,
+) -> MagicMock:
+    """Return a mock repository whose ``requestJsonAndCheck`` dispatches by URL.
+
+    The default-setup endpoint raises ``default_setup_effect`` or returns
+    ``default_setup`` (default ``{"state": "not-configured"}``); any other URL
+    raises ``code_scanning_effect`` or returns an empty list.
+    """
+    setup_body = {"state": "not-configured"} if default_setup is None else default_setup
+
+    def _request(_verb: str, url: str, **_kwargs: Any) -> tuple[dict[str, Any], Any]:
+        if url.endswith("/code-scanning/default-setup"):
+            if default_setup_effect is not None:
+                raise default_setup_effect
+            return {}, setup_body
+        if code_scanning_effect is not None:
+            raise code_scanning_effect
+        return {}, []
+
     repo = MagicMock()
     repo.url = "https://api.github.com/repos/o/r"
     repo.requester.requestJson.return_value = (204, {}, None)
     repo.security_and_analysis = None
-    repo.requester.requestJsonAndCheck.side_effect = code_scanning_effect
+    repo.requester.requestJsonAndCheck.side_effect = _request
     return repo
 
 
@@ -471,18 +587,67 @@ class TestRealProbeCodeScanning:
         tmp_path: Path,
     ) -> None:
         """The probe's result maps to the expected marker and value."""
-        output = _render(tmp_path, _make_repo(side_effect))
+        output = _render(tmp_path, _make_repo(code_scanning_effect=side_effect))
 
         line = _line(output, "Code scanning alerts")
         assert marker in line
         assert value in line
 
 
+class TestRealProbeCodeql:
+    """The combined CodeQL row through the real default-setup probe."""
+
+    def test_default_setup_configured(self, tmp_path: Path) -> None:
+        repo = _make_repo(
+            default_setup={"state": "configured", "languages": ["python"]}
+        )
+
+        line = _line(_render(tmp_path, repo), "CodeQL")
+
+        assert "[OK]" in line
+        assert "default setup (python)" in line
+
+    def test_upload_sarif_only_is_err(self, tmp_path: Path) -> None:
+        _write_workflow(
+            tmp_path,
+            "scorecard.yml",
+            _step_workflow("github/codeql-action/upload-sarif@v4"),
+        )
+
+        line = _line(_render(tmp_path, _make_repo()), "CodeQL")
+
+        assert "[ERR]" in line
+        assert "no default setup and no CodeQL analyze workflow" in line
+
+    def test_analyze_workflow_when_probe_forbidden(self, tmp_path: Path) -> None:
+        _write_workflow(
+            tmp_path, "codeql.yml", _step_workflow("github/codeql-action/analyze@v3")
+        )
+        repo = _make_repo(
+            default_setup_effect=GithubException(403, {"message": "x"}, None)
+        )
+
+        line = _line(_render(tmp_path, repo), "CodeQL")
+
+        assert "[OK]" in line
+        assert "found in codeql.yml" in line
+
+    def test_no_workflow_when_probe_forbidden(self, tmp_path: Path) -> None:
+        repo = _make_repo(
+            default_setup_effect=GithubException(403, {"message": "x"}, None)
+        )
+
+        line = _line(_render(tmp_path, repo), "CodeQL")
+
+        assert "[WARN]" in line
+        assert "not accessible (HTTP 403)" in line
+
+
 class TestRealProbeRepoUnresolvable:
     """All API-backed rows when the repository cannot be resolved."""
 
     def test_all_api_rows_not_accessible(self, tmp_path: Path) -> None:
-        """Each of the five API-backed rows renders as not accessible."""
+        """Every API-backed row, CodeQL included, renders as not accessible."""
         output = _render(tmp_path, None)
 
         for label in (
@@ -490,6 +655,7 @@ class TestRealProbeRepoUnresolvable:
             "Dependabot security",
             "Secret scanning",
             "Secret push protection",
+            "CodeQL",
             "Code scanning alerts",
         ):
             line = _line(output, label)

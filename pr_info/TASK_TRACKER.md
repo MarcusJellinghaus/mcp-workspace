@@ -33,9 +33,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: Stricter workflow scan and combined `CodeQL` row — [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: tests first (`test_security_rows.py`, `test_verify_formatting_github.py`, `test_verify.py`), then `_CODEQL_ANALYSIS_ACTIONS`, `_find_codeql_workflow`, `_combine_codeql`, `codeql` row key, `_LABEL_MAP` label `CodeQL`, docstrings
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports; no leftover `codeql_workflow` / `"CodeQL workflow"` / `_check_codeql_workflow` / `_CODEQL_ACTION_PREFIX`) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests first (`test_security_rows.py`, `test_verify_formatting_github.py`, `test_verify.py`), then `_CODEQL_ANALYSIS_ACTIONS`, `_find_codeql_workflow`, `_combine_codeql`, `codeql` row key, `_LABEL_MAP` label `CodeQL`, docstrings
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports; no leftover `codeql_workflow` / `"CodeQL workflow"` / `_check_codeql_workflow` / `_CODEQL_ACTION_PREFIX`) — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: Docs — `verify.md` and release notes — [step_3.md](./steps/step_3.md)
 
