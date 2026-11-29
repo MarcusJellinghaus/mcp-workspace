@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Default-setup probe in `verify_github_security` — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests first (`test_security_probes.py`: key order, URL-dispatching `_make_repo`, request-shape tests by URL, `TestProbeDefaultSetup`), then `_probe_default_setup`, `codeql_default_setup` in `_SECURITY_KEYS` and return dict, docstrings
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests first (`test_security_probes.py`: key order, URL-dispatching `_make_repo`, request-shape tests by URL, `TestProbeDefaultSetup`), then `_probe_default_setup`, `codeql_default_setup` in `_SECURITY_KEYS` and return dict, docstrings
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: Stricter workflow scan and combined `CodeQL` row — [step_2.md](./steps/step_2.md)
 
