@@ -126,5 +126,6 @@ built with the existing `row()` helper.
 ## Checks
 
 Run pylint, pytest (`-n auto`), mypy and lint-imports; all must pass. Search `src/` and
-`tests/` for `codeql_workflow`, `CodeQL workflow`, `_check_codeql_workflow` and
-`_CODEQL_ACTION_PREFIX`; none may remain.
+`tests/` for `codeql_workflow`, the old row label (the string literal `"CodeQL workflow"`
+or `row("CodeQL workflow"`), `_check_codeql_workflow` and `_CODEQL_ACTION_PREFIX`; none
+may remain. Prose such as "CodeQL workflow scan" in docstrings is fine.

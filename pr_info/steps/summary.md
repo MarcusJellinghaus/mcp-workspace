@@ -23,9 +23,10 @@ for a step whose `uses:` starts with `github/codeql-action`:
    - Anything else → `ok=None`, `value="not accessible"`, `error` set to:
      the `format_rate_limit_error` message → else `HTTP <status>` for a
      `GithubException` → else `network error: <exc>` (includes a 5xx `RetryError`,
-     and a body that is not valid JSON, which PyGithub raises on). A body of the wrong
-     shape (not a dict, missing/unknown `state`, bad `languages`, empty body from a
-     non-200 status below 400) → `unexpected response`. The shape check uses
+     and an invalid-JSON body starting with `{` or `[`, which PyGithub raises on). A
+     body of the wrong shape (not a dict, missing/unknown `state`, bad `languages`,
+     empty body from a non-200 status below 400, or any other non-JSON body, which
+     PyGithub returns as `{"data": ...}`) → `unexpected response`. Both give `ok=None`. The shape check uses
      `isinstance` inside the `try`, so no exception escapes.
    - The existing `_classify_code_scanning_alerts` is **not** reused (it maps 403/404 to `ok=False`).
 3. **Stricter workflow scan** (`security_rows.py`, which stays the only `yaml` importer):
