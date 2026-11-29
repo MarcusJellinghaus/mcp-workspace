@@ -63,8 +63,20 @@ branch protection and token permissions.
 ### GITHUB SECURITY
 
 Local dependabot config and CodeQL workflow, plus the repository's Dependabot,
-secret scanning and code scanning settings. Informational: never affects the
-exit code.
+secret scanning, CodeQL default setup and code scanning settings. Informational:
+never affects the exit code.
+
+The `CodeQL` row:
+
+- `[OK]` when CodeQL default setup is configured (the row lists its languages),
+  or when a workflow step uses `github/codeql-action/init` or
+  `github/codeql-action/analyze`. `upload-sarif` and other sub-actions don't
+  count, and neither do job-level `uses:`.
+- `[ERR]` when default setup is not configured and no such step exists.
+- Reading default setup needs **Administration: Read** (fine-grained token), or
+  `repo` (`public_repo` for public repositories only) for a classic token.
+  Without that access the row falls back to the workflow scan: `[OK]` if a
+  matching step exists, otherwise `[WARN] not accessible (<reason>)`.
 
 ## Exit codes
 

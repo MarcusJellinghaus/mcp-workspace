@@ -39,9 +39,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: Docs — `verify.md` and release notes — [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation: `docs/verify.md` GITHUB SECURITY CodeQL row and permission; `docs/release-notes.md` new `#426` section at top
-- [ ] Quality checks (Markdown read back, pytest `-n auto`) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `docs/verify.md` GITHUB SECURITY CodeQL row and permission; `docs/release-notes.md` new `#426` section at top
+- [x] Quality checks (Markdown read back, pytest `-n auto`) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
