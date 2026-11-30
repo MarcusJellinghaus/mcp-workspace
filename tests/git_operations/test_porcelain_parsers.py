@@ -1,8 +1,10 @@
 """Tests for the pure porcelain ``-z`` parsers (no git, no repos)."""
 
 from mcp_workspace.git_operations.porcelain_parsers import (
+    DiffRawEntry,
     StatusEntry,
     UnmergedEntry,
+    parse_diff_raw_z,
     parse_ls_files_u_z,
     parse_ls_remote_heads,
     parse_ls_tree_z,
@@ -193,3 +195,88 @@ class TestParseLsTreeZ:
     def test_empty_output(self) -> None:
         """Empty output parses to an empty list."""
         assert not parse_ls_tree_z(b"")
+
+
+ZERO_SHA = "0" * 40
+EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+
+
+def _diff_raw(
+    src_mode: str, dst_mode: str, src_sha: str, dst_sha: str, status: str, path: str
+) -> bytes:
+    """Build one ``git diff --raw -z --no-renames --no-abbrev`` record."""
+    return (
+        f":{src_mode} {dst_mode} {src_sha} {dst_sha} {status}\0".encode()
+        + path.encode("utf-8")
+        + b"\0"
+    )
+
+
+class TestParseDiffRawZ:
+    """Tests for parse_diff_raw_z."""
+
+    def test_empty_output(self) -> None:
+        """Empty output parses to an empty list."""
+        assert not parse_diff_raw_z(b"")
+
+    def test_mode_change(self) -> None:
+        """An M entry carries both modes, the destination SHA and the path."""
+        output = _diff_raw("100644", "100755", SHA1, SHA1, "M", "x.sh")
+        assert parse_diff_raw_z(output) == [
+            DiffRawEntry("100644", "100755", SHA1, "M", "x.sh")
+        ]
+
+    def test_type_change(self) -> None:
+        """A T entry (regular file to symlink)."""
+        output = _diff_raw("100644", "120000", SHA1, SHA2, "T", "link")
+        assert parse_diff_raw_z(output) == [
+            DiffRawEntry("100644", "120000", SHA2, "T", "link")
+        ]
+
+    def test_added(self) -> None:
+        """An A entry has a zero source mode and SHA."""
+        output = _diff_raw("000000", "100755", ZERO_SHA, SHA1, "A", "new.sh")
+        assert parse_diff_raw_z(output) == [
+            DiffRawEntry("000000", "100755", SHA1, "A", "new.sh")
+        ]
+
+    def test_intent_to_add(self) -> None:
+        """An intent-to-add entry carries the empty-blob SHA."""
+        output = _diff_raw("000000", "100644", ZERO_SHA, EMPTY_BLOB, "A", "ita.txt")
+        assert parse_diff_raw_z(output) == [
+            DiffRawEntry("000000", "100644", EMPTY_BLOB, "A", "ita.txt")
+        ]
+
+    def test_deleted(self) -> None:
+        """A D entry has a zero destination mode and SHA."""
+        output = _diff_raw("100644", "000000", SHA1, ZERO_SHA, "D", "gone.txt")
+        assert parse_diff_raw_z(output) == [
+            DiffRawEntry("100644", "000000", ZERO_SHA, "D", "gone.txt")
+        ]
+
+    def test_unmerged(self) -> None:
+        """A U entry keeps a non-zero source SHA and a zero destination."""
+        output = _diff_raw("100644", "000000", SHA1, ZERO_SHA, "U", "conflict.txt")
+        assert parse_diff_raw_z(output) == [
+            DiffRawEntry("100644", "000000", ZERO_SHA, "U", "conflict.txt")
+        ]
+
+    def test_several_entries_keep_order(self) -> None:
+        """Entries keep output order."""
+        output = (
+            _diff_raw("100644", "100755", SHA1, SHA1, "M", "b.sh")
+            + _diff_raw("000000", "100644", ZERO_SHA, SHA2, "A", "a.txt")
+            + _diff_raw("100644", "000000", SHA3, ZERO_SHA, "D", "dir/c d.txt")
+        )
+        assert parse_diff_raw_z(output) == [
+            DiffRawEntry("100644", "100755", SHA1, "M", "b.sh"),
+            DiffRawEntry("000000", "100644", SHA2, "A", "a.txt"),
+            DiffRawEntry("100644", "000000", ZERO_SHA, "D", "dir/c d.txt"),
+        ]
+
+    def test_non_ascii_path(self) -> None:
+        """A non-ASCII path is decoded as UTF-8."""
+        output = _diff_raw("100644", "100755", SHA1, SHA1, "M", "dätei_日本.sh")
+        assert parse_diff_raw_z(output) == [
+            DiffRawEntry("100644", "100755", SHA1, "M", "dätei_日本.sh")
+        ]

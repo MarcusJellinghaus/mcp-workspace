@@ -39,9 +39,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: Pure parser for `git diff --raw -z` ([step_3.md](./steps/step_3.md))
 
-- [ ] Implementation (tests + production code): `DiffRawEntry`, `parse_diff_raw_z`, `TestParseDiffRawZ`
-- [ ] Quality checks (pylint, pytest, mypy, format) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `DiffRawEntry`, `parse_diff_raw_z`, `TestParseDiffRawZ`
+- [x] Quality checks (pylint, pytest, mypy, format) — fix all issues
+- [x] Commit message prepared
 
 ### Step 4: `_chunk_paths` per-item overhead ([step_4.md](./steps/step_4.md))
 
