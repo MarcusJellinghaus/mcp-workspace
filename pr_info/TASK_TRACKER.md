@@ -45,9 +45,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 4: `_chunk_paths` per-item overhead ([step_4.md](./steps/step_4.md))
 
-- [ ] Implementation (tests + production code): `overhead` parameter, overhead tests
-- [ ] Quality checks (pylint, pytest, mypy, format) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `overhead` parameter, overhead tests
+- [x] Quality checks (pylint, pytest, mypy, format) — fix all issues
+- [x] Commit message prepared
 
 ### Step 5: Trigger + temp-index route ([step_5.md](./steps/step_5.md))
 
