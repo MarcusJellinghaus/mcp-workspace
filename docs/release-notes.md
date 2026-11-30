@@ -1,5 +1,12 @@
 # Release notes
 
+## Next minor release — verify CodeQL row checks default setup (#426)
+
+- `verify` GITHUB SECURITY: the `CodeQL workflow` row is now `CodeQL`; its key in `github_security_rows` is `codeql` (was `codeql_workflow`). Same position, still seven rows.
+- `verify_github_security` returns a sixth key, `codeql_default_setup` (`GET /repos/{owner}/{repo}/code-scanning/default-setup`): `ok=True` with the languages, `ok=False` `not configured`, or `ok=None` `not accessible`.
+- The workflow scan counts only steps whose `uses:` is `github/codeql-action/init` or `github/codeql-action/analyze`; `upload-sarif` no longer counts. The default-setup check needs Administration: Read (classic token: `repo`, or `public_repo`); without it the row falls back to the workflow scan.
+- A repository whose only `codeql-action` step is `upload-sarif` (e.g. a Scorecard workflow) now shows `[ERR]` unless default setup is configured. mcp-workspace itself may be one while its default setup is off (mcp_coder#1163).
+
 ## Next minor release — mcp-workspace verify (#409)
 
 - New command `mcp-workspace verify [--project-dir DIR] [--reference-project …]... [--log-level LEVEL]`: prints FILE ACCESS (workspace, accepted and rejected references), GIT, GITHUB and GITHUB SECURITY in the `mcp-coder verify` format. Exit codes: `0` all ok; `1` a FILE ACCESS `[ERR]` row, a failed GIT/GITHUB check, or a setup error (`Error: …` on stderr); `2` usage error. GITHUB SECURITY is exit-neutral. See [verify.md](verify.md).

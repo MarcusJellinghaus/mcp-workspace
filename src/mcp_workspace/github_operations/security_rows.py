@@ -1,7 +1,8 @@
 """Rows of the GITHUB SECURITY section of ``verify``.
 
-Combines two local YAML file checks (Dependabot config, CodeQL workflow) with
-the five API-backed rows of ``verify_github_security``. The only module in
+Combines two local YAML checks (Dependabot config, CodeQL workflow scan) with
+the API-backed results of ``verify_github_security``. The CodeQL row combines
+the default-setup probe with the workflow scan. The only module in
 ``mcp_workspace`` allowed to import ``yaml`` (see .importlinter).
 """
 
@@ -13,7 +14,11 @@ import yaml
 from mcp_workspace.github_operations._security_probes import verify_github_security
 from mcp_workspace.github_operations._types import CheckResult
 
-_CODEQL_ACTION_PREFIX = "github/codeql-action"
+# Steps that run a CodeQL analysis. ``upload-sarif`` (e.g. Scorecard) and
+# ``autobuild`` alone are not one.
+_CODEQL_ANALYSIS_ACTIONS = frozenset(
+    {"github/codeql-action/init", "github/codeql-action/analyze"}
+)
 
 
 def _schedule_interval(entry: dict[str, Any]) -> Any:
@@ -25,7 +30,7 @@ def _schedule_interval(entry: dict[str, Any]) -> Any:
 
 
 def _workflow_uses_codeql(path: Path) -> bool:
-    """Return True if any job step in the workflow uses github/codeql-action.
+    """Return True if any job step uses github/codeql-action/init or /analyze.
 
     Unreadable, unparseable, or oddly shaped files count as False.
     """
@@ -42,7 +47,10 @@ def _workflow_uses_codeql(path: Path) -> bool:
             continue
         for step in steps:
             uses = step.get("uses") if isinstance(step, dict) else None
-            if isinstance(uses, str) and uses.startswith(_CODEQL_ACTION_PREFIX):
+            if (
+                isinstance(uses, str)
+                and uses.split("@", 1)[0] in _CODEQL_ANALYSIS_ACTIONS
+            ):
                 return True
     return False
 
@@ -105,17 +113,17 @@ def _check_dependabot_config(project_dir: Path) -> CheckResult:
     return CheckResult(ok=True, value=value, severity="warning")
 
 
-def _check_codeql_workflow(project_dir: Path) -> CheckResult:
-    """Scan .github/workflows/*.yml|*.yaml for a step using github/codeql-action.
+def _find_codeql_workflow(project_dir: Path) -> str | None:
+    """Scan .github/workflows/*.yml|*.yaml for a step running a CodeQL analysis.
 
     Args:
         project_dir: Path to the project directory.
 
     Returns:
-        ``CheckResult`` with ``ok=True`` when a workflow step's ``uses:``
-        value references ``github/codeql-action``, ``ok=False`` otherwise.
-        Detection is content-based, not filename-based. Always
-        ``severity="warning"``.
+        The first filename, in sorted order, with a step whose ``uses:`` is
+        ``github/codeql-action/init`` or ``github/codeql-action/analyze``
+        (any ``@ref``), or ``None``. Detection is content-based, not
+        filename-based.
     """
     workflows_dir = project_dir / ".github" / "workflows"
     if workflows_dir.is_dir():
@@ -124,14 +132,8 @@ def _check_codeql_workflow(project_dir: Path) -> CheckResult:
         )
         for filename in filenames:
             if _workflow_uses_codeql(workflows_dir / filename):
-                return CheckResult(
-                    ok=True, value=f"found in {filename}", severity="warning"
-                )
-    return CheckResult(
-        ok=False,
-        value="no workflow step uses github/codeql-action",
-        severity="warning",
-    )
+                return filename
+    return None
 
 
 # Known false positive, accepted: the mcp-workspace probe returns normally on a
@@ -165,13 +167,51 @@ def _map_security_row(key: str, row: CheckResult) -> CheckResult:
     return entry
 
 
+def _combine_codeql(
+    default_setup: CheckResult, workflow_file: str | None
+) -> CheckResult:
+    """Combine the CodeQL default-setup probe with the workflow scan into one row.
+
+    Either source being positive is enough for ``[OK]``. ``[ERR]`` needs the
+    probe to confirm default setup is off and no workflow to match. A probe
+    that could not tell (``ok=None``) with no workflow reads as not accessible.
+
+    Args:
+        default_setup: The ``codeql_default_setup`` probe result.
+        workflow_file: Filename returned by ``_find_codeql_workflow``, or ``None``.
+
+    Returns:
+        The ``codeql`` row, always ``severity="warning"``.
+    """
+    if default_setup["ok"] is True:
+        return CheckResult(
+            ok=True,
+            value=f"default setup ({default_setup['value']})",
+            severity="warning",
+        )
+    if workflow_file is not None:
+        return CheckResult(
+            ok=True, value=f"found in {workflow_file}", severity="warning"
+        )
+    if default_setup["ok"] is False:
+        return CheckResult(
+            ok=False,
+            value="no default setup and no CodeQL analyze workflow",
+            severity="warning",
+        )
+    # The formatter does not append ``error`` to ok=None rows, so the reason
+    # must end up in ``value``; _map_security_row does that.
+    return _map_security_row("codeql_default_setup", default_setup)
+
+
 def github_security_rows(project_dir: Path) -> dict[str, CheckResult]:
     """Build the seven GITHUB SECURITY rows in display order.
 
-    The five API-backed rows come from ``verify_github_security``, each mapped
-    through ``_map_security_row``; the two local rows read files under
-    ``.github/``. All rows use warning severity, so the section is
-    exit-neutral.
+    Five probe keys of ``verify_github_security`` map straight to rows
+    through ``_map_security_row``; ``codeql_default_setup`` feeds the
+    combined ``codeql`` row together with the workflow scan. The
+    ``dependabot_config`` row reads ``.github/`` locally. All rows use
+    warning severity, so the section is exit-neutral.
 
     Args:
         project_dir: Path to the project directory.
@@ -179,7 +219,7 @@ def github_security_rows(project_dir: Path) -> dict[str, CheckResult]:
     Returns:
         Dict keyed ``dependabot_config``, ``dependabot_alerts``,
         ``dependabot_security_updates``, ``secret_scanning``,
-        ``secret_scanning_push_protection``, ``codeql_workflow``,
+        ``secret_scanning_push_protection``, ``codeql``,
         ``code_scanning_alerts``, in that order.
     """
     api = verify_github_security(project_dir)
@@ -196,7 +236,9 @@ def github_security_rows(project_dir: Path) -> dict[str, CheckResult]:
             "secret_scanning_push_protection",
             api["secret_scanning_push_protection"],
         ),
-        "codeql_workflow": _check_codeql_workflow(project_dir),
+        "codeql": _combine_codeql(
+            api["codeql_default_setup"], _find_codeql_workflow(project_dir)
+        ),
         "code_scanning_alerts": _map_security_row(
             "code_scanning_alerts", api["code_scanning_alerts"]
         ),

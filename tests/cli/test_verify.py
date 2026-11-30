@@ -23,6 +23,7 @@ _SECURITY_API_KEYS = (
     "secret_scanning",
     "secret_scanning_push_protection",
     "code_scanning_alerts",
+    "codeql_default_setup",
 )
 _SECURITY_API_LABELS = (
     "Dependabot alerts",
@@ -86,7 +87,7 @@ def _section(output: str, title: str) -> list[str]:
 
 
 def _security_api(**row: Any) -> dict[str, Any]:
-    """Five API-backed security rows, each a copy of ``row``."""
+    """Every API probe result, each a copy of ``row``."""
     return {key: dict(row) for key in _SECURITY_API_KEYS}
 
 
@@ -269,7 +270,7 @@ class TestGithubSecuritySection:
             "Dependabot security",
             "Secret scanning",
             "Secret push protection",
-            "CodeQL workflow",
+            "CodeQL",
             "Code scanning alerts",
         ]
 

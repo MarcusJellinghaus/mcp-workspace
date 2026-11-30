@@ -3,9 +3,8 @@
 Companion to ``_permission_probes.py``, reusing the tri-state ``CheckResult``
 convention from mcp-workspace#301: ``ok=True|False|None``, where ``None``
 means "cannot verify", never "off". Unlike ``_permission_probes.py``, these
-five checks have a three-way split handed to us directly by the
-three GitHub API shapes involved, so this module carries no host-aware
-URL/hint machinery.
+checks take their tri-state directly from the GitHub API responses, so this
+module carries no host-aware URL/hint machinery.
 """
 
 import logging
@@ -28,6 +27,7 @@ _SECURITY_KEYS: tuple[str, ...] = (
     "secret_scanning",
     "secret_scanning_push_protection",
     "code_scanning_alerts",
+    "codeql_default_setup",
 )
 
 
@@ -124,15 +124,54 @@ def _probe_dependabot_alerts(repo: Repository) -> CheckResult:
     return _classify_vulnerability_alerts(status)
 
 
-def verify_github_security(project_dir: Path) -> dict[str, CheckResult]:
-    """Probe the five read-only GitHub repository security settings.
+def _probe_default_setup(repo: Repository) -> CheckResult:
+    """Probe CodeQL default setup via GET ``{repo.url}/code-scanning/default-setup``.
 
-    Resolves its own repository independently of ``verify_github()`` (a
-    second auth round-trip), then classifies each of the five security
-    settings using the Step 1/2 helpers.
+    ``requestJsonAndCheck`` raises for statuses >= 400 but does not return
+    the status, so a non-200 status below 400 is caught by the body-shape
+    check and reported as ``unexpected response``.
 
     Returns:
-        dict[str, CheckResult] with exactly the 5 keys in _SECURITY_KEYS
+        CheckResult with ok=True and the configured languages joined by
+        ", " (or "no languages") when default setup is configured, ok=False
+        when it is not configured, or ok=None with an error for a rate
+        limit, an HTTP error status, a network error or an unexpected body.
+    """
+    error: str
+    try:
+        _, data = repo.requester.requestJsonAndCheck(
+            "GET", f"{repo.url}/code-scanning/default-setup"
+        )
+        state = data.get("state") if isinstance(data, dict) else None
+        if state == "not-configured":
+            return CheckResult(ok=False, value="not configured", severity="warning")
+        languages = data.get("languages") if state == "configured" else None
+        if isinstance(languages, list) and all(isinstance(x, str) for x in languages):
+            return CheckResult(
+                ok=True,
+                value=", ".join(languages) or "no languages",
+                severity="warning",
+            )
+        error = "unexpected response"
+    except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+        rate_limit_msg = format_rate_limit_error(exc)
+        if rate_limit_msg is not None:
+            error = rate_limit_msg
+        elif isinstance(exc, GithubException):
+            error = f"HTTP {exc.status}"
+        else:
+            error = f"network error: {exc}"
+    return CheckResult(ok=None, value="not accessible", severity="warning", error=error)
+
+
+def verify_github_security(project_dir: Path) -> dict[str, CheckResult]:
+    """Probe the read-only GitHub repository security settings.
+
+    Resolves its own repository independently of ``verify_github()`` (a
+    second auth round-trip), then probes each security setting.
+
+    Returns:
+        dict[str, CheckResult] with exactly the keys in ``_SECURITY_KEYS``
         order. If the repository cannot be resolved, each entry is
         ok=None, value="not checked", error="repository not accessible".
     """
@@ -212,4 +251,5 @@ def verify_github_security(project_dir: Path) -> dict[str, CheckResult]:
             "Secret scanning push protection",
         ),
         "code_scanning_alerts": code_scanning,
+        "codeql_default_setup": _probe_default_setup(repo),
     }
