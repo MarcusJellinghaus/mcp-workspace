@@ -76,7 +76,7 @@ literal_paths=True)`, so the mocked tests' patch on
 | `src/mcp_workspace/git_operations/porcelain_parsers.py` | modify — `DiffRawEntry`, `parse_diff_raw_z` |
 | `src/mcp_workspace/git_operations/core.py` | modify — `_chunk_paths(overhead=)` |
 | `src/mcp_workspace/toolset/git_write.py` | modify — `git_commit` docstring |
-| `tests/git_operations/test_commit_paths.py` | modify — mocked sequences, stdout/fallback/pre-check tests |
+| `tests/git_operations/test_commit_paths.py` | modify — mocked sequences, stdout/fallback/pre-check tests, mocked failure-path tests |
 | `tests/git_operations/test_porcelain_parsers.py` | modify — `TestParseDiffRawZ` |
 | `tests/git_operations/test_staging.py` | modify — `_chunk_paths` overhead test |
 | `tests/git_operations/test_commit_paths_mode.py` | **create** — temp-index route integration tests |
@@ -90,4 +90,5 @@ literal_paths=True)`, so the mocked tests' patch on
 3. Pure parser `parse_diff_raw_z`.
 4. `_chunk_paths` per-item overhead.
 5. Trigger + temp-index route.
-6. Tool description, README, release notes.
+6. Merge / cherry-pick guard on the temp-index route.
+7. Tool description, README, release notes.

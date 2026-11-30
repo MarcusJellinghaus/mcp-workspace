@@ -14,8 +14,8 @@ Write `.scratch/test_probe.py` (`@pytest.mark.git_integration`, uses
 `run_git_raw` on a `tmp_path` repo) and run it with
 `run_pytest_check(extra_args=["-p", "no:cacheprovider", ".scratch/test_probe.py"])`:
 
-1. Unborn repo: `run_git_raw(repo, "rev_parse", "--verify", "-q", "HEAD")` → rc 1, empty stdout, empty stderr.
-2. Unborn repo: `run_git_raw(repo, "hash_object", "-t", "tree", "--stdin")` → rc 0, stdout `4b825dc642cb6eb9a060e54bf8d69288fbee4904`.
+1. Unborn repo: `run_git_raw(repo, "rev_parse", "--verify", "-q", "HEAD", literal_paths=True)` → rc 1, empty stdout, empty stderr.
+2. Unborn repo: `run_git_raw(repo, "hash_object", "-t", "tree", "--stdin", literal_paths=True)` → rc 0, stdout `4b825dc642cb6eb9a060e54bf8d69288fbee4904`.
 3. Repo with a commit: `run_git_raw(repo, "diff", "--quiet", "--no-ext-diff", "--ignore-submodules=dirty", "HEAD", "--", "ghost.txt", literal_paths=True)` → rc 0; same for `":(glob)*.txt"`.
 
 If any result differs, write one line to `pr_info/.blocked.txt` naming the
@@ -52,9 +52,9 @@ In `commit_paths`, after the untracked-path check:
 ## ALGORITHM
 
 ```
-rc, out, err = run_git_raw(repo, "rev_parse", "--verify", "-q", "HEAD")
+rc, out, err = run_git_raw(repo, "rev_parse", "--verify", "-q", "HEAD", literal_paths=True)
 if rc == 0: base, unborn = "HEAD", False
-elif rc == 1 and not out.strip() and not err.strip(): rc2, tree, err2 = run_git_raw(repo, "hash_object", "-t", "tree", "--stdin"); fail on rc2 != 0; base, unborn = tree, True
+elif rc == 1 and not out.strip() and not err.strip(): rc2, tree, err2 = run_git_raw(repo, "hash_object", "-t", "tree", "--stdin", literal_paths=True); fail on rc2 != 0; base, unborn = tree, True
 else: return _commit_failure(f"git rev-parse failed: {err.strip()}", "commit_failed", rc, err)
 rc, _, err = run_git_raw(repo, "diff", "--quiet", "--no-ext-diff", "--ignore-submodules=dirty", base, "--", *rel_paths, literal_paths=True)
 if (failure := _change_check(rc, err)) is not None: return failure

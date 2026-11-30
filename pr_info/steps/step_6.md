@@ -1,40 +1,55 @@
-# Step 6 — Tool description, README, release notes
+# Step 6 — Merge / cherry-pick guard on the temp-index route
 
 ## LLM prompt
 
 > Read `pr_info/steps/summary.md`, then implement `pr_info/steps/step_6.md` only.
-> Documentation only; no behaviour change. Run `run_pylint_check`,
-> `run_pytest_check` (`extra_args=["-n", "auto"]`) and `run_mypy_check`; all
-> must pass. Run `run_format_code`. One commit for this step.
+> Step 5 is done (`_needs_temp_index`, `_commit_via_temp_index`,
+> `tests/git_operations/test_commit_paths_mode.py`). TDD: write the tests
+> first, then the code. Run `run_pylint_check`, `run_pytest_check`
+> (`extra_args=["-n", "auto"]`) and `run_mypy_check`; all must pass. Run
+> `run_format_code`. One commit for this step.
 
 ## WHERE
 
-- `src/mcp_workspace/toolset/git_write.py` — `git_commit` docstring (not the `paths` field description)
-- `README.md` — `git_commit` row (line ~375)
-- `docs/release-notes.md` — new entry at the top
+- `src/mcp_workspace/git_operations/commits.py`
+- `tests/git_operations/test_commit_paths_mode.py`
 
 ## WHAT
 
-1. `git_commit` docstring: add one sentence after the first paragraph, e.g.
-   "A staged mode change on a given path (e.g. `+x`) is committed; set it with
-   `git add --chmod=+x <file>`." Do **not** claim the command is approved or
-   permitted — the description ships to every consumer repo.
-2. README row: `Commits the given paths or all changes; a staged mode change, e.g. `+x`, is kept; no amend, no hook bypass (modifies the repository)`.
-3. Release notes, inserted above the current first entry, in the existing style:
-
-```markdown
-## Next minor release — git_commit keeps a staged mode change (#425)
-
-- `git_commit(paths=…)` / `commit_paths` commit a mode change that exists only in the index (`git add --chmod=+x`, `git update-index --chmod=+x`), also for new files and on an unborn HEAD; before, under `core.fileMode=false`, it was dropped or the commit failed with an empty error.
-- Such a commit is built in a temporary index; other staged paths stay staged. During a merge or cherry-pick it is refused with git's `cannot do a partial commit during a …` message.
-- `nothing_to_commit` is decided by comparing the paths against HEAD: a path whose worktree was reverted to HEAD while a change stays staged is `nothing_to_commit` (was an empty `commit_failed`).
-- A failed commit's error text now includes git's stdout after its stderr.
+```python
+_PARTIAL_COMMIT_STATE = (
+    ("MERGE_HEAD", "cannot do a partial commit during a merge."),
+    ("CHERRY_PICK_HEAD", "cannot do a partial commit during a cherry-pick."),
+)
 ```
 
-Do not rewrite past entries.
+## HOW
 
-## HOW / ALGORITHM / DATA
+- First action of `_commit_via_temp_index`, before `tempfile.mkdtemp()` and
+  before any git call. A file-existence check only, so the mocked
+  `run_git_raw` sequences don't change. `guard_operation` stays unchanged.
+- Comment: the guard exists because a plain commit from a temp index, unlike
+  `--only`, does not refuse a partial commit during a merge or cherry-pick.
+- `commit_paths` docstring: add that the temp-index route refuses a commit
+  during a merge or cherry-pick with git's wording (`commit_failed`).
 
-Not applicable (text only). `tests/toolset/tool_schemas/git_commit.json` strips
-`description`, so no snapshot update is needed; if a schema snapshot test fails
-anyway, update the snapshot.
+## ALGORITHM
+
+```
+for name, msg in _PARTIAL_COMMIT_STATE:
+    if (Path(repo.git_dir) / name).exists(): return _commit_failure(msg, "commit_failed")
+```
+
+`repo.git_dir` is per-worktree, so a linked worktree checks its own state files.
+
+## DATA
+
+`CommitResult` with `returncode=None`, `stderr=None` (no git call ran).
+
+## Tests (`tests/git_operations/test_commit_paths_mode.py`, `git_integration` class)
+
+Both call `commit_paths` directly — the `git_commit` tool's `guard_operation`
+refuses a merge first.
+
+1. merge in progress: second branch changes `b.txt`; `git merge --no-commit --no-ff <branch>`; `+x` on `x.sh` → `commit_failed`, `"cannot do a partial commit during a merge." in error`, HEAD unchanged, `MERGE_HEAD` exists.
+2. cherry-pick in progress: conflicting `git cherry-pick` on `c.txt` (call with `with_exceptions=False` or `pytest.raises(GitCommandError)`; `cherry-pick -n` does not write `CHERRY_PICK_HEAD`); `+x` on `x.sh` → `commit_failed`, cherry-pick wording, HEAD unchanged, `CHERRY_PICK_HEAD` exists.

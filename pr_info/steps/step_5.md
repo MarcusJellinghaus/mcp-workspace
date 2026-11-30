@@ -13,17 +13,14 @@
 
 - `src/mcp_workspace/git_operations/commits.py` — all new git calls stay here
   (the mocked tests patch `mcp_workspace.git_operations.commits.run_git_raw`).
-- `tests/git_operations/test_commit_paths.py` — mocked sequences.
+- `tests/git_operations/test_commit_paths.py` — mocked sequences and mocked
+  failure-path tests.
 - `tests/git_operations/test_commit_paths_mode.py` — **new**.
 
 ## WHAT
 
 ```python
 _SUBMODULE_MODE = "160000"
-_PARTIAL_COMMIT_STATE = (
-    ("MERGE_HEAD", "cannot do a partial commit during a merge."),
-    ("CHERRY_PICK_HEAD", "cannot do a partial commit during a cherry-pick."),
-)
 
 def _needs_temp_index(entries: list[DiffRawEntry]) -> bool: ...
 
@@ -57,14 +54,12 @@ paths from HEAD + working tree, so an index-only mode is lost under
 `core.fileMode=false`; the temp index starts from the staged entries instead.
 Precedent: IntelliJ's case-only-rename handling
 (https://blog.jetbrains.com/idea/2016/06/how-to-support-case-only-rename-in-git/).
-Comment that the merge/cherry-pick guard exists because a plain commit from a
-temp index, unlike `--only`, does not refuse a partial commit there.
 
 Rewrite the `commit_paths` docstring: summary line "Commit exactly ``paths``";
 describe both routes and the trigger; nothing-to-commit rule per route; the
 ghost-path rule per route (`--only`: alone → `nothing_to_commit`, mixed with a
 changed path → `commit_failed`; temp-index route: `add -u` fails →
-`commit_failed`); merge/cherry-pick refusal on the temp-index route.
+`commit_failed`). The merge/cherry-pick refusal is added in step 6.
 
 ## ALGORITHM
 
@@ -79,7 +74,6 @@ return False
 
 `_commit_via_temp_index`:
 ```
-for name, msg in _PARTIAL_COMMIT_STATE: if (Path(repo.git_dir) / name).exists(): return _commit_failure(msg, "commit_failed")
 tmpdir = tempfile.mkdtemp(); env = {"GIT_INDEX_FILE": str(Path(tmpdir) / "index")}
 try:
     copies = [f"{e.dst_mode},{e.dst_sha},{e.path}" for e in entries if e.status in ("A", "M", "T")]
@@ -110,6 +104,21 @@ Insert the trigger response `(0, b"", "")` after the rev-parse response in every
 mocked test (order: status, rev-parse --verify, diff --cached --raw,
 diff --quiet, commit).
 
+New mocked failure-path tests (patch `mcp_workspace.git_operations.commits.run_git_raw`
+with a `side_effect` list, as the existing mocked tests do):
+
+- `test_rev_parse_failure_is_commit_failed`: `[(0, b" M README.md\0", ""), (128, b"", "fatal: not a git repository")]`
+  → `commit_failed`, `returncode == 128`, `stderr == "fatal: not a git repository"`, no further call
+  (not the unborn case: rc ≠ 1 / stderr non-empty).
+- `test_trigger_query_failure_is_commit_failed`: `[(0, b" M README.md\0", ""), (0, b"<40-hex sha>", ""), (128, b"", "fatal: bad pathspec")]`
+  → `commit_failed`, `returncode == 128`, `stderr == "fatal: bad pathspec"`, `"fatal: bad pathspec" in error`.
+- `test_reset_failure_after_commit_is_success`: status `M  x.sh`; rev-parse sha;
+  trigger output `b":100644 100755 " + sha + b" " + sha + b" M\0x.sh\0"`;
+  read-tree, update-index, add -u each `(0, b"", "")`; diff-index `(1, b"", "")`;
+  commit `(0, b"", "")`; rev-parse HEAD `(0, b"<40-hex sha>", "")`;
+  reset `(1, b"", "error: reset failed")` → `success is True`, `commit_hash` set,
+  and a warning logged (`caplog` at `WARNING` level).
+
 ### `tests/git_operations/test_commit_paths_mode.py` (new)
 
 Module docstring; `@pytest.mark.git_integration` on the class. A fixture builds
@@ -125,15 +134,15 @@ Cases (each asserts `success`/`error_category`, HEAD mode/files, and what stays 
 3. mode change + `y.txt` staged outside `paths` → `y.txt` still staged, not in HEAD.
 4. mode change on `x.sh` + unstaged content change on `a.txt`, both in `paths` → both committed, `x.sh` `100755`.
 5. nothing to commit, temp-index route: `core.fileMode=true` in this test, index-only `+x` (worktree reads 644) → `nothing_to_commit`, HEAD unchanged. (The `--only` half is `test_reverted_worktree_is_nothing_to_commit` from step 2.)
-6. merge in progress: second branch changes `b.txt`; `git merge --no-commit --no-ff <branch>`; `+x` on `x.sh`; call `commit_paths` directly → `commit_failed`, `"cannot do a partial commit during a merge." in error`, HEAD unchanged, `MERGE_HEAD` exists.
-7. cherry-pick in progress: conflicting `git cherry-pick` on `c.txt` (call with `with_exceptions=False` or `pytest.raises(GitCommandError)`); `+x` on `x.sh` → `commit_failed`, cherry-pick wording, HEAD unchanged, `CHERRY_PICK_HEAD` exists.
-8. intent-to-add `a.txt` (`git add -N`) + `+x` on `x.sh` → both committed with content, no `??` left.
-9. new file `repo.git.add("--chmod=+x", "--", "new.sh")` → HEAD `100755`, status clean for it; parametrize over born and unborn HEAD.
-10. staged `-x` (`100755 → 100644`) on a tracked file → HEAD `100644`.
-11. directory path: committed `tools/x.sh` gets `+x`; untracked `tools/new.sh`; call `_commit_given_paths(project_dir, msg, ["tools"])` from `mcp_workspace.toolset._git_write_helpers` → both in HEAD, `tools/new.sh` not `??` afterwards.
-12. `commit_paths` with an untracked file under a given directory (plus a `+x` file there) → `validation_failed`.
-13. non-ASCII path (e.g. `skript_ü_日本.sh`) with `+x` → committed `100755`.
-14. `[x.sh (+x), ghost.txt]` → `commit_failed`, HEAD unchanged, `x.sh` still staged `100755`.
+6. intent-to-add `a.txt` (`git add -N`) + `+x` on `x.sh` → both committed with content, no `??` left.
+7. new file `repo.git.add("--chmod=+x", "--", "new.sh")` → HEAD `100755`, status clean for it; parametrize over born and unborn HEAD.
+8. staged `-x` (`100755 → 100644`) on a tracked file → HEAD `100644`.
+9. directory path: committed `tools/x.sh` gets `+x`; untracked `tools/new.sh`; call `_commit_given_paths(project_dir, msg, ["tools"])` from `mcp_workspace.toolset._git_write_helpers` → both in HEAD, `tools/new.sh` not `??` afterwards.
+10. `commit_paths` with an untracked file under a given directory (plus a `+x` file there) → `validation_failed`.
+11. non-ASCII path (e.g. `skript_ü_日本.sh`) with `+x` → committed `100755`.
+12. `[x.sh (+x), ghost.txt]` → `commit_failed`, HEAD unchanged, `x.sh` still staged `100755`.
+
+The merge and cherry-pick cases follow in step 6.
 
 Unit tests (no marker) in the same file for `_needs_temp_index`: `M` with
 equal modes → False; `M 100644→100755` → True; `A 100644` → False;
