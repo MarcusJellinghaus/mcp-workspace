@@ -51,9 +51,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 5: Trigger + temp-index route ([step_5.md](./steps/step_5.md))
 
-- [ ] Implementation (tests + production code): `_needs_temp_index`, `_commit_via_temp_index`, trigger query, docstring rewrite, mocked sequences/failure-path tests, new `test_commit_paths_mode.py`
-- [ ] Quality checks (pylint, pytest, mypy, format) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `_needs_temp_index`, `_commit_via_temp_index`, trigger query, docstring rewrite, mocked sequences/failure-path tests, new `test_commit_paths_mode.py`
+- [x] Quality checks (pylint, pytest, mypy, format) — fix all issues
+- [x] Commit message prepared
 
 ### Step 6: Merge / cherry-pick guard on the temp-index route ([step_6.md](./steps/step_6.md))
 

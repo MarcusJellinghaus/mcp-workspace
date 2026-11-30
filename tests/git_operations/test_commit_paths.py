@@ -1,5 +1,6 @@
 """Tests for commit_paths."""
 
+import logging
 from pathlib import Path
 from unittest.mock import patch
 
@@ -315,6 +316,69 @@ class TestCommitPaths:
         assert result["stderr"] == "fatal: not a git repository"
         assert mock_run.call_count == 2
 
+    def test_trigger_query_failure_is_commit_failed(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """A failing ``diff --cached --raw`` stops before any commit."""
+        _, project_dir = git_repo_with_commit
+        responses = [
+            (0, b" M README.md\0", ""),
+            (0, _SHA, ""),
+            (128, b"", "fatal: bad pathspec"),
+        ]
+
+        with patch(
+            "mcp_workspace.git_operations.commits.run_git_raw",
+            side_effect=responses,
+        ) as mock_run:
+            result = commit_paths("Broken", [Path("README.md")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "commit_failed"
+        assert result["returncode"] == 128
+        assert result["stderr"] == "fatal: bad pathspec"
+        assert result["error"] is not None
+        assert "fatal: bad pathspec" in result["error"]
+        assert mock_run.call_count == 3
+
+    def test_reset_failure_after_commit_is_success(
+        self,
+        git_repo_with_commit: tuple[Repo, Path],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A failed real-index reset after a temp-index commit is only a warning."""
+        _, project_dir = git_repo_with_commit
+        sha = _SHA
+        responses = [
+            (0, b"M  x.sh\0", ""),
+            (0, sha, ""),
+            (0, b":100644 100755 " + sha + b" " + sha + b" M\0x.sh\0", ""),
+            (0, b"", ""),  # read-tree HEAD
+            (0, b"", ""),  # update-index --add --cacheinfo
+            (0, b"", ""),  # add -u
+            (1, b"", ""),  # diff-index --cached --quiet
+            (0, b"", ""),  # commit
+            (0, sha, ""),  # rev-parse HEAD
+            (1, b"", "error: reset failed"),  # reset -q HEAD
+        ]
+
+        with (
+            caplog.at_level(logging.WARNING),
+            patch(
+                "mcp_workspace.git_operations.commits.run_git_raw",
+                side_effect=responses,
+            ) as mock_run,
+        ):
+            result = commit_paths("Mode", [Path("x.sh")], project_dir)
+
+        assert result["success"] is True
+        assert result["commit_hash"] == sha.decode("ascii")[:7]
+        assert mock_run.call_count == len(responses)
+        assert any(
+            record.levelno == logging.WARNING and "reset failed" in record.getMessage()
+            for record in caplog.records
+        )
+
     def test_signing_failure_classified(
         self, git_repo_with_commit: tuple[Repo, Path]
     ) -> None:
@@ -323,6 +387,7 @@ class TestCommitPaths:
         responses = [
             (0, b" M README.md\0", ""),
             (0, _SHA, ""),
+            (0, b"", ""),
             (1, b"", ""),
             (128, b"", "error: gpg failed to sign the data"),
         ]
@@ -346,6 +411,7 @@ class TestCommitPaths:
         responses = [
             (0, b"R  new.txt\0old.txt\0", ""),
             (0, _SHA, ""),
+            (0, b"", ""),
             (1, b"", ""),
             (1, b"", "error: hook rejected"),
         ]
@@ -367,6 +433,7 @@ class TestCommitPaths:
         responses = [
             (0, b" M README.md\0", ""),
             (0, _SHA, ""),
+            (0, b"", ""),
             (1, b"", ""),
             (1, b"hook output: rejected by policy", ""),
         ]
@@ -401,6 +468,7 @@ class TestCommitPaths:
         responses = [
             (0, b" M README.md\0", ""),
             (0, _SHA, ""),
+            (0, b"", ""),
             (1, b"", ""),
             (1, stdout, ""),
         ]

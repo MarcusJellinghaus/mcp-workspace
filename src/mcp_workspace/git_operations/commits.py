@@ -1,5 +1,7 @@
 """Git commit operations for creating commits."""
 
+import shutil
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -10,13 +12,14 @@ from git.exc import GitCommandError, InvalidGitRepositoryError, NoSuchPathError
 from .core import (
     GIT_SHORT_HASH_LENGTH,
     CommitResult,
+    _chunk_paths,
     is_option_like,
     logger,
     run_git_raw,
     safe_repo_context,
     to_git_paths,
 )
-from .porcelain_parsers import parse_status_z
+from .porcelain_parsers import DiffRawEntry, parse_diff_raw_z, parse_status_z
 from .repository_status import has_staged_changes, is_git_repository
 
 _SIGNING_KEYWORDS = ("gpg", "signing", "secret key", "signing failed")
@@ -28,6 +31,8 @@ _NOTHING_TO_COMMIT_PHRASES = (
     "no changes added to commit",
 )
 _NOTHING_TO_COMMIT = "Nothing to commit for the given paths"
+_SUBMODULE_MODE = "160000"
+_REGULAR_FILE_MODE = "100644"
 
 
 def _classify_commit_failure(
@@ -149,6 +154,110 @@ def _run_commit(
         "returncode": rc,
         "stderr": err,
     }
+
+
+def _needs_temp_index(entries: list[DiffRawEntry]) -> bool:
+    """Decide whether the staged entries carry a mode ``--only`` would lose.
+
+    Args:
+        entries: ``git diff --cached --raw`` entries of the given paths
+
+    Returns:
+        True if an ``M``/``T`` entry's index mode differs from HEAD's, or an
+        ``A`` entry's index mode is not ``100644``. Deletions, unmerged
+        entries and submodules never trigger.
+    """
+    for entry in entries:
+        if entry.status in ("D", "U") or _SUBMODULE_MODE in (
+            entry.src_mode,
+            entry.dst_mode,
+        ):
+            continue
+        if entry.status in ("M", "T") and entry.dst_mode != entry.src_mode:
+            return True
+        if entry.status == "A" and entry.dst_mode != _REGULAR_FILE_MODE:
+            return True
+    return False
+
+
+# `git commit --only` rebuilds the paths from HEAD + working tree, so a mode
+# that exists only in the index is lost under core.fileMode=false. This route
+# builds a temporary index that starts from the staged entries instead.
+# Precedent: IntelliJ's case-only-rename handling
+# (https://blog.jetbrains.com/idea/2016/06/how-to-support-case-only-rename-in-git/).
+def _commit_via_temp_index(
+    repo: Repo,
+    message: str,
+    rel_paths: list[str],
+    entries: list[DiffRawEntry],
+    base: str,
+    unborn: bool,
+) -> CommitResult:
+    """Commit ``rel_paths`` through a temporary index.
+
+    The temporary index is HEAD (empty when unborn), plus the staged entries
+    of the paths, plus their working-tree content (``add -u``). After the
+    commit the real index entries of the paths are reset to the new HEAD;
+    other staged paths are untouched.
+
+    Args:
+        repo: Repository to commit in
+        message: Stripped commit message
+        rel_paths: Repo-relative paths to commit
+        entries: ``git diff --cached --raw`` entries of the paths
+        base: ``HEAD``, or the empty tree on an unborn HEAD
+        unborn: True if HEAD has no commit yet
+
+    Returns:
+        CommitResult; a failed real-index reset is logged and still a success.
+    """
+    # The index file must not exist yet: git rejects a 0-byte index
+    tmpdir = tempfile.mkdtemp(prefix="mcp-commit-")
+    env = {"GIT_INDEX_FILE": str(Path(tmpdir) / "index")}
+    try:
+        copies = [
+            f"{e.dst_mode},{e.dst_sha},{e.path}"
+            for e in entries
+            if e.status in ("A", "M", "T")
+        ]
+        calls: list[tuple[str, ...]] = [] if unborn else [("read_tree", "HEAD")]
+        calls += [
+            ("update_index", "--add", *[a for c in chunk for a in ("--cacheinfo", c)])
+            for chunk in _chunk_paths(copies, overhead=len("--cacheinfo "))
+        ]
+        calls.append(("add", "-u", "--", *rel_paths))
+        for call in calls:
+            rc, _, err = run_git_raw(repo, *call, env=env, literal_paths=True)
+            if rc != 0:
+                git_command = call[0].replace("_", "-")
+                return _commit_failure(
+                    f"git {git_command} failed: {err.strip()}",
+                    "commit_failed",
+                    rc,
+                    err,
+                )
+
+        rc, _, err = run_git_raw(
+            repo, "diff_index", "--cached", "--quiet", base, env=env, literal_paths=True
+        )
+        if (failure := _change_check(rc, err)) is not None:
+            return failure
+
+        result = _run_commit(repo, ["-m", message], env)
+        if result["success"]:
+            rc, _, err = run_git_raw(
+                repo, "reset", "-q", "HEAD", "--", *rel_paths, literal_paths=True
+            )
+            if rc != 0:
+                logger.warning(
+                    "Committed %s, but resetting the index of %s failed: %s",
+                    result["commit_hash"],
+                    rel_paths,
+                    err.strip(),
+                )
+        return result
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def commit_staged_files(message: str, project_dir: Path) -> CommitResult:
@@ -307,10 +416,22 @@ def commit_staged_files(message: str, project_dir: Path) -> CommitResult:
 
 
 def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitResult:
-    """Commit the working-tree content of ``paths`` only (``git commit --only``).
+    """Commit exactly ``paths``.
 
-    Staged and unstaged changes to other paths stay uncommitted. Paths are
-    matched literally (``*``, ``[`` and ``:(`` have no special meaning).
+    The commit holds the working-tree content of ``paths``; staged and
+    unstaged changes to other paths stay uncommitted. Paths are matched
+    literally (``*``, ``[`` and ``:(`` have no special meaning).
+
+    Two routes, chosen by ``git diff --cached --raw`` on the paths:
+
+    - ``--only`` route (default): ``git commit --only -- <paths>``.
+    - temp-index route, when a staged entry carries a mode ``--only`` would
+      lose (index mode differs from HEAD's, or a new file is not
+      ``100644``; never deletions, conflicts or submodules): a temporary
+      index is built from HEAD, the staged entries of the paths and their
+      working-tree content (``add -u``), committed, and the real index
+      entries of the paths are reset to the new HEAD. Under
+      ``core.fileMode=false`` this keeps a mode staged with ``--chmod``.
 
     Args:
         message: Commit message
@@ -330,13 +451,16 @@ def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitRe
         - returncode / stderr: From the failing git process, None when none ran
 
     Note:
-        ``nothing_to_commit`` is decided by
-        ``git diff --quiet <HEAD|empty tree> -- <paths>``, which compares
-        the working tree of the paths with HEAD (the empty tree on an
-        unborn HEAD). A path git doesn't know is ``nothing_to_commit`` only
-        when no other given path has a change; mixed with a changed path,
-        ``git commit --only`` fails with ``pathspec ... did not match``
-        → ``commit_failed``.
+        ``nothing_to_commit`` compares against HEAD (the empty tree on an
+        unborn HEAD): on the ``--only`` route
+        ``git diff --quiet <base> -- <paths>`` (working tree of the paths),
+        on the temp-index route ``git diff-index --cached --quiet <base>``
+        (the temporary index).
+
+        A path git doesn't know: on the ``--only`` route it is
+        ``nothing_to_commit`` alone, and ``commit_failed`` mixed with a
+        changed path (``pathspec ... did not match``); on the temp-index
+        route ``add -u`` fails → ``commit_failed``.
     """
     logger.debug("Committing paths %s in %s", paths, project_dir)
 
@@ -384,7 +508,30 @@ def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitRe
             base_tree = _base_tree(repo)
             if not isinstance(base_tree, tuple):
                 return base_tree
-            base, _ = base_tree
+            base, unborn = base_tree
+
+            rc, out, err = run_git_raw(
+                repo,
+                "diff",
+                "--cached",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--no-abbrev",
+                "--ita-visible-in-index",
+                "--",
+                *rel_paths,
+                literal_paths=True,
+            )
+            if rc != 0:
+                return _commit_failure(
+                    f"git diff failed: {err.strip()}", "commit_failed", rc, err
+                )
+            staged = parse_diff_raw_z(out)
+            if _needs_temp_index(staged):
+                return _commit_via_temp_index(
+                    repo, message.strip(), rel_paths, staged, base, unborn
+                )
 
             rc, _, err = run_git_raw(
                 repo,
