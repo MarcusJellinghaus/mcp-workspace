@@ -63,9 +63,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 7: Tool description, README, release notes ([step_7.md](./steps/step_7.md))
 
-- [ ] Implementation: `git_commit` docstring, README row, release-notes entry
-- [ ] Quality checks (pylint, pytest, mypy, format) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `git_commit` docstring, README row, release-notes entry
+- [x] Quality checks (pylint, pytest, mypy, format) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

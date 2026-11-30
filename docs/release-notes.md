@@ -1,5 +1,12 @@
 # Release notes
 
+## Next minor release — git_commit keeps a staged mode change (#425)
+
+- `git_commit(paths=…)` / `commit_paths` commit a mode change that exists only in the index (`git add --chmod=+x`, `git update-index --chmod=+x`), also for new files and on an unborn HEAD; before, under `core.fileMode=false`, it was dropped or the commit failed with an empty error.
+- Such a commit is built in a temporary index; other staged paths stay staged. During a merge or cherry-pick it is refused with git's `cannot do a partial commit during a …` message.
+- `nothing_to_commit` is decided by comparing the paths against HEAD: a path whose worktree was reverted to HEAD while a change stays staged is `nothing_to_commit` (was an empty `commit_failed`).
+- A failed commit's error text now includes git's stdout after its stderr.
+
 ## Next minor release — verify CodeQL row checks default setup (#426)
 
 - `verify` GITHUB SECURITY: the `CodeQL workflow` row is now `CodeQL`; its key in `github_security_rows` is `codeql` (was `codeql_workflow`). Same position, still seven rows.
