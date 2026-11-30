@@ -33,9 +33,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: Nothing-to-commit pre-check against HEAD / empty tree ([step_2.md](./steps/step_2.md))
 
-- [ ] Implementation (scratch-probe preconditions, tests + production code): `_base_tree`, `_change_check`, `diff --quiet` pre-check, updated mocked sequences, new integration tests, docstring note
-- [ ] Quality checks (pylint, pytest, mypy, format, `.scratch/` deleted) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (scratch-probe preconditions, tests + production code): `_base_tree`, `_change_check`, `diff --quiet` pre-check, updated mocked sequences, new integration tests, docstring note
+- [x] Quality checks (pylint, pytest, mypy, format, `.scratch/` deleted) — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: Pure parser for `git diff --raw -z` ([step_3.md](./steps/step_3.md))
 

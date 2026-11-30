@@ -68,6 +68,48 @@ def _commit_failure(
     }
 
 
+def _base_tree(repo: Repo) -> tuple[str, bool] | CommitResult:
+    """Resolve the tree the paths are compared against.
+
+    Returns:
+        ``("HEAD", False)``, or ``(<empty tree sha>, True)`` on an unborn
+        HEAD; a ``commit_failed`` result if git fails.
+    """
+    rc, out, err = run_git_raw(
+        repo, "rev_parse", "--verify", "-q", "HEAD", literal_paths=True
+    )
+    if rc == 0:
+        return "HEAD", False
+    # An unborn HEAD is rc 1 with no output; anything else is a real failure
+    if rc == 1 and not out.strip() and not err.strip():
+        rc, tree, err = run_git_raw(
+            repo, "hash_object", "-t", "tree", "--stdin", literal_paths=True
+        )
+        if rc != 0:
+            return _commit_failure(
+                f"git hash-object failed: {err.strip()}", "commit_failed", rc, err
+            )
+        return tree.decode("ascii").strip(), True
+    return _commit_failure(
+        f"git rev-parse failed: {err.strip()}", "commit_failed", rc, err
+    )
+
+
+def _change_check(rc: int, err: str) -> CommitResult | None:
+    """Apply the rc rule of a ``--quiet`` diff pre-check.
+
+    Returns:
+        None if rc is 1 (changes to commit); ``nothing_to_commit`` if rc
+        is 0 (no git process failed, so no returncode/stderr);
+        ``commit_failed`` for any other rc.
+    """
+    if rc == 1:
+        return None
+    if rc == 0:
+        return _commit_failure(_NOTHING_TO_COMMIT, "nothing_to_commit")
+    return _commit_failure(f"git diff failed: {err.strip()}", "commit_failed", rc, err)
+
+
 def _run_commit(
     repo: Repo, args: list[str], env: dict[str, str] | None = None
 ) -> CommitResult:
@@ -288,9 +330,13 @@ def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitRe
         - returncode / stderr: From the failing git process, None when none ran
 
     Note:
-        ``nothing_to_commit`` is decided by an empty
-        ``git status --porcelain -z -- <paths>``, so a path that is neither
-        tracked nor on disk is also ``nothing_to_commit``.
+        ``nothing_to_commit`` is decided by
+        ``git diff --quiet <HEAD|empty tree> -- <paths>``, which compares
+        the working tree of the paths with HEAD (the empty tree on an
+        unborn HEAD). A path git doesn't know is ``nothing_to_commit`` only
+        when no other given path has a change; mixed with a changed path,
+        ``git commit --only`` fails with ``pathspec ... did not match``
+        → ``commit_failed``.
     """
     logger.debug("Committing paths %s in %s", paths, project_dir)
 
@@ -334,8 +380,25 @@ def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitRe
                     f"Untracked paths cannot be committed: {', '.join(untracked)}",
                     "validation_failed",
                 )
-            if not entries:
-                return _commit_failure(_NOTHING_TO_COMMIT, "nothing_to_commit")
+
+            base_tree = _base_tree(repo)
+            if not isinstance(base_tree, tuple):
+                return base_tree
+            base, _ = base_tree
+
+            rc, _, err = run_git_raw(
+                repo,
+                "diff",
+                "--quiet",
+                "--no-ext-diff",
+                "--ignore-submodules=dirty",
+                base,
+                "--",
+                *rel_paths,
+                literal_paths=True,
+            )
+            if (failure := _change_check(rc, err)) is not None:
+                return failure
 
             return _run_commit(
                 repo, ["--only", "-m", message.strip(), "--", *rel_paths]
