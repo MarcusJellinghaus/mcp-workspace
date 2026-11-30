@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from git import Repo
+from git.exc import GitCommandError
 
 from mcp_workspace.git_operations.commits import _needs_temp_index, commit_paths
 from mcp_workspace.git_operations.porcelain_parsers import DiffRawEntry
@@ -275,3 +276,53 @@ class TestCommitPathsMode:
         assert repo.head.commit.hexsha == head_before
         assert _staged_files(repo) == {"x.sh"}
         assert repo.git.ls_files("-s", "--", "x.sh").startswith("100755")
+
+    def test_merge_in_progress_is_commit_failed(
+        self, mode_repo: tuple[Repo, Path]
+    ) -> None:
+        """A partial commit during a merge is refused with git's wording."""
+        repo, project_dir = mode_repo
+        main = repo.active_branch.name
+        repo.git.checkout("-b", "other")
+        _commit(repo, project_dir, {"b.txt": "b"})
+        repo.git.checkout(main)
+        repo.git.merge("--no-commit", "--no-ff", "other")
+        repo.git.update_index("--chmod=+x", "--", "x.sh")
+        head_before = repo.head.commit.hexsha
+
+        result = commit_paths("Mode", [Path("x.sh")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "commit_failed"
+        assert "cannot do a partial commit during a merge." in (result["error"] or "")
+        assert result["returncode"] is None
+        assert repo.head.commit.hexsha == head_before
+        assert (Path(repo.git_dir) / "MERGE_HEAD").exists()
+
+    def test_cherry_pick_in_progress_is_commit_failed(
+        self, mode_repo: tuple[Repo, Path]
+    ) -> None:
+        """A partial commit during a cherry-pick is refused with git's wording."""
+        repo, project_dir = mode_repo
+        main = repo.active_branch.name
+        _commit(repo, project_dir, {"c.txt": "base"})
+        repo.git.checkout("-b", "other")
+        _commit(repo, project_dir, {"c.txt": "other"})
+        picked = repo.head.commit.hexsha
+        repo.git.checkout(main)
+        _commit(repo, project_dir, {"c.txt": "main"})
+        with pytest.raises(GitCommandError):
+            repo.git.cherry_pick(picked)
+        repo.git.update_index("--chmod=+x", "--", "x.sh")
+        head_before = repo.head.commit.hexsha
+
+        result = commit_paths("Mode", [Path("x.sh")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "commit_failed"
+        assert "cannot do a partial commit during a cherry-pick." in (
+            result["error"] or ""
+        )
+        assert result["returncode"] is None
+        assert repo.head.commit.hexsha == head_before
+        assert (Path(repo.git_dir) / "CHERRY_PICK_HEAD").exists()

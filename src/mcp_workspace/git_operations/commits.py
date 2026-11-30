@@ -33,6 +33,12 @@ _NOTHING_TO_COMMIT_PHRASES = (
 _NOTHING_TO_COMMIT = "Nothing to commit for the given paths"
 _SUBMODULE_MODE = "160000"
 _REGULAR_FILE_MODE = "100644"
+# State files (in the per-worktree git dir) that make git refuse a partial
+# commit, with git's own wording for the refusal
+_PARTIAL_COMMIT_STATE = (
+    ("MERGE_HEAD", "cannot do a partial commit during a merge."),
+    ("CHERRY_PICK_HEAD", "cannot do a partial commit during a cherry-pick."),
+)
 
 
 def _classify_commit_failure(
@@ -210,7 +216,14 @@ def _commit_via_temp_index(
 
     Returns:
         CommitResult; a failed real-index reset is logged and still a success.
+        ``commit_failed`` without running git during a merge or cherry-pick.
     """
+    # Unlike `--only`, a plain commit from a temporary index does not refuse
+    # a partial commit during a merge or cherry-pick, so refuse it here
+    for state_file, refusal in _PARTIAL_COMMIT_STATE:
+        if (Path(repo.git_dir) / state_file).exists():
+            return _commit_failure(refusal, "commit_failed")
+
     # The index file must not exist yet: git rejects a 0-byte index
     tmpdir = tempfile.mkdtemp(prefix="mcp-commit-")
     env = {"GIT_INDEX_FILE": str(Path(tmpdir) / "index")}
@@ -432,6 +445,8 @@ def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitRe
       working-tree content (``add -u``), committed, and the real index
       entries of the paths are reset to the new HEAD. Under
       ``core.fileMode=false`` this keeps a mode staged with ``--chmod``.
+      During a merge or cherry-pick this route refuses the commit with
+      git's wording (``commit_failed``), as ``--only`` does.
 
     Args:
         message: Commit message

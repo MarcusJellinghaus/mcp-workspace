@@ -57,9 +57,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 6: Merge / cherry-pick guard on the temp-index route ([step_6.md](./steps/step_6.md))
 
-- [ ] Implementation (tests + production code): `_PARTIAL_COMMIT_STATE` guard, docstring, merge and cherry-pick integration tests
-- [ ] Quality checks (pylint, pytest, mypy, format) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `_PARTIAL_COMMIT_STATE` guard, docstring, merge and cherry-pick integration tests
+- [x] Quality checks (pylint, pytest, mypy, format) — fix all issues
+- [x] Commit message prepared
 
 ### Step 7: Tool description, README, release notes ([step_7.md](./steps/step_7.md))
 
