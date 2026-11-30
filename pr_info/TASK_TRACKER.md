@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Commit failure — stdout in error text + stdout fallback ([step_1.md](./steps/step_1.md))
 
-- [ ] Implementation (tests + production code): `_commit_failure`, `_run_commit`, `_NOTHING_TO_COMMIT*` constants, stdout tests
-- [ ] Quality checks (pylint, pytest, mypy, format) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `_commit_failure`, `_run_commit`, `_NOTHING_TO_COMMIT*` constants, stdout tests
+- [x] Quality checks (pylint, pytest, mypy, format) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: Nothing-to-commit pre-check against HEAD / empty tree ([step_2.md](./steps/step_2.md))
 

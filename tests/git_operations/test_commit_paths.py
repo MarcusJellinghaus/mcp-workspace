@@ -282,3 +282,56 @@ class TestCommitPaths:
 
         assert result["error_category"] == "commit_failed"
         assert result["returncode"] == 1
+
+    def test_commit_failure_includes_stdout(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """Git's stdout is appended to the error text; stderr stays stderr-only."""
+        _, project_dir = git_repo_with_commit
+        responses = [
+            (0, b" M README.md\0", ""),
+            (1, b"hook output: rejected by policy", ""),
+        ]
+
+        with patch(
+            "mcp_workspace.git_operations.commits.run_git_raw",
+            side_effect=responses,
+        ):
+            result = commit_paths("Hook", [Path("README.md")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "commit_failed"
+        assert result["error"] is not None
+        assert result["error"].startswith("Git error creating commit:")
+        assert "hook output: rejected by policy" in result["error"]
+        assert result["returncode"] == 1
+        assert result["stderr"] == ""
+
+    @pytest.mark.parametrize(
+        "stdout",
+        [
+            b"nothing to commit, working tree clean",
+            b"nothing added to commit but untracked files present",
+            b'no changes added to commit (use "git add" and/or "git commit -a")',
+        ],
+    )
+    def test_commit_refusal_on_stdout_is_nothing_to_commit(
+        self, git_repo_with_commit: tuple[Repo, Path], stdout: bytes
+    ) -> None:
+        """A commit refused with git's nothing-to-commit wording on stdout."""
+        _, project_dir = git_repo_with_commit
+        responses = [
+            (0, b" M README.md\0", ""),
+            (1, stdout, ""),
+        ]
+
+        with patch(
+            "mcp_workspace.git_operations.commits.run_git_raw",
+            side_effect=responses,
+        ):
+            result = commit_paths("Empty", [Path("README.md")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "nothing_to_commit"
+        assert result["error"] == "Nothing to commit for the given paths"
+        assert result["returncode"] == 1

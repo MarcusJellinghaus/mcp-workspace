@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from git import Repo
 from git.exc import GitCommandError, InvalidGitRepositoryError, NoSuchPathError
 
 from .core import (
@@ -20,6 +21,13 @@ from .repository_status import has_staged_changes, is_git_repository
 
 _SIGNING_KEYWORDS = ("gpg", "signing", "secret key", "signing failed")
 _STDERR_LOG_LIMIT = 500
+# git prints these on stdout (not stderr) when it refuses an empty commit
+_NOTHING_TO_COMMIT_PHRASES = (
+    "nothing to commit",
+    "nothing added to commit",
+    "no changes added to commit",
+)
+_NOTHING_TO_COMMIT = "Nothing to commit for the given paths"
 
 
 def _classify_commit_failure(
@@ -34,6 +42,71 @@ def _classify_commit_failure(
     if any(kw in stderr_lower for kw in _SIGNING_KEYWORDS):
         return "signing_failed"
     return "commit_failed"
+
+
+def _commit_failure(
+    error: str,
+    category: Literal[
+        "signing_failed", "commit_failed", "validation_failed", "nothing_to_commit"
+    ],
+    returncode: int | None = None,
+    stderr: str | None = None,
+) -> CommitResult:
+    """Build a failed ``CommitResult`` for ``commit_paths``.
+
+    Returns:
+        CommitResult with ``success`` False and the given error details.
+    """
+    logger.debug("commit_paths failed: %s", error)
+    return {
+        "success": False,
+        "commit_hash": None,
+        "error": error,
+        "error_category": category,
+        "returncode": returncode,
+        "stderr": stderr,
+    }
+
+
+def _run_commit(
+    repo: Repo, args: list[str], env: dict[str, str] | None = None
+) -> CommitResult:
+    """Run ``git commit <args>`` and turn the outcome into a ``CommitResult``.
+
+    A failure whose stdout carries git's nothing-to-commit wording is
+    ``nothing_to_commit``. Any other failure's error text holds stderr
+    followed by stdout (hooks and git's refusals often write to stdout);
+    the ``stderr`` field and signing classification use stderr only.
+
+    Args:
+        repo: Repository to commit in
+        args: Arguments after ``commit``
+        env: Extra environment variables for the commit process
+
+    Returns:
+        CommitResult with the short hash of the new HEAD on success.
+    """
+    rc, out, err = run_git_raw(repo, "commit", *args, env=env, literal_paths=True)
+    if rc != 0:
+        stdout = out.decode("utf-8", "replace").strip()
+        if any(phrase in stdout for phrase in _NOTHING_TO_COMMIT_PHRASES):
+            return _commit_failure(_NOTHING_TO_COMMIT, "nothing_to_commit", rc, err)
+        error = f"Git error creating commit: {err.strip()}"
+        if stdout:
+            error += f"\n{stdout}"
+        return _commit_failure(error, _classify_commit_failure(err), rc, err)
+
+    _, head, _ = run_git_raw(repo, "rev_parse", "HEAD")
+    commit_hash = head.decode("ascii").strip()[:GIT_SHORT_HASH_LENGTH]
+    logger.debug("Created commit %s", commit_hash)
+    return {
+        "success": True,
+        "commit_hash": commit_hash,
+        "error": None,
+        "error_category": None,
+        "returncode": rc,
+        "stderr": err,
+    }
 
 
 def commit_staged_files(message: str, project_dir: Path) -> CommitResult:
@@ -221,38 +294,20 @@ def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitRe
     """
     logger.debug("Committing paths %s in %s", paths, project_dir)
 
-    def _failure(
-        error: str,
-        category: Literal[
-            "signing_failed", "commit_failed", "validation_failed", "nothing_to_commit"
-        ],
-        returncode: int | None = None,
-        stderr: str | None = None,
-    ) -> CommitResult:
-        logger.debug("commit_paths failed: %s", error)
-        return {
-            "success": False,
-            "commit_hash": None,
-            "error": error,
-            "error_category": category,
-            "returncode": returncode,
-            "stderr": stderr,
-        }
-
     if not message or not message.strip():
-        return _failure(
+        return _commit_failure(
             "Commit message cannot be empty or contain only whitespace",
             "validation_failed",
         )
     if not paths:
-        return _failure("No paths given to commit", "validation_failed")
+        return _commit_failure("No paths given to commit", "validation_failed")
 
     try:
         with safe_repo_context(project_dir) as repo:
             try:
                 rel_paths = to_git_paths(paths, project_dir)
             except ValueError as e:
-                return _failure(str(e), "validation_failed")
+                return _commit_failure(str(e), "validation_failed")
 
             rc, out, err = run_git_raw(
                 repo,
@@ -264,7 +319,7 @@ def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitRe
                 literal_paths=True,
             )
             if rc != 0:
-                return _failure(
+                return _commit_failure(
                     f"git status failed: {err.strip()}", "commit_failed", rc, err
                 )
 
@@ -275,46 +330,18 @@ def commit_paths(message: str, paths: list[Path], project_dir: Path) -> CommitRe
                 if entry.index_status == entry.worktree_status == "?"
             ]
             if untracked:
-                return _failure(
+                return _commit_failure(
                     f"Untracked paths cannot be committed: {', '.join(untracked)}",
                     "validation_failed",
                 )
             if not entries:
-                return _failure(
-                    "Nothing to commit for the given paths", "nothing_to_commit"
-                )
+                return _commit_failure(_NOTHING_TO_COMMIT, "nothing_to_commit")
 
-            rc, _, err = run_git_raw(
-                repo,
-                "commit",
-                "--only",
-                "-m",
-                message.strip(),
-                "--",
-                *rel_paths,
-                literal_paths=True,
+            return _run_commit(
+                repo, ["--only", "-m", message.strip(), "--", *rel_paths]
             )
-            if rc != 0:
-                return _failure(
-                    f"Git error creating commit: {err.strip()}",
-                    _classify_commit_failure(err),
-                    rc,
-                    err,
-                )
-
-            _, head, _ = run_git_raw(repo, "rev_parse", "HEAD")
-            commit_hash = head.decode("ascii").strip()[:GIT_SHORT_HASH_LENGTH]
-            logger.debug("Created commit %s for paths %s", commit_hash, rel_paths)
-            return {
-                "success": True,
-                "commit_hash": commit_hash,
-                "error": None,
-                "error_category": None,
-                "returncode": rc,
-                "stderr": err,
-            }
     except (InvalidGitRepositoryError, NoSuchPathError):
-        return _failure(
+        return _commit_failure(
             f"Directory is not a git repository: {project_dir}", "validation_failed"
         )
 
