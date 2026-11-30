@@ -28,6 +28,16 @@ class UnmergedEntry(NamedTuple):
     path: str
 
 
+class DiffRawEntry(NamedTuple):
+    """One entry of ``git diff --raw -z --no-renames --no-abbrev``."""
+
+    src_mode: str
+    dst_mode: str
+    dst_sha: str
+    status: str  # single letter: A, M, T, D, U, ...
+    path: str
+
+
 def _decode(raw: bytes) -> str:
     """Decode a path field as UTF-8.
 
@@ -106,6 +116,39 @@ def parse_ls_files_u_z(output: bytes) -> list[UnmergedEntry]:
         entries.append(
             UnmergedEntry(mode.decode(), sha.decode(), int(stage), _decode(path))
         )
+    return entries
+
+
+def parse_diff_raw_z(output: bytes) -> list[DiffRawEntry]:
+    r"""Parse ``git diff --raw -z --no-renames --no-abbrev`` output.
+
+    Args:
+        output: Raw stdout bytes:
+            ``:<src_mode> <dst_mode> <src_sha> <dst_sha> <status>\0<path>\0``...
+
+    Returns:
+        Entries in output order. The source SHA is dropped uninspected: an
+        unmerged (``U``) entry carries HEAD's blob SHA there. Empty output
+        returns an empty list.
+    """
+    fields = output.split(b"\0")
+    entries: list[DiffRawEntry] = []
+    i = 0
+    while i < len(fields):
+        if not fields[i].startswith(b":") or i + 1 >= len(fields):
+            i += 1
+            continue
+        src_mode, dst_mode, _src_sha, dst_sha, status = fields[i][1:].split(b" ")
+        entries.append(
+            DiffRawEntry(
+                src_mode.decode(),
+                dst_mode.decode(),
+                dst_sha.decode(),
+                status[:1].decode(),
+                _decode(fields[i + 1]),
+            )
+        )
+        i += 2
     return entries
 
 

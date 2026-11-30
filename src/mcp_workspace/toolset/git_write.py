@@ -119,6 +119,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         file list. Refused on a detached HEAD or while a rebase or merge is in
         progress.
 
+        A staged mode change on a given path (e.g. `+x`) is committed; set it
+        with `git add --chmod=+x <file>`.
+
         Returns:
             "Committed <sha7> on <branch> (<n> files)" with the committed files
             and the remaining working-tree changes, "Nothing to commit", or

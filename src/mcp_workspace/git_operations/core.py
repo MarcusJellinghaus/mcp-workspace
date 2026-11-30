@@ -323,7 +323,9 @@ def to_git_paths(paths: Sequence[Path], project_dir: Path) -> list[str]:
     return result
 
 
-def _chunk_paths(paths: list[str], max_chars: int = 24000) -> list[list[str]]:
+def _chunk_paths(
+    paths: list[str], max_chars: int = 24000, overhead: int = 0
+) -> list[list[str]]:
     """Split paths into chunks whose joined length stays under max_chars.
 
     Order-preserving: concatenating the returned chunks reproduces the input list
@@ -333,6 +335,8 @@ def _chunk_paths(paths: list[str], max_chars: int = 24000) -> list[list[str]]:
     Args:
         paths: Git-relative paths to chunk.
         max_chars: Maximum total character length (space-joined) per chunk.
+        overhead: Extra characters counted per item, for arguments that each
+            carry a fixed prefix argument (e.g. ``--cacheinfo ``).
 
     Returns:
         List of path chunks. Empty input returns an empty list.
@@ -341,12 +345,12 @@ def _chunk_paths(paths: list[str], max_chars: int = 24000) -> list[list[str]]:
     current: list[str] = []
     current_len = 0
     for path in paths:
-        added_len = len(path) + (1 if current else 0)
+        added_len = len(path) + overhead + (1 if current else 0)
         if current and current_len + added_len > max_chars:
             chunks.append(current)
             current = []
             current_len = 0
-            added_len = len(path)
+            added_len = len(path) + overhead
         current.append(path)
         current_len += added_len
     if current:

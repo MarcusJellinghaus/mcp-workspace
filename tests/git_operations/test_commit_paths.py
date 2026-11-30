@@ -1,5 +1,6 @@
 """Tests for commit_paths."""
 
+import logging
 from pathlib import Path
 from unittest.mock import patch
 
@@ -7,6 +8,9 @@ import pytest
 from git import Repo
 
 from mcp_workspace.git_operations.commits import commit_paths
+
+# rev-parse output for HEAD in mocked call sequences
+_SHA = b"0123456789abcdef0123456789abcdef01234567"
 
 
 def _commit_files(repo: Repo, project_dir: Path, files: dict[str, str]) -> None:
@@ -243,6 +247,138 @@ class TestCommitPaths:
         assert result["commit_hash"] is not None
         assert _head_files(repo) == {"first.txt"}
 
+    def test_staged_only_change_is_committed(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """A staged change whose worktree equals the index is committed."""
+        repo, project_dir = git_repo_with_commit
+        _commit_files(repo, project_dir, {"a.txt": "a"})
+        (project_dir / "a.txt").write_text("a2", encoding="utf-8")
+        repo.git.add("--", "a.txt")
+
+        result = commit_paths("Staged", [Path("a.txt")], project_dir)
+
+        assert result["success"] is True, result
+        assert _head_files(repo) == {"a.txt"}
+
+    def test_reverted_worktree_is_nothing_to_commit(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """A staged change reverted in the worktree leaves nothing to commit."""
+        repo, project_dir = git_repo_with_commit
+        _commit_files(repo, project_dir, {"a.txt": "a"})
+        (project_dir / "a.txt").write_text("a2", encoding="utf-8")
+        repo.git.add("--", "a.txt")
+        (project_dir / "a.txt").write_text("a", encoding="utf-8")
+
+        result = commit_paths("Reverted", [Path("a.txt")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "nothing_to_commit"
+        assert result["error"] == "Nothing to commit for the given paths"
+        assert _staged_files(repo) == {"a.txt"}
+        assert repo.git.show(":a.txt") == "a2"
+
+    def test_missing_path_with_changed_path_is_commit_failed(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """A path git doesn't know, mixed with a changed path, fails the commit."""
+        repo, project_dir = git_repo_with_commit
+        _commit_files(repo, project_dir, {"a.txt": "a"})
+        (project_dir / "a.txt").write_text("a2", encoding="utf-8")
+        head_before = repo.head.commit.hexsha
+
+        result = commit_paths("Mixed", [Path("a.txt"), Path("ghost.txt")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "commit_failed"
+        assert repo.head.commit.hexsha == head_before
+
+    def test_rev_parse_failure_is_commit_failed(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """A rev-parse failure other than an unborn HEAD stops before the commit."""
+        _, project_dir = git_repo_with_commit
+        responses = [
+            (0, b" M README.md\0", ""),
+            (128, b"", "fatal: not a git repository"),
+        ]
+
+        with patch(
+            "mcp_workspace.git_operations.commits.run_git_raw",
+            side_effect=responses,
+        ) as mock_run:
+            result = commit_paths("Broken", [Path("README.md")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "commit_failed"
+        assert result["returncode"] == 128
+        assert result["stderr"] == "fatal: not a git repository"
+        assert mock_run.call_count == 2
+
+    def test_trigger_query_failure_is_commit_failed(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """A failing ``diff --cached --raw`` stops before any commit."""
+        _, project_dir = git_repo_with_commit
+        responses = [
+            (0, b" M README.md\0", ""),
+            (0, _SHA, ""),
+            (128, b"", "fatal: bad pathspec"),
+        ]
+
+        with patch(
+            "mcp_workspace.git_operations.commits.run_git_raw",
+            side_effect=responses,
+        ) as mock_run:
+            result = commit_paths("Broken", [Path("README.md")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "commit_failed"
+        assert result["returncode"] == 128
+        assert result["stderr"] == "fatal: bad pathspec"
+        assert result["error"] is not None
+        assert "fatal: bad pathspec" in result["error"]
+        assert mock_run.call_count == 3
+
+    def test_reset_failure_after_commit_is_success(
+        self,
+        git_repo_with_commit: tuple[Repo, Path],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A failed real-index reset after a temp-index commit is only a warning."""
+        _, project_dir = git_repo_with_commit
+        sha = _SHA
+        responses = [
+            (0, b"M  x.sh\0", ""),
+            (0, sha, ""),
+            (0, b":100644 100755 " + sha + b" " + sha + b" M\0x.sh\0", ""),
+            (0, b"", ""),  # read-tree HEAD
+            (0, b"", ""),  # update-index --add --cacheinfo
+            (0, b"", ""),  # add -u
+            (1, b"", ""),  # diff-index --cached --quiet
+            (0, b"", ""),  # commit
+            (0, sha, ""),  # rev-parse HEAD
+            (1, b"", "error: reset failed"),  # reset -q HEAD
+        ]
+
+        with (
+            caplog.at_level(logging.WARNING),
+            patch(
+                "mcp_workspace.git_operations.commits.run_git_raw",
+                side_effect=responses,
+            ) as mock_run,
+        ):
+            result = commit_paths("Mode", [Path("x.sh")], project_dir)
+
+        assert result["success"] is True
+        assert result["commit_hash"] == sha.decode("ascii")[:7]
+        assert mock_run.call_count == len(responses)
+        assert any(
+            record.levelno == logging.WARNING and "reset failed" in record.getMessage()
+            for record in caplog.records
+        )
+
     def test_signing_failure_classified(
         self, git_repo_with_commit: tuple[Repo, Path]
     ) -> None:
@@ -250,6 +386,9 @@ class TestCommitPaths:
         _, project_dir = git_repo_with_commit
         responses = [
             (0, b" M README.md\0", ""),
+            (0, _SHA, ""),
+            (0, b"", ""),
+            (1, b"", ""),
             (128, b"", "error: gpg failed to sign the data"),
         ]
 
@@ -271,6 +410,9 @@ class TestCommitPaths:
         _, project_dir = git_repo_with_commit
         responses = [
             (0, b"R  new.txt\0old.txt\0", ""),
+            (0, _SHA, ""),
+            (0, b"", ""),
+            (1, b"", ""),
             (1, b"", "error: hook rejected"),
         ]
 
@@ -281,4 +423,63 @@ class TestCommitPaths:
             result = commit_paths("Hook", [Path("new.txt")], project_dir)
 
         assert result["error_category"] == "commit_failed"
+        assert result["returncode"] == 1
+
+    def test_commit_failure_includes_stdout(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """Git's stdout is appended to the error text; stderr stays stderr-only."""
+        _, project_dir = git_repo_with_commit
+        responses = [
+            (0, b" M README.md\0", ""),
+            (0, _SHA, ""),
+            (0, b"", ""),
+            (1, b"", ""),
+            (1, b"hook output: rejected by policy", ""),
+        ]
+
+        with patch(
+            "mcp_workspace.git_operations.commits.run_git_raw",
+            side_effect=responses,
+        ):
+            result = commit_paths("Hook", [Path("README.md")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "commit_failed"
+        assert result["error"] is not None
+        assert result["error"].startswith("Git error creating commit:")
+        assert "hook output: rejected by policy" in result["error"]
+        assert result["returncode"] == 1
+        assert result["stderr"] == ""
+
+    @pytest.mark.parametrize(
+        "stdout",
+        [
+            b"nothing to commit, working tree clean",
+            b"nothing added to commit but untracked files present",
+            b'no changes added to commit (use "git add" and/or "git commit -a")',
+        ],
+    )
+    def test_commit_refusal_on_stdout_is_nothing_to_commit(
+        self, git_repo_with_commit: tuple[Repo, Path], stdout: bytes
+    ) -> None:
+        """A commit refused with git's nothing-to-commit wording on stdout."""
+        _, project_dir = git_repo_with_commit
+        responses = [
+            (0, b" M README.md\0", ""),
+            (0, _SHA, ""),
+            (0, b"", ""),
+            (1, b"", ""),
+            (1, stdout, ""),
+        ]
+
+        with patch(
+            "mcp_workspace.git_operations.commits.run_git_raw",
+            side_effect=responses,
+        ):
+            result = commit_paths("Empty", [Path("README.md")], project_dir)
+
+        assert result["success"] is False
+        assert result["error_category"] == "nothing_to_commit"
+        assert result["error"] == "Nothing to commit for the given paths"
         assert result["returncode"] == 1

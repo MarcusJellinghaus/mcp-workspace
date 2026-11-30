@@ -54,6 +54,20 @@ class TestChunkPaths:
             if long_path in chunk:
                 assert chunk == [long_path]
 
+    def test_overhead_counts_per_item(self) -> None:
+        """Each item's overhead counts toward max_chars, not just once per chunk."""
+        # "aa"+2 = 4, then +1 separator +"bb"+2 = 9 <= 10; "cc" would add 5 more.
+        result = _chunk_paths(["aa", "bb", "cc"], max_chars=10, overhead=2)
+        assert result == [["aa", "bb"], ["cc"]]
+
+    def test_zero_overhead_unchanged(self) -> None:
+        """Without overhead, only path lengths and separators count."""
+        # "aa bb cc" = 8 chars fits in max_chars=10.
+        assert _chunk_paths(["aa", "bb", "cc"], max_chars=10) == [["aa", "bb", "cc"]]
+        assert _chunk_paths(["aa", "bb", "cc"], max_chars=10, overhead=0) == [
+            ["aa", "bb", "cc"]
+        ]
+
 
 @pytest.mark.git_integration
 class TestStagingOperations:
