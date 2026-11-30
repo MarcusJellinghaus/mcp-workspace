@@ -107,9 +107,6 @@ diff --quiet, commit).
 New mocked failure-path tests (patch `mcp_workspace.git_operations.commits.run_git_raw`
 with a `side_effect` list, as the existing mocked tests do):
 
-- `test_rev_parse_failure_is_commit_failed`: `[(0, b" M README.md\0", ""), (128, b"", "fatal: not a git repository")]`
-  → `commit_failed`, `returncode == 128`, `stderr == "fatal: not a git repository"`, no further call
-  (not the unborn case: rc ≠ 1 / stderr non-empty).
 - `test_trigger_query_failure_is_commit_failed`: `[(0, b" M README.md\0", ""), (0, b"<40-hex sha>", ""), (128, b"", "fatal: bad pathspec")]`
   → `commit_failed`, `returncode == 128`, `stderr == "fatal: bad pathspec"`, `"fatal: bad pathspec" in error`.
 - `test_reset_failure_after_commit_is_success`: status `M  x.sh`; rev-parse sha;

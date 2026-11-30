@@ -74,6 +74,12 @@ Update mocked sequences (order: status, rev-parse --verify, diff --quiet, commit
 - `test_other_commit_failure_classified`: same shape with its `R ` status entry and `(1, b"", "error: hook rejected")`.
 - The two step-1 mocked tests: insert `(0, b"<sha>", "")` and `(1, b"", "")` before the commit response.
 
+New mocked test (patch `mcp_workspace.git_operations.commits.run_git_raw`
+with a `side_effect` list, as the existing mocked tests do):
+- `test_rev_parse_failure_is_commit_failed`: `[(0, b" M README.md\0", ""), (128, b"", "fatal: not a git repository")]`
+  → `commit_failed`, `returncode == 128`, `stderr == "fatal: not a git repository"`, no further call
+  (not the unborn case: rc ≠ 1 / stderr non-empty).
+
 New integration tests (`git_integration` class):
 - `test_staged_only_change_is_committed`: stage new content of `a.txt`, worktree equals index → success, `_head_files == {"a.txt"}`.
 - `test_reverted_worktree_is_nothing_to_commit`: stage `a2`, then write `a` back to the worktree (`MM`) → `nothing_to_commit`; the staged `a2` stays staged.
