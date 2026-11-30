@@ -22,3 +22,20 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-11-30
+
+**Findings**:
+
+`pr_info/steps/step_5.md:110` — low — `test_rev_parse_failure_is_commit_failed` tests the non-unborn `rev-parse --verify` failure, but that code (`_base_tree`) is written in step 2. Move the test to step 2's mocked tests, with step 2's call order (status, rev-parse), so step 2 tests the code it adds. Step 5 then only inserts the trigger response, which isn't needed here because the call stops at rev-parse.
+
+**Decisions**:
+
+tasks
+
+- Move `test_rev_parse_failure_is_commit_failed` out of pr_info/steps/step_5.md (around line 110) and into step 2's mocked tests in pr_info/steps/step_2.md. Write it against step 2's call order: status, then rev-parse with a non-unborn failure, expecting `commit_failed`. Then remove it from step 5's test list.
+
+**Changes**:
+
+applied
+applied
