@@ -35,9 +35,9 @@ See [step_1.md](./steps/step_1.md)
 
 See [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation (tests + production code): `_setup_special_names` helper + parametrized `test_is_file_tracked_special_names`, move rows for `ü.txt` / `-a.txt` (expected rows fail first), then `run_git_raw` + return code in `is_file_tracked`, docstring update, release-notes entry
-- [ ] Quality checks (format, pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `_setup_special_names` helper + parametrized `test_is_file_tracked_special_names`, move rows for `ü.txt` / `-a.txt` (expected rows fail first), then `run_git_raw` + return code in `is_file_tracked`, docstring update, release-notes entry
+- [x] Quality checks (format, pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

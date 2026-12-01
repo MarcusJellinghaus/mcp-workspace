@@ -44,7 +44,10 @@ class TestGitMoveIntegration:
         status = repo.git.status("--short")
         assert "R" in status  # R indicates renamed
 
-    @pytest.mark.parametrize(("src", "dest"), [("a.txt", "-b.txt")])
+    @pytest.mark.parametrize(
+        ("src", "dest"),
+        [("a.txt", "-b.txt"), ("ü.txt", "moved_ü.txt"), ("-a.txt", "b.txt")],
+    )
     def test_move_tracked_file_special_name_uses_git(
         self, tmp_path: Path, src: str, dest: str
     ) -> None:

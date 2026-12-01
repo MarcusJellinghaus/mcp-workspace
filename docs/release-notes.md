@@ -1,5 +1,9 @@
 # Release notes
 
+## Next minor release — move_file keeps git history for special names (#433)
+
+- `move_file` now uses `git mv` for tracked files with non-ASCII or leading-dash names, and for leading-dash destinations (was a filesystem move, losing the rename).
+
 ## Next minor release — git_commit keeps a staged mode change (#425)
 
 - `git_commit(paths=…)` / `commit_paths` commit a mode change that exists only in the index (`git add --chmod=+x`, `git update-index --chmod=+x`), also for new files and on an unborn HEAD; before, under `core.fileMode=false`, it was dropped or the commit failed with an empty error.
