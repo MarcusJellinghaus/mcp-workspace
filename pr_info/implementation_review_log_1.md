@@ -22,3 +22,19 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-02
+
+**Findings**:
+
+Relevant tests pass (95 passed, 1 skipped: symlinks aren't available on this machine).
+
+NO FINDINGS
+
+**Decisions**:
+
+dismiss
+
+**Changes**:
+
+dismiss
