@@ -136,6 +136,27 @@ class TestIsPathGitignored:
         assert is_path_gitignored("future/new.log", project_dir) is True
         assert is_path_gitignored("future/new.txt", project_dir) is False
 
+    @pytest.mark.parametrize(
+        ("rules", "path", "expected"),
+        [
+            # Contents-only rule: the directory itself is not ignored.
+            ("docs/*\n!docs/README.md\n", "docs", False),
+            # Directory-only rule: a missing path counts as a directory.
+            ("build/\n", "build", True),
+            ("docs/*\n", "docs/sub", True),
+        ],
+    )
+    def test_missing_path_judged_as_directory(
+        self, project_dir: Path, rules: str, path: str, expected: bool
+    ) -> None:
+        """A missing path gets the answer it gets once created as a directory."""
+        (project_dir / ".gitignore").write_text(rules)
+        missing = is_path_gitignored(path, project_dir)
+        (project_dir / path).mkdir(parents=True)
+        existing = is_path_gitignored(path, project_dir)
+
+        assert (missing, existing) == (expected, expected)
+
     def test_gitignore_itself_not_ignored(self, project_dir: Path) -> None:
         """.gitignore file itself is not ignored."""
         (project_dir / ".gitignore").write_text("*.log\n")

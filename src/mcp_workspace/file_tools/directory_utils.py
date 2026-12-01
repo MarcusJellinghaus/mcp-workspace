@@ -4,6 +4,7 @@ This module provides functions for file discovery and listing with gitignore sup
 We use the external igittigitt library for handling .gitignore patterns.
 """
 
+import copy
 import importlib
 import logging
 import os
@@ -162,8 +163,9 @@ def _matches_rules(path: str, project_dir: Path) -> bool:
 
     A missing path is judged as the directory it would be, so the answer does
     not reveal whether it exists. igittigitt releases differ on whether a
-    missing path is a directory, but all of them judge a path's parent as one,
-    so a missing path is also checked through an entry inside it.
+    missing path is a directory, so it is matched against rules that apply to
+    files and directories alike, which is the directory judgement on every
+    release.
 
     Returns:
         True if the rules ignore the path; False for the project root and for
@@ -174,9 +176,27 @@ def _matches_rules(path: str, project_dir: Path) -> bool:
     if full == base or not full.is_relative_to(base):
         return False
     parser = _rules_for(full.parent, base)
-    if parser.match(full):
-        return True
-    return not os.path.lexists(full) and parser.match(full / "_")
+    if os.path.lexists(full):
+        return parser.match(full)
+    return _as_directory_rules(parser).match(full)
+
+
+def _as_directory_rules(parser: IgnoreParser) -> IgnoreParser:
+    """Copy parser so directory-only rules (``build/``) also match files.
+
+    A path matched against the copy gets the answer it would get as a
+    directory, whatever the installed igittigitt release assumes for a path
+    that does not exist.
+
+    Returns:
+        A new parser holding widened copies of parser's rules, in order.
+    """
+    widened = IgnoreParser()
+    for rule in parser.rules:
+        rule_copy = copy.copy(rule)
+        rule_copy.match_file = True
+        widened.rules.append(rule_copy)
+    return widened
 
 
 def is_path_gitignored(path: str, project_dir: Path) -> bool:

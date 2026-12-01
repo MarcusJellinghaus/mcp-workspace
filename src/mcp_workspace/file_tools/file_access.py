@@ -472,21 +472,11 @@ def _enterable(rel_dir: str, project_dir: Path, rules: AccessRules) -> bool:
             ancestor, project_dir, rules
         )[0] is FileAccess.HIDDEN:
             return False
-        if _ignored_as_dir(ancestor, project_dir) and not _exposes_dir(ancestor, rules):
+        if is_path_gitignored(ancestor, project_dir) and not _exposes_dir(
+            ancestor, rules
+        ):
             return False
     return True
-
-
-def _ignored_as_dir(rel_dir: str, project_dir: Path) -> bool:
-    """Tell whether gitignore rules ignore a path taken as a directory.
-
-    A missing path is judged as the directory it would be (see
-    ``is_path_gitignored``), so the answer does not reveal whether it exists.
-
-    Returns:
-        True if the rules ignore rel_dir as a directory.
-    """
-    return is_path_gitignored(rel_dir, project_dir)
 
 
 def _exposure_skip(
