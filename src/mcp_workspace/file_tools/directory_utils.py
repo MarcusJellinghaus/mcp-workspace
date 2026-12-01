@@ -160,6 +160,11 @@ def _rules_for(directory: Path, project_dir: Path) -> IgnoreParser:
 def _matches_rules(path: str, project_dir: Path) -> bool:
     """Check one spelling of a path against the rules of its ancestor chain.
 
+    A missing path is judged as the directory it would be, so the answer does
+    not reveal whether it exists. igittigitt releases differ on whether a
+    missing path is a directory, but all of them judge a path's parent as one,
+    so a missing path is also checked through an entry inside it.
+
     Returns:
         True if the rules ignore the path; False for the project root and for
         a path that leaves project_dir.
@@ -168,7 +173,10 @@ def _matches_rules(path: str, project_dir: Path) -> bool:
     full = Path(os.path.normpath(base / path))
     if full == base or not full.is_relative_to(base):
         return False
-    return _rules_for(full.parent, base).match(full)
+    parser = _rules_for(full.parent, base)
+    if parser.match(full):
+        return True
+    return not os.path.lexists(full) and parser.match(full / "_")
 
 
 def is_path_gitignored(path: str, project_dir: Path) -> bool:
@@ -181,6 +189,8 @@ def is_path_gitignored(path: str, project_dir: Path) -> bool:
     a link into an ignored location counts as ignored.
 
     Works on non-existent paths (e.g., blocking save_file to a new *.log path).
+    A missing path is judged as the directory it would be, whatever the
+    installed igittigitt release assumes.
 
     Args:
         path: Relative path to check (relative to project_dir).

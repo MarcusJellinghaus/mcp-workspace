@@ -123,7 +123,7 @@ def _access_of_spelling(
         The access level and the reason it differs from the default.
     """
     ignored = _matches_rules(rel_path, project_dir)
-    # Like igittigitt, which _matches_rules uses: a missing path is a directory
+    # Like _matches_rules: a missing path is judged as a directory
     is_dir = not (project_dir / rel_path).is_file()
     level, reason = _rule_of_spelling(rel_path, rules, is_dir)
 
@@ -480,19 +480,13 @@ def _enterable(rel_dir: str, project_dir: Path, rules: AccessRules) -> bool:
 def _ignored_as_dir(rel_dir: str, project_dir: Path) -> bool:
     """Tell whether gitignore rules ignore a path taken as a directory.
 
-    A missing path is judged as the directory it would be, so the answer does
-    not reveal whether it exists. igittigitt releases differ on whether a
-    missing path is a directory, but all of them judge a path's parent as one,
-    so a missing rel_dir is checked through an entry inside it.
+    A missing path is judged as the directory it would be (see
+    ``is_path_gitignored``), so the answer does not reveal whether it exists.
 
     Returns:
         True if the rules ignore rel_dir as a directory.
     """
-    if is_path_gitignored(rel_dir, project_dir):
-        return True
-    if (project_dir / rel_dir).exists():
-        return False
-    return is_path_gitignored(f"{rel_dir}/_", project_dir)
+    return is_path_gitignored(rel_dir, project_dir)
 
 
 def _exposure_skip(
