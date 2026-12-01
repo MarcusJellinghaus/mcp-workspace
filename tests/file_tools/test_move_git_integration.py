@@ -44,6 +44,24 @@ class TestGitMoveIntegration:
         status = repo.git.status("--short")
         assert "R" in status  # R indicates renamed
 
+    @pytest.mark.parametrize(("src", "dest"), [("a.txt", "-b.txt")])
+    def test_move_tracked_file_special_name_uses_git(
+        self, tmp_path: Path, src: str, dest: str
+    ) -> None:
+        """A tracked file whose source or destination name is special moves via git mv."""
+        repo = Repo.init(tmp_path)
+        # Pin quotepath so a global quotePath=false cannot mask quoting issues.
+        with repo.config_writer() as config:
+            config.set_value("core", "quotepath", "true")
+        (tmp_path / src).write_text(f"content of {src}", encoding="utf-8")
+        # git add, not repo.index.add: the latter can write mis-encoded index paths.
+        repo.git.add("--", src)
+        repo.index.commit("Initial commit")
+
+        result = move_file(src, dest, project_dir=tmp_path)
+
+        assert result["method"] == "git"
+
     def test_move_untracked_file_uses_filesystem(self, tmp_path: Path) -> None:
         """Test that untracked files use filesystem operations even in git repo."""
         # Create a git repository

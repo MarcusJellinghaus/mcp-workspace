@@ -106,7 +106,7 @@ def git_move(source_path: Path, dest_path: Path, project_dir: Path) -> bool:
 
             # Execute git mv command
             logger.debug("Executing git mv from %s to %s", source_git, dest_git)
-            repo.git.mv(source_git, dest_git)
+            repo.git.mv("--", source_git, dest_git)
 
             logger.debug(
                 "Successfully moved file using git from %s to %s", source_git, dest_git

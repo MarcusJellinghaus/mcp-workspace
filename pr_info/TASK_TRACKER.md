@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation (tests + production code): parametrized `test_move_tracked_file_special_name_uses_git` (fails first), then `repo.git.mv("--", source_git, dest_git)`
-- [ ] Quality checks (format, pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): parametrized `test_move_tracked_file_special_name_uses_git` (fails first), then `repo.git.mv("--", source_git, dest_git)`
+- [x] Quality checks (format, pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: `is_file_tracked` decides on the return code of `ls-files --error-unmatch`
 
