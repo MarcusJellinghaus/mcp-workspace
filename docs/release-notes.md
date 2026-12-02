@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — bot review authors reported as `<slug>[bot]` (#439)
+
+- `check_branch_status`, mcp-coder's `check-branch-status` CLI and mcp-coder PR-health report the author of bot review threads and changes-requested reviews as `<slug>[bot]` (e.g. `github-advanced-security[bot]`), as the REST-based tools already did; was the bare slug.
+- `trusted_commenters`: list a bot once, as `<slug>[bot]`; that form now matches in every tool. A bare entry such as `github-advanced-security` no longer trusts these bot items (no migration step) and trusts a user account of that name.
+- mcp-coder PR-health reads feedback through the PR cache; cached entries keep the bare login until they expire (6 h), longer while a not-yet-upgraded install on the same machine keeps writing the cache file. The cache version is unchanged.
+
 ## Next minor release — move_file keeps git history for special names (#433)
 
 - `move_file` now uses `git mv` for tracked files with non-ASCII or leading-dash names, and for leading-dash destinations (was a filesystem move, losing the rename).

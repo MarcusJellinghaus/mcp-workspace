@@ -37,9 +37,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: README and release notes — [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation: README "GitHub configuration" and "Commenter trust" bot allowlist form; `docs/release-notes.md` entry for #439
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: README "GitHub configuration" and "Commenter trust" bot allowlist form; `docs/release-notes.md` entry for #439
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
