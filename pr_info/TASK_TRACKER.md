@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: `issue_prs.py` — types, parser, query ([step_1.md](./steps/step_1.md))
 
-- [ ] Implementation: tests in `tests/github_operations/issues/test_issue_prs.py`, then `src/mcp_workspace/github_operations/issues/issue_prs.py` (`IssuePR`, `IssuePRs`, `_parse`, `query_issue_prs`)
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests in `tests/github_operations/issues/test_issue_prs.py`, then `src/mcp_workspace/github_operations/issues/issue_prs.py` (`IssuePR`, `IssuePRs`, `_parse`, `query_issue_prs`)
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: Formatter — render the PR and Closed lines ([step_2.md](./steps/step_2.md))
 
