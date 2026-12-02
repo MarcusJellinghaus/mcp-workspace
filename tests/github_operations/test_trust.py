@@ -6,6 +6,7 @@ import pytest
 
 from mcp_workspace.github_operations.trust import (
     TRUSTED_ASSOCIATIONS,
+    bot_login,
     is_trusted_author,
     normalize_author_association,
 )
@@ -57,6 +58,23 @@ class TestNormalizeAuthorAssociation:
     @pytest.mark.parametrize("value", [MagicMock(), None, 1])
     def test_non_string_becomes_none(self, value: object) -> None:
         assert normalize_author_association(value) is None
+
+
+@pytest.mark.parametrize(
+    ("login", "typename", "expected"),
+    [
+        ("x", "Bot", "x[bot]"),
+        ("x", "User", "x"),
+        ("x", "Mannequin", "x"),
+        ("x", "Organization", "x"),
+        ("x", None, "x"),
+        ("x[bot]", "Bot", "x[bot]"),
+        ("X[BOT]", "Bot", "X[BOT]"),
+        ("", "Bot", ""),
+    ],
+)
+def test_bot_login(login: str, typename: str | None, expected: str) -> None:
+    assert bot_login(login, typename) == expected
 
 
 def test_reexported_from_github_operations() -> None:
