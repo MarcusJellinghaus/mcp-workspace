@@ -91,6 +91,7 @@ for node in closedByPullRequestsReferences.nodes: skip None or nodes without rep
             author=bot_login(login or "", __typename), association=None if other else normalize_author_association(...))
 sort by (other is not None, (other or "").lower(), number)
 closer = last timeline node's closer → "PR <ref>" / "commit <sha7>" / "commit <repo>@<sha7>" (abbreviatedOid[:7]); None otherwise
+    (a PR/Commit closer with null repository or nameWithOwner → None, as for PR nodes above → "Closed: completed")
 return IssuePRs(tuple(prs), bool(issue.get("closed")), issue.get("stateReason"), closer)
 ```
 
@@ -113,7 +114,8 @@ return IssuePRs(tuple(prs), bool(issue.get("closed")), issue.get("stateReason"),
 - Null PR node and node without `repository` are skipped; others kept.
 - Closer: PR this repo → `"PR #14"`; PR other repo → `"PR o/r#3"`; commit →
   `"commit abc1234"` (longer oid cut to 7); commit other repo →
-  `"commit o/r@abc1234"`; null closer / no timeline nodes / other `__typename` → `None`.
+  `"commit o/r@abc1234"`; null closer / no timeline nodes / other `__typename` /
+  PR or commit closer with null `repository` or `nameWithOwner` → `None`.
 - `closed` and `state_reason` passed through.
 
 `query_issue_prs` with a `MagicMock` manager
