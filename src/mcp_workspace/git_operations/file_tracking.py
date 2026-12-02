@@ -34,14 +34,20 @@ def get_eol_attribute(rel_path: str, project_dir: Path) -> str | None:
 
 
 def is_file_tracked(file_path: Path, project_dir: Path) -> bool:
-    """Check if a file is tracked by git.
+    """Check if a file is known to the git index (committed or staged).
+
+    The decision rests on the return code of
+    ``git ls-files --error-unmatch -- <path>`` with literal pathspecs, so
+    non-ASCII, leading-dash and glob-like names are matched exactly and no
+    output quoting or decoding is involved.
 
     Args:
         file_path: Path to the file to check
         project_dir: Project directory containing the git repository
 
     Returns:
-        True if the file is tracked by git, False otherwise
+        True if the path is in the index (committed or staged), or is a
+        directory containing tracked files; False otherwise
     """
     if not is_git_repository(project_dir):
         return False
@@ -58,16 +64,19 @@ def is_file_tracked(file_path: Path, project_dir: Path) -> bool:
                 )
                 return False
 
-            # Use git ls-files to check if file is tracked
-            # This returns all files that git knows about (staged or committed)
-            try:
-                # Use ls-files with the specific file to avoid loading all files
-                result = repo.git.ls_files(git_path)
-                # If git returns the file path, it's tracked
-                return bool(result and git_path in result)
-            except GitCommandError:
-                # File is not tracked
-                return False
+            # Exit 0: path in the index; exit 1: not in the index.
+            rc, _, err = run_git_raw(
+                repo,
+                "ls_files",
+                "-z",
+                "--error-unmatch",
+                "--",
+                git_path,
+                literal_paths=True,
+            )
+            if rc not in (0, 1):
+                logger.debug("git ls-files exited %d for %s: %s", rc, git_path, err)
+            return rc == 0
 
     except (InvalidGitRepositoryError, GitCommandError) as e:
         logger.debug("Git error checking if file is tracked: %s", e)
@@ -106,7 +115,7 @@ def git_move(source_path: Path, dest_path: Path, project_dir: Path) -> bool:
 
             # Execute git mv command
             logger.debug("Executing git mv from %s to %s", source_git, dest_git)
-            repo.git.mv(source_git, dest_git)
+            repo.git.mv("--", source_git, dest_git)
 
             logger.debug(
                 "Successfully moved file using git from %s to %s", source_git, dest_git

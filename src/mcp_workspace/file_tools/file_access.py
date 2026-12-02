@@ -123,7 +123,7 @@ def _access_of_spelling(
         The access level and the reason it differs from the default.
     """
     ignored = _matches_rules(rel_path, project_dir)
-    # Like igittigitt, which _matches_rules uses: a missing path is a directory
+    # Like _matches_rules: a missing path is judged as a directory
     is_dir = not (project_dir / rel_path).is_file()
     level, reason = _rule_of_spelling(rel_path, rules, is_dir)
 

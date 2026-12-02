@@ -4,6 +4,7 @@ This module provides functions for file discovery and listing with gitignore sup
 We use the external igittigitt library for handling .gitignore patterns.
 """
 
+import copy
 import importlib
 import logging
 import os
@@ -160,6 +161,12 @@ def _rules_for(directory: Path, project_dir: Path) -> IgnoreParser:
 def _matches_rules(path: str, project_dir: Path) -> bool:
     """Check one spelling of a path against the rules of its ancestor chain.
 
+    A missing path is judged as the directory it would be, so the answer does
+    not reveal whether it exists. igittigitt releases differ on whether a
+    missing path is a directory, so it is matched against rules that apply to
+    files and directories alike, which is the directory judgement on every
+    release.
+
     Returns:
         True if the rules ignore the path; False for the project root and for
         a path that leaves project_dir.
@@ -168,7 +175,28 @@ def _matches_rules(path: str, project_dir: Path) -> bool:
     full = Path(os.path.normpath(base / path))
     if full == base or not full.is_relative_to(base):
         return False
-    return _rules_for(full.parent, base).match(full)
+    parser = _rules_for(full.parent, base)
+    if os.path.lexists(full):
+        return parser.match(full)
+    return _as_directory_rules(parser).match(full)
+
+
+def _as_directory_rules(parser: IgnoreParser) -> IgnoreParser:
+    """Copy parser so directory-only rules (``build/``) also match files.
+
+    A path matched against the copy gets the answer it would get as a
+    directory, whatever the installed igittigitt release assumes for a path
+    that does not exist.
+
+    Returns:
+        A new parser holding widened copies of parser's rules, in order.
+    """
+    widened = IgnoreParser()
+    for rule in parser.rules:
+        rule_copy = copy.copy(rule)
+        rule_copy.match_file = True
+        widened.rules.append(rule_copy)
+    return widened
 
 
 def is_path_gitignored(path: str, project_dir: Path) -> bool:
@@ -181,6 +209,8 @@ def is_path_gitignored(path: str, project_dir: Path) -> bool:
     a link into an ignored location counts as ignored.
 
     Works on non-existent paths (e.g., blocking save_file to a new *.log path).
+    A missing path is judged as the directory it would be, whatever the
+    installed igittigitt release assumes.
 
     Args:
         path: Relative path to check (relative to project_dir).
