@@ -1,5 +1,13 @@
 # Release notes
 
+## Next minor release — git_branch update=True (#441)
+
+- `git_branch(name, update=True)`: fetches `origin` with `--prune`, switches, then fast-forwards the branch to `origin/<name>` (never merges, rebases, forces or pushes). One line per outcome; a refused update after a switch is `Error: switched to <name>, but not updated: <reason>`. With `create=True` it only fetches first.
+- A branch that exists only on GitHub no longer needs a separate fetch before `git_branch(name, update=True)`.
+- New library API: `fast_forward_current_branch(project_dir) -> FastForwardResult` (`git_operations.branches`, non-fetching), `fetch_origin_pruned(path) -> GitOutput` (`git_operations.origin_fetch`).
+- `switch_branch`'s not-found message now points to `git_branch(update=True)` instead of "run git fetch first".
+- Needs git 2.27+ for `merge --no-autostash`.
+
 ## Next minor release — bot review authors reported as `<slug>[bot]` (#439)
 
 - `check_branch_status`, mcp-coder's `check-branch-status` CLI and mcp-coder PR-health report the author of bot review threads and changes-requested reviews as `<slug>[bot]` (e.g. `github-advanced-security[bot]`), as the REST-based tools already did; was the bare slug.

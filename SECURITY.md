@@ -50,7 +50,7 @@ File tools:
 Git write tools (`git_branch`, `git_branch_delete`, `git_commit`, `git_push`, `git_push_force`):
 
 - They act on the workspace repository only, never on reference projects.
-- They never fetch.
+- Only `git_branch(update=True)` fetches (`git fetch --prune origin`), then only fast-forwards the checked-out branch to `origin/<branch>`: no merge commit, rebase, force or push.
 - Pushes go only to `origin`, only for the current branch, with a full `refs/heads/<branch>:refs/heads/<branch>` refspec. Pushes refuse the default branch and a detached HEAD.
 - `git_push_force` uses only `--force-with-lease --force-if-includes`, never plain `--force`.
 - `git_branch_delete` deletes only a local branch whose tip is on GitHub, never the current or default branch, and never deletes a remote branch.
@@ -70,7 +70,7 @@ The GitHub token comes from the `GITHUB_TOKEN` environment variable, otherwise f
 
 The API host comes from the repository's `origin` remote. The token is sent only to `github.com`, `*.ghe.com` and hosts listed in `[github] enterprise_hosts`.
 
-Credentials embedded in remote URLs (`https://user:token@host/...`) are removed from `get_reference_projects`, `git fetch`, `ls_remote`, `git_push`/`git_push_force` and `git_branch_delete`'s `ls-remote` output, and from error messages.
+Credentials embedded in remote URLs (`https://user:token@host/...`) are removed from `get_reference_projects`, `git fetch`, `ls_remote`, `git_push`/`git_push_force`, `git_branch(update=True)`'s fetch and `git_branch_delete`'s `ls-remote` output, and from error messages.
 
 ## Scope
 
@@ -92,6 +92,7 @@ Out of scope:
 - anything requiring prior access to the user's account, config file or environment
 - what a token can do within its own permissions
 - the reference tools and `git(..., reference_name=...)` fetching a reference project's `origin` over the network, at most once per fetch interval (default 15 minutes, `--reference-fetch-interval-minutes 0` turns it off)
+- `git_branch(update=True)` fetching the workspace's `origin` over the network
 - the limitation and the differences from git documented under [Path Confinement](docs/file-access.md#path-confinement)
 - editing any `.gitignore` to lift its rules
 - getting around `.mcp-file-access` with a client's native tools or the git tools (e.g. `git_branch` rewriting tracked files when it switches branches), which the rules do not cover

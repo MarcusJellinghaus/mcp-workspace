@@ -50,7 +50,7 @@ If you can't name the gap, use the MCP tool. Exempt: the approved commands under
 | Search installed deps / stdlib source | `mcp__mcp-tools-py__search_library_files` |
 | Refactoring | `mcp__mcp-tools-py__move_symbol`, `move_module`, `rename_symbol`, `list_symbols`, `find_references` |
 | Git (read-only) | `mcp__mcp-workspace__git` |
-| Create / switch branch | `mcp__mcp-workspace__git_branch` |
+| Create / switch / update branch | `mcp__mcp-workspace__git_branch` |
 | Delete local branch | `mcp__mcp-workspace__git_branch_delete` |
 | Commit | `mcp__mcp-workspace__git_commit` |
 | Push | `mcp__mcp-workspace__git_push` |

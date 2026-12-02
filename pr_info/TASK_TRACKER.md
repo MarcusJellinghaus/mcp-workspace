@@ -51,9 +51,9 @@ See [step_3.md](./steps/step_3.md)
 
 See [step_4.md](./steps/step_4.md)
 
-- [ ] Implementation: README, SECURITY, LIBRARY_USE, ARCHITECTURE, `.claude/CLAUDE.md`, `tests/LLM_Test.md`, release notes; verify no doc still says `git_branch` never fetches
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: README, SECURITY, LIBRARY_USE, ARCHITECTURE, `.claude/CLAUDE.md`, `tests/LLM_Test.md`, release notes; verify no doc still says `git_branch` never fetches
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
