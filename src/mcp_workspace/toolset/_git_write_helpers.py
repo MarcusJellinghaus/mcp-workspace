@@ -19,14 +19,17 @@ from mcp_workspace.git_operations.branch_queries import (
 from mcp_workspace.git_operations.branches import (
     create_and_switch_branch,
     delete_local_branch_force,
+    fast_forward_current_branch,
     switch_branch,
 )
 from mcp_workspace.git_operations.commits import commit_paths, committed_files
 from mcp_workspace.git_operations.core import (
     GIT_SHORT_HASH_LENGTH,
     CommitResult,
+    FastForwardResult,
     GitResult,
 )
+from mcp_workspace.git_operations.origin_fetch import fetch_origin_pruned
 from mcp_workspace.git_operations.rebase import operation_in_progress
 from mcp_workspace.git_operations.remotes import (
     format_dirty_tree,
@@ -121,7 +124,73 @@ def guard_name(project_dir: Path, name: str, what: str) -> str | None:
     return f"Error: invalid branch {what}: {name!r}"
 
 
-def _git_branch(project_dir: Path, name: str, create: bool, base: str | None) -> str:
+def _render_update(name: str, was_current: bool, ff: FastForwardResult) -> str:
+    """Render the switch plus fast-forward of ``git_branch(update=True)``.
+
+    Args:
+        name: Branch that was switched to.
+        was_current: ``name`` was already checked out before the switch.
+        ff: Result of fast-forwarding ``name``.
+
+    Returns:
+        ``<Switched to|Already on> <name>; <update result>``, or
+        ``Error: <switched to|already on> <name>, but not updated: <reason>``.
+    """
+    prefix = "Already on" if was_current else "Switched to"
+    status = ff["status"]
+    if status == "updated":
+        n = ff["origin_only"]
+        old, new = short(ff["old_sha"] or ""), short(ff["new_sha"] or "")
+        return f"{prefix} {name}; updated {old}..{new} ({n} commit{'s' * (n != 1)})"
+    if status == "up_to_date":
+        n = ff["local_only"]
+        local = f" ({n} local commit{'s' * (n != 1)} not on origin)" if n else ""
+        return f"{prefix} {name}; already up to date{local}"
+    if status == "no_origin_branch":
+        return f"{prefix} {name}; no origin/{name}, not updated"
+
+    if status == "diverged":
+        reason = f"diverged ({ff['local_only']} local, {ff['origin_only']} on origin)"
+    elif status == "blocked":
+        reason = "fast-forward refused"
+    else:
+        reason = ff["error"] or "fast-forward failed"
+    message = f"Error: {prefix.lower()} {name}, but not updated: {reason}"
+    stderr = (ff["stderr"] or "").strip()
+    if stderr:
+        message += f"\n{stderr}"
+    return scrub_credentials(message)
+
+
+def _switch(project_dir: Path, name: str, update: bool) -> str:
+    """Switch to ``name``; with ``update``, then fast-forward it.
+
+    With ``update`` the origin fetch has already run, so the refs are checked
+    here and ``switch_branch``'s fetch hint never reaches the caller.
+
+    Returns:
+        The tool result.
+    """
+    if update and not (
+        resolve_commit(project_dir, f"refs/heads/{name}")
+        or resolve_commit(project_dir, f"refs/remotes/origin/{name}")
+    ):
+        return (
+            f"Error: branch '{name}' not found locally or as origin/{name} "
+            "after fetching origin"
+        )
+    was_current = update and get_current_branch_name(project_dir) == name
+    result = switch_branch(project_dir, name)
+    if not result["success"]:
+        return failure(result)
+    if not update:
+        return f"Switched to {name}"
+    return _render_update(name, was_current, fast_forward_current_branch(project_dir))
+
+
+def _git_branch(
+    project_dir: Path, name: str, create: bool, base: str | None, update: bool
+) -> str:
     """Body of the git_branch tool; see ``do_git_branch``.
 
     Returns:
@@ -137,9 +206,13 @@ def _git_branch(project_dir: Path, name: str, create: bool, base: str | None) ->
     if error:
         return error
 
+    if update:
+        fetched = fetch_origin_pruned(project_dir)
+        if not fetched["success"]:
+            return failure(fetched)
+
     if not create:
-        result = switch_branch(project_dir, name)
-        return f"Switched to {name}" if result["success"] else failure(result)
+        return _switch(project_dir, name, update)
 
     if resolve_base_ref(project_dir, f"origin/{name}"):
         return (
@@ -163,7 +236,11 @@ def _git_branch(project_dir: Path, name: str, create: bool, base: str | None) ->
 
 
 def do_git_branch(
-    ctx: WorkspaceContext, name: str, create: bool, base: str | None
+    ctx: WorkspaceContext,
+    name: str,
+    create: bool,
+    base: str | None,
+    update: bool = False,
 ) -> str:
     """Switch to a branch, or create one from HEAD or ``base``.
 
@@ -172,12 +249,16 @@ def do_git_branch(
         name: Branch to switch to or create.
         create: Create ``name`` instead of switching to it.
         base: Local branch or ``origin/<branch>`` to create from; needs create.
+        update: Fetch origin with --prune first; without create, then
+            fast-forward the branch to origin/<name>.
 
     Returns:
-        ``Switched to <name>``, ``Created <name> from <base|HEAD> (<sha7>)`` or
-        ``Error: <reason>``.
+        ``Switched to <name>``, ``Created <name> from <base|HEAD> (<sha7>)``,
+        ``<Switched to|Already on> <name>; <update result>`` (with
+        ``update=True``), ``Error: <switched to|already on> <name>, but not
+        updated: <reason>`` or ``Error: <reason>``.
     """
-    return run_tool(lambda: _git_branch(ctx.project_dir, name, create, base))
+    return run_tool(lambda: _git_branch(ctx.project_dir, name, create, base, update))
 
 
 def tip_on_github(

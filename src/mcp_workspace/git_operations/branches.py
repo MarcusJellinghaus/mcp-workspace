@@ -397,7 +397,7 @@ def switch_branch(project_dir: Path, name: str) -> GitResult:
                     None,
                     None,
                     f"Branch '{name}' not found locally or as origin/{name}; "
-                    "run git fetch first",
+                    "git_branch(update=True) fetches first",
                 )
     except (InvalidGitRepositoryError, NoSuchPathError):
         return _not_a_repository(project_dir)

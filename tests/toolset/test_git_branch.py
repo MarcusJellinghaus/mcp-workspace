@@ -14,6 +14,15 @@ from mcp_workspace.toolset import tool_specs
 _HELPERS = "mcp_workspace.toolset._git_write_helpers"
 _SHA = "0123456789abcdef0123456789abcdef01234567"
 _OK = {"success": True, "error": None, "returncode": 0, "stderr": ""}
+_FETCH_OK = {**_OK, "stdout": ""}
+_UP_TO_DATE = {
+    **_OK,
+    "status": "up_to_date",
+    "old_sha": _SHA,
+    "new_sha": _SHA,
+    "local_only": 0,
+    "origin_only": 0,
+}
 
 
 def _git_branch(project_dir: Path, **kwargs: Any) -> str:
@@ -33,6 +42,9 @@ def lib() -> Iterator[dict[str, MagicMock]]:
         "resolve_commit": _SHA,
         "switch_branch": _OK,
         "create_and_switch_branch": _OK,
+        "fetch_origin_pruned": _FETCH_OK,
+        "get_current_branch_name": "main",
+        "fast_forward_current_branch": _UP_TO_DATE,
     }
     patchers = {
         name: patch(f"{_HELPERS}.{name}", return_value=value)
@@ -48,15 +60,24 @@ def _no_mutation(lib: dict[str, MagicMock]) -> None:
     """Assert that neither branch mutation ran."""
     lib["switch_branch"].assert_not_called()
     lib["create_and_switch_branch"].assert_not_called()
+    lib["fast_forward_current_branch"].assert_not_called()
+
+
+def _no_network(lib: dict[str, MagicMock]) -> None:
+    """Assert that nothing fetched and nothing changed."""
+    lib["fetch_origin_pruned"].assert_not_called()
+    _no_mutation(lib)
 
 
 class TestGitBranchUnit:
     """git_branch guardrails with the library patched."""
 
     def test_switch(self, tmp_path: Path, lib: dict[str, MagicMock]) -> None:
-        """create=False switches and reports the branch."""
+        """create=False switches and reports the branch; update=False never fetches."""
         assert _git_branch(tmp_path, name="main") == "Switched to main"
         lib["switch_branch"].assert_called_once_with(tmp_path, "main")
+        lib["fetch_origin_pruned"].assert_not_called()
+        lib["fast_forward_current_branch"].assert_not_called()
 
     def test_invalid_name(self, tmp_path: Path, lib: dict[str, MagicMock]) -> None:
         """A name git rejects is refused before any mutation."""
@@ -177,6 +198,117 @@ class TestGitBranchUnit:
         assert result == "Error: boom https://github.com/o/r"
 
 
+class TestGitBranchUpdateUnit:
+    """git_branch(update=True) orchestration with the library patched."""
+
+    def test_base_without_create(
+        self, tmp_path: Path, lib: dict[str, MagicMock]
+    ) -> None:
+        """The base guard runs before the fetch."""
+        result = _git_branch(tmp_path, name="feature", base="main", update=True)
+
+        assert result == "Error: base requires create=True"
+        _no_network(lib)
+
+    def test_invalid_name(self, tmp_path: Path, lib: dict[str, MagicMock]) -> None:
+        """The name guard runs before the fetch."""
+        lib["is_valid_branch_name_strict"].return_value = False
+
+        result = _git_branch(tmp_path, name="a..b", update=True)
+
+        assert result == "Error: invalid branch name: 'a..b'"
+        _no_network(lib)
+
+    def test_operation_in_progress(
+        self, tmp_path: Path, lib: dict[str, MagicMock]
+    ) -> None:
+        """The operation guard runs before the fetch."""
+        lib["operation_in_progress"].return_value = "rebase"
+
+        result = _git_branch(tmp_path, name="feature", update=True)
+
+        assert result == "Error: a rebase is in progress; finish or abort it first"
+        _no_network(lib)
+
+    @pytest.mark.parametrize("create", [False, True])
+    def test_fetch_failure(
+        self, tmp_path: Path, lib: dict[str, MagicMock], create: bool
+    ) -> None:
+        """A failed fetch is reported and nothing is switched or created."""
+        lib["fetch_origin_pruned"].return_value = {
+            "success": False,
+            "error": "git fetch failed (exit 128)",
+            "returncode": 128,
+            "stderr": "fatal: 'origin' does not appear to be a git repository\n",
+            "stdout": "",
+        }
+
+        result = _git_branch(tmp_path, name="feature", create=create, update=True)
+
+        assert result == (
+            "Error: git fetch failed (exit 128)\n"
+            "fatal: 'origin' does not appear to be a git repository"
+        )
+        _no_mutation(lib)
+
+    def test_create_fetches_without_fast_forward(
+        self, tmp_path: Path, lib: dict[str, MagicMock]
+    ) -> None:
+        """create=True with update fetches once, creates, and never fast-forwards."""
+        result = _git_branch(tmp_path, name="feature", create=True, update=True)
+
+        assert result == f"Created feature from HEAD ({_SHA[:7]})"
+        lib["fetch_origin_pruned"].assert_called_once_with(tmp_path)
+        lib["create_and_switch_branch"].assert_called_once()
+        lib["fast_forward_current_branch"].assert_not_called()
+
+    def test_not_found_after_fetch(
+        self, tmp_path: Path, lib: dict[str, MagicMock]
+    ) -> None:
+        """A name on neither side after the fetch is refused without a switch."""
+        lib["resolve_commit"].return_value = None
+
+        result = _git_branch(tmp_path, name="feature", update=True)
+
+        assert result == (
+            "Error: branch 'feature' not found locally or as origin/feature "
+            "after fetching origin"
+        )
+        lib["fetch_origin_pruned"].assert_called_once_with(tmp_path)
+        lib["switch_branch"].assert_not_called()
+        lib["fast_forward_current_branch"].assert_not_called()
+
+    def test_switch_then_fast_forward(
+        self, tmp_path: Path, lib: dict[str, MagicMock]
+    ) -> None:
+        """Without create, the switch is followed by the fast-forward."""
+        result = _git_branch(tmp_path, name="feature", update=True)
+
+        assert result == "Switched to feature; already up to date"
+        lib["switch_branch"].assert_called_once_with(tmp_path, "feature")
+        lib["fast_forward_current_branch"].assert_called_once_with(tmp_path)
+
+    def test_fast_forward_error(
+        self, tmp_path: Path, lib: dict[str, MagicMock]
+    ) -> None:
+        """An unexpected library error names the switch and the reason."""
+        lib["fast_forward_current_branch"].return_value = {
+            **_UP_TO_DATE,
+            "success": False,
+            "status": "error",
+            "error": "git rev-list failed (exit 128)",
+            "returncode": 128,
+            "stderr": "fatal: bad revision\n",
+        }
+
+        result = _git_branch(tmp_path, name="feature", update=True)
+
+        assert result == (
+            "Error: switched to feature, but not updated: "
+            "git rev-list failed (exit 128)\nfatal: bad revision"
+        )
+
+
 def _current(repo: Repo) -> str:
     """Return the checked-out branch name."""
     return repo.active_branch.name
@@ -231,7 +363,7 @@ class TestGitBranchIntegration:
         result = _git_branch(origin_clone, name="mian")
 
         assert result.startswith("Error: ")
-        assert "run git fetch first" in result
+        assert "update=True" in result
         assert "mian" not in [b.name for b in Repo(origin_clone).branches]
 
     def test_create_from_origin_has_no_upstream(self, origin_clone: Path) -> None:

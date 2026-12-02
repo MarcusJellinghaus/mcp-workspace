@@ -43,9 +43,9 @@ See [step_2.md](./steps/step_2.md)
 
 See [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation (tests + production code): `update` parameter, orchestration + `_render_update`, `switch_branch` hint text, schema snapshot, unit tests, `test_git_branch_update.py` integration tests
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `update` parameter, orchestration + `_render_update`, `switch_branch` hint text, schema snapshot, unit tests, `test_git_branch_update.py` integration tests
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 4: Documentation
 

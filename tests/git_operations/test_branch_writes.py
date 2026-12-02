@@ -119,7 +119,7 @@ class TestSwitchBranch:
 
         repo = Repo(origin_clone)
         assert result["success"] is False
-        assert "run git fetch first" in (result["error"] or "")
+        assert "git_branch(update=True) fetches first" in (result["error"] or "")
         assert "no-such-branch" not in [b.name for b in repo.branches]
         assert _current(repo) == "main"
 
