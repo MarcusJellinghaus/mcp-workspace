@@ -1,9 +1,10 @@
 """Print uv pip install commands for GitHub dependency overrides.
 
-Bootstrap helper for reinstall_local.bat. Reads [tool.mcp-coder.install-from-github]
-from pyproject.toml without requiring any installed packages.
+Used by the CI install step (``--specs``). Reads
+[tool.mcp-coder.install-from-github] from pyproject.toml without requiring
+any installed packages. ``mcp-coder setup`` reads the same section itself.
 
-Default output (one command per line):
+Output format (one command per line):
     uv pip install "pkg1" "pkg2"
     uv pip install --no-deps "pkg3"
 

@@ -175,6 +175,17 @@ known_first_party = ["mcp_workspace"]
 # a renamed or removed extra only produces a deptry warning, not a failure.
 optional_dependencies_dev_groups = ["dev", "typecheck"]
 
+[tool.mcp-coder.install]
+# Extras `mcp-coder install` passes to `uv` when provisioning this repo.
+extras = "dev"
+# Run by `mcp-coder install` after provisioning; any failure fails the install.
+# No `mcp-coder --version`: mcp-coder is installed here with --no-deps
+# (packages-no-deps below), and its --version exits 1 on a --no-deps install.
+post_install_checks = [
+    ["mcp-workspace", "--version"],
+    ["mcp-tools-py", "--version"],
+]
+
 [tool.mcp-coder.install-from-github]
 # Installed WITH deps (picks up external deps like jedi)
 packages = [
