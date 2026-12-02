@@ -78,7 +78,9 @@ try:
     _, result = requester.requestJsonAndCheck(POST, graphql_url, query + {owner, repo.name, issue_number})
     repository = (result.get("data") or {}).get("repository"); if repository is None: return None
     issue = repository.get("issue")
-    if issue is None: return None if result.get("errors") else IssuePRs()   # PR number → no line
+    if issue is None:   # PR number → no line
+        errors = result.get("errors") or []
+        return IssuePRs() if all(e.get("type") == "NOT_FOUND" and e.get("path") == ["repository", "issue"] for e in errors) else None
     return _parse(issue, repo.full_name)
 except Exception: logger.debug(..., exc_info=True); return None   # pylint: disable=broad-exception-caught
 ```
@@ -98,8 +100,9 @@ return IssuePRs(tuple(prs), bool(issue.get("closed")), issue.get("stateReason"),
 ## DATA
 
 - Success → `IssuePRs` (possibly empty `prs`).
-- `issue` null without `errors` → `IssuePRs()`.
-- `issue` null with `errors`, `data`/`repository` null, no repository, HTTP
+- `issue` null without `errors`, or with only `NOT_FOUND` errors at path
+  `["repository","issue"]` (GitHub may report a PR number this way) → `IssuePRs()`.
+- `issue` null with any other error, `data`/`repository` null, no repository, HTTP
   error, rate limit, parse error → `None`.
 
 ## Tests (`test_issue_prs.py`)
@@ -124,6 +127,8 @@ return IssuePRs(tuple(prs), bool(issue.get("closed")), issue.get("stateReason"),
 - success → parsed result; assert one POST to `requester.graphql_url` with
   `includeClosedPrs: true` in the query and `issueNumber` in variables.
 - partial: `errors` present but issue node with one null PR → remaining PRs returned.
-- issue null, no errors → `IssuePRs()`; issue null with errors → `None`.
+- issue null, no errors → `IssuePRs()`; issue null with a `NOT_FOUND` error at
+  path `["repository","issue"]` → `IssuePRs()`; issue null with any other error
+  (e.g. `FORBIDDEN`, or `NOT_FOUND` at another path) → `None`.
 - `{"errors": [...]}` without `data` → `None`; `_get_repository` returns None → `None`.
 - `requestJsonAndCheck` raises (e.g. `GithubException`) → `None`.
