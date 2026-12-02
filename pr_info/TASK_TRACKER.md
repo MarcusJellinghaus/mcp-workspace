@@ -37,9 +37,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: Wire the lookup into `github_issue_view` ([step_3.md](./steps/step_3.md))
 
-- [ ] Implementation: autouse lookup stubs and new tool tests, then `query_issue_prs` call, PR associations in `allowlist_for`, and docstring in `toolset/github_read.py`
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: autouse lookup stubs and new tool tests, then `query_issue_prs` call, PR associations in `allowlist_for`, and docstring in `toolset/github_read.py`
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 4: Docs and the `issue_update` skill ([step_4.md](./steps/step_4.md))
 

@@ -1,5 +1,6 @@
 """Tests for the GitHub issue read-only tools in toolset/github_read.py."""
 
+from collections.abc import Generator
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -7,11 +8,40 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mcp_workspace.github_operations import IssueIdentityMismatchError
+from mcp_workspace.github_operations.issues.issue_prs import IssuePR, IssuePRs
 from mcp_workspace.github_operations.issues.types import IssueData
 from tests.conftest import ToolMap
 
 from ._github_read_tools_helpers import make_comment as _make_comment
 from ._github_read_tools_helpers import make_issue as _make_issue
+
+ISSUE_PRS_LOOKUP = "mcp_workspace.github_operations.issues.issue_prs.query_issue_prs"
+
+
+@pytest.fixture(autouse=True)
+def issue_prs_lookup() -> Generator[MagicMock, None, None]:
+    """Stub the issue-PR lookup; tests set its return value when needed."""
+    with patch(ISSUE_PRS_LOOKUP, return_value=IssuePRs()) as lookup:
+        yield lookup
+
+
+def _not_found_issue() -> IssueData:
+    """The empty IssueData returned for a missing issue."""
+    return IssueData(
+        number=0,
+        title="",
+        body="",
+        state="",
+        labels=[],
+        assignees=[],
+        user=None,
+        created_at=None,
+        updated_at=None,
+        url="",
+        locked=False,
+        author_association="OWNER",
+    )
+
 
 # =============================================================================
 # github_issue_view tests
@@ -337,6 +367,127 @@ def test_github_issue_view_allowlist_read_once_when_untrusted(
     assert result.count("<untrusted ") == 1
     assert 'author="@dave"' in result
     assert "**carol** (2024-01-03T00:00:00):\nallowed" in result
+
+
+@patch("mcp_workspace.github_operations.issues.IssueBranchManager")
+@patch("mcp_workspace.github_operations.issues.IssueManager")
+def test_github_issue_view_issue_prs_rendered(
+    mock_manager_cls: MagicMock,
+    mock_branch_cls: MagicMock,
+    issue_prs_lookup: MagicMock,
+    tools: ToolMap,
+) -> None:
+    """The PR and Closed lines come from one lookup on the existing manager."""
+    mock_mgr = MagicMock()
+    mock_mgr.get_issue.return_value = _make_issue()
+    mock_mgr.get_comments.return_value = []
+    mock_manager_cls.return_value = mock_mgr
+    issue_prs_lookup.return_value = IssuePRs(
+        (IssuePR("#7", "merged", False, "main", "bob", "OWNER"),),
+        True,
+        "COMPLETED",
+        "PR #7",
+    )
+
+    result = tools["github_issue_view"](number=42)
+
+    assert "PR: #7 merged → main" in result
+    assert "Closed: completed by PR #7" in result
+    issue_prs_lookup.assert_called_once_with(mock_mgr, 42)
+    mock_branch_cls.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["raises", "returns_none"])
+@patch("mcp_workspace.github_operations.issues.IssueManager")
+def test_github_issue_view_issue_prs_failure(
+    mock_manager_cls: MagicMock,
+    issue_prs_lookup: MagicMock,
+    failure: str,
+    tools: ToolMap,
+) -> None:
+    """A failed PR lookup renders an unknown line instead of failing the view."""
+    mock_mgr = MagicMock()
+    mock_mgr.get_issue.return_value = _make_issue()
+    mock_mgr.get_comments.return_value = []
+    mock_manager_cls.return_value = mock_mgr
+    if failure == "raises":
+        issue_prs_lookup.side_effect = RuntimeError("GraphQL down")
+    else:
+        issue_prs_lookup.return_value = None
+
+    result = tools["github_issue_view"](number=42)
+
+    assert result.startswith("# #42")
+    assert "PR: unknown (lookup failed)" in result
+    assert "Error:" not in result
+
+
+@patch("mcp_workspace.github_operations.issues.IssueManager")
+def test_github_issue_view_not_found_skips_issue_prs(
+    mock_manager_cls: MagicMock, issue_prs_lookup: MagicMock, tools: ToolMap
+) -> None:
+    """A missing issue returns the not-found error without a PR lookup."""
+    mock_mgr = MagicMock()
+    mock_mgr.get_issue.return_value = _not_found_issue()
+    mock_mgr._get_repository.return_value.full_name = "owner/repo"
+    mock_manager_cls.return_value = mock_mgr
+
+    result = tools["github_issue_view"](number=999)
+
+    assert result == "Error: Issue #999 not found in owner/repo"
+    issue_prs_lookup.assert_not_called()
+
+
+@patch("mcp_workspace.github_operations.issues.IssueManager")
+def test_github_issue_view_issue_prs_allowlist(
+    mock_manager_cls: MagicMock,
+    issue_prs_lookup: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    tools: ToolMap,
+) -> None:
+    """PR authors join the allowlist check; another repo's PR needs the list."""
+    allowlist = MagicMock(return_value=frozenset({"carol"}))
+    monkeypatch.setattr("mcp_workspace.config.get_trusted_commenters", allowlist)
+    mock_mgr = MagicMock()
+    mock_mgr.get_issue.return_value = _make_issue()
+    mock_mgr.get_comments.return_value = [_make_comment()]
+    mock_manager_cls.return_value = mock_mgr
+    issue_prs_lookup.return_value = IssuePRs(
+        (
+            IssuePR("#8", "open", False, "main", "dave", "NONE"),
+            IssuePR("o/r#3", "merged", False, "main", "carol", None),
+        )
+    )
+
+    result = tools["github_issue_view"](number=42)
+
+    allowlist.assert_called_once_with()
+    assert "PR: o/r#3 merged → main" in result
+    assert "PR: [untrusted @dave] #8 open → main" in result
+
+
+@patch("mcp_workspace.github_operations.issues.IssueManager")
+def test_github_issue_view_issue_prs_all_trusted_skips_allowlist(
+    mock_manager_cls: MagicMock,
+    issue_prs_lookup: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    tools: ToolMap,
+) -> None:
+    """An OWNER PR next to OWNER issue and comments never reads the allowlist."""
+    allowlist = MagicMock(return_value=frozenset())
+    monkeypatch.setattr("mcp_workspace.config.get_trusted_commenters", allowlist)
+    mock_mgr = MagicMock()
+    mock_mgr.get_issue.return_value = _make_issue()
+    mock_mgr.get_comments.return_value = [_make_comment()]
+    mock_manager_cls.return_value = mock_mgr
+    issue_prs_lookup.return_value = IssuePRs(
+        (IssuePR("#9", "open", False, "main", "bob", "OWNER"),)
+    )
+
+    result = tools["github_issue_view"](number=42)
+
+    allowlist.assert_not_called()
+    assert "PR: #9 open → main" in result
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")

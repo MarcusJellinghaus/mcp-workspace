@@ -85,11 +85,18 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         though this tool is registered read-only, and is always a workspace path,
         also when reference_name is set.
 
+        The view lists the issue's PRs ("PR: #N <state> → <base>", other repos
+        as "owner/repo#N", untrusted authors prefixed "[untrusted @login]")
+        and, for a closed issue, a "Closed:" line; "PR: unknown (lookup
+        failed)" when the lookup fails. No PR line does not prove that no PR
+        exists: only PRs with "Closes #N" or a manual link are found.
+
         Returns:
             Formatted issue detail text, or error message string.
         """
         # Lazy import: keeps PyGithub off the server startup import path
         from mcp_workspace.github_operations.formatters import format_issue_view
+        from mcp_workspace.github_operations.issues.issue_prs import query_issue_prs
 
         try:
             # Checked before any GitHub call, so a refused path costs no request
@@ -109,9 +116,19 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 if include_linked_branches
                 else None
             )
+            try:
+                issue_prs = query_issue_prs(manager, number)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.debug("Issue PR lookup failed", exc_info=True)
+                issue_prs = None
+            # Another repo's PR has no association, so it forces the allowlist read
+            pr_associations = (
+                [pr.association for pr in issue_prs.prs] if issue_prs else []
+            )
             trusted = allowlist_for(
                 [issue.get("author_association")]
                 + [c["author_association"] for c in comments]
+                + pr_associations
             )
             # Written only after every fetch, so an API error leaves no file behind
             body_note = save_body(*target, issue["body"]) if target else None
@@ -124,6 +141,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 linked_branches=linked,
                 include_linked_branches=include_linked_branches,
                 body_note=body_note,
+                issue_prs=issue_prs,
             )
         except Exception as e:
             return tool_error(e)
