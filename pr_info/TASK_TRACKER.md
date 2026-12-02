@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation (tests + production code): `PRUNE_FETCH_ARGS`, `fetch_origin_pruned`, module docstring
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `PRUNE_FETCH_ARGS`, `fetch_origin_pruned`, module docstring
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: `FastForwardResult` + `fast_forward_current_branch`
 
