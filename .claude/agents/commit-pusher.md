@@ -1,6 +1,6 @@
 ---
 name: commit-pusher
-description: Commits and pushes changes. Launched by the implementation-review and plan-review supervisor skills after they have verified scope.
+description: Commits and pushes changes. Launched by the implementation-review and plan-review supervisor skills and /epic_run after they have verified scope.
 tools:
   - mcp__mcp-workspace__git
   - mcp__mcp-workspace__git_commit

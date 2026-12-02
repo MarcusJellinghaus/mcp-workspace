@@ -1,10 +1,12 @@
 ---
 description: Update GitHub issue with refined content from analysis discussion
 disable-model-invocation: true
-argument-hint: "<issue-number>"
+argument-hint: "<issue-number> [--repo owner/repo]"
 allowed-tools:
   - mcp__mcp-workspace__github_issue_view
   - mcp__mcp-workspace__github_issue_edit
+  - mcp__mcp-workspace__git
+  - mcp__mcp-workspace__get_reference_projects
   - mcp__mcp-workspace__save_file
   - mcp__mcp-workspace__edit_file
   - mcp__mcp-workspace__delete_this_file
@@ -16,6 +18,10 @@ allowed-tools:
 # Update GitHub Issue
 
 Based on our prior `/issue_analyse` discussion, update the GitHub issue with refined content.
+
+**Cross-repo:** `--repo owner/repo` (argument or launch prompt) resolves as in the
+"Cross-Repo Issues" section of `.claude/skills/issue_approve/SKILL.md`. For another repo's
+issue, pass `reference_name` on `github_issue_view` and `github_issue_edit`.
 
 **Instructions:**
 1. If no issue context is found from prior analysis, respond: "No issue context found. Please run `/issue_analyse <number>` first."
@@ -38,9 +44,12 @@ Based on our prior `/issue_analyse` discussion, update the GitHub issue with ref
    - Well-structured body with implementation ideas
 
 4. **Write:** `mcp__mcp-workspace__github_issue_edit(number=…, title=…, body=… | body_file=…)`.
+   When using `body_file`, write the body to `.scratch/issue_body_<key>.md`, where `<key>`
+   is `<N>`, or `<owner>_<repo>_<N>` for another repo's issue.
    The result must start with `Updated issue #`; anything else → report failure.
 
-5. **Temp files:** delete anything written to `.scratch/` afterwards.
+5. **Temp files:** afterwards, delete only the files this run wrote to `.scratch/`, with
+   `mcp__mcp-workspace__delete_this_file`; never delete `.scratch/` itself.
 
 **Editing Base Branch:**
 - To add a base branch: Insert `### Base Branch` section with the branch name

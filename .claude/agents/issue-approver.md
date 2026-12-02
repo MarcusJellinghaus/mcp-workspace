@@ -1,6 +1,6 @@
 ---
 name: issue-approver
-description: Approves an issue for workflow status transition. Launched by the issue-analysis supervisor skill once no open questions remain.
+description: Approves an issue for workflow status transition. Launched by the issue-analysis supervisor skill (also from /epic_run) once no open questions remain.
 tools:
   - mcp__mcp-workspace__github_issue_view
   - mcp__mcp-workspace__read_file
