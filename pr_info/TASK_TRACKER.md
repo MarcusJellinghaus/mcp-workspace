@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: Feedback query selects `__typename`; parsers report `<slug>[bot]` — [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: parser test, renamed query test, end-to-end trust test (confirm it fails first); query selects `__typename` twice; `_author_login` used by both parsers
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: parser test, renamed query test, end-to-end trust test (confirm it fails first); query selects `__typename` twice; `_author_login` used by both parsers
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: README and release notes — [step_3.md](./steps/step_3.md)
 

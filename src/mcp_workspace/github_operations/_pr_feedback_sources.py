@@ -17,7 +17,7 @@ from github.GithubException import GithubException, UnknownObjectException
 from github.Requester import Requester
 
 from ._diagnostics import format_rate_limit_error
-from .trust import normalize_author_association
+from .trust import bot_login, normalize_author_association
 
 if TYPE_CHECKING:
     from .pr_manager import PullRequestManager
@@ -165,6 +165,16 @@ def _parse_submitted_at(raw: str | None) -> str | None:
         return None
 
 
+def _author_login(node: dict[str, Any]) -> str:
+    """Return a GraphQL node's author login, ``<slug>[bot]`` for bots.
+
+    Returns:
+        The login, ``""`` for a null author (ghost user).
+    """
+    author = node.get("author") or {}
+    return bot_login(author.get("login") or "", author.get("__typename"))
+
+
 def _parse_changes_requested(pr_data: dict[str, Any]) -> list[ChangesRequestedData]:
     """Build standing CHANGES_REQUESTED entries from latestOpinionatedReviews nodes.
 
@@ -178,7 +188,7 @@ def _parse_changes_requested(pr_data: dict[str, Any]) -> list[ChangesRequestedDa
             continue
         result.append(
             {
-                "author": (node.get("author") or {}).get("login") or "",
+                "author": _author_login(node),
                 "body": node.get("body") or "",
                 "submitted_at": _parse_submitted_at(node.get("submittedAt")),
                 "author_association": normalize_author_association(
@@ -216,7 +226,7 @@ def _parse_thread_nodes(
         first = next((c for c in comment_nodes if c is not None), None)
         if first is None:
             continue
-        author = (first.get("author") or {}).get("login") or ""
+        author = _author_login(first)
         unresolved_threads.append(
             {
                 "path": first.get("path") or "",
@@ -292,12 +302,12 @@ def fetch_review_data(
               id
               isResolved
               comments(first: 5) {
-                nodes { author { login } authorAssociation body path line diffHunk databaseId }
+                nodes { author { __typename login } authorAssociation body path line diffHunk databaseId }
               }
             }
           }
           latestOpinionatedReviews(first: 100) @include(if: $includeReviews) {
-            nodes { state author { login } authorAssociation body submittedAt }
+            nodes { state author { __typename login } authorAssociation body submittedAt }
           }
         }
       }

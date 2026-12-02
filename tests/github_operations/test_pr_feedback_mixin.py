@@ -352,6 +352,39 @@ class TestParseThreadNodes:
         assert resolved_count == 0
 
 
+@pytest.mark.parametrize(
+    ("author", "expected"),
+    [
+        ({"__typename": "Bot", "login": "x"}, "x[bot]"),
+        ({"__typename": "User", "login": "x"}, "x"),
+        ({"login": "x"}, "x"),
+        (None, ""),
+    ],
+    ids=["bot", "user", "no-typename", "null-author"],
+)
+def test_parsers_report_bot_authors_with_suffix(
+    author: dict[str, Any] | None, expected: str
+) -> None:
+    """Both parsers report a Bot author as ``<slug>[bot]``; others unchanged."""
+    pr_data: dict[str, Any] = {
+        "reviewThreads": {
+            "nodes": [
+                {
+                    "id": "T",
+                    "isResolved": False,
+                    "comments": {"nodes": [{"author": author, "body": "b"}]},
+                }
+            ]
+        },
+        "latestOpinionatedReviews": {
+            "nodes": [{"state": "CHANGES_REQUESTED", "author": author, "body": "b"}]
+        },
+    }
+
+    assert _parse_thread_nodes(pr_data)[0][0]["author"] == expected
+    assert _parse_changes_requested(pr_data)[0]["author"] == expected
+
+
 class TestGetPRFeedback:
     """Tests for PullRequestManager.get_pr_feedback() method."""
 
@@ -755,10 +788,10 @@ class TestGetPRFeedback:
         assert result["unresolved_threads"][0]["author_association"] == expected
         assert result["changes_requested"][0]["author_association"] == expected
 
-    def test_graphql_query_requests_author_association(
+    def test_graphql_query_requests_author_fields(
         self, mock_manager: PullRequestManager
     ) -> None:
-        """The GraphQL query asks for authorAssociation on comments and reviews."""
+        """Comments and reviews both select authorAssociation and author __typename."""
         self._setup_mocks(mock_manager, comments=[], alerts_response=[])
 
         mock_manager.get_pr_feedback(42)
@@ -771,6 +804,72 @@ class TestGetPRFeedback:
         )
         query = post_call.kwargs["input"]["query"]
         assert query.count("authorAssociation") == 2
+        assert query.count("__typename") == 2
+
+    @pytest.mark.parametrize(
+        ("trusted", "shown"),
+        [
+            (frozenset({"github-advanced-security[bot]"}), True),
+            (frozenset({"github-advanced-security"}), False),
+        ],
+        ids=["suffixed-entry-trusted", "bare-entry-withheld"],
+    )
+    def test_bot_thread_trusted_by_suffixed_allowlist_entry(
+        self,
+        mock_manager: PullRequestManager,
+        trusted: frozenset[str],
+        shown: bool,
+    ) -> None:
+        """A GraphQL Bot thread author matches only the ``<slug>[bot]`` entry."""
+        graphql_response: dict[str, Any] = {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "reviewThreads": {
+                            "nodes": [
+                                {
+                                    "id": "THREAD_1",
+                                    "isResolved": False,
+                                    "comments": {
+                                        "nodes": [
+                                            {
+                                                "author": {
+                                                    "__typename": "Bot",
+                                                    "login": "github-advanced-security",
+                                                },
+                                                "authorAssociation": "NONE",
+                                                "body": "bot finding",
+                                                "path": "src/foo.py",
+                                                "line": 1,
+                                                "diffHunk": "@@",
+                                                "databaseId": 1,
+                                            }
+                                        ]
+                                    },
+                                }
+                            ]
+                        },
+                        "latestOpinionatedReviews": {"nodes": []},
+                    }
+                }
+            }
+        }
+        self._setup_mocks(
+            mock_manager,
+            graphql_response=graphql_response,
+            comments=[],
+            alerts_response=[],
+        )
+
+        text, _, _ = collect_pr_feedback(mock_manager, 42, trusted)
+
+        assert text is not None
+        if shown:
+            assert "bot finding" in text
+            assert "Withheld from untrusted authors" not in text
+        else:
+            assert "Withheld from untrusted authors: 1 thread" in text
+            assert "bot finding" not in text
 
     def test_clean_state(self, mock_manager: PullRequestManager) -> None:
         """All sources return empty — empty PRFeedback, no unavailable entries."""
