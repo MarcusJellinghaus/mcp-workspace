@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: Formatter — render the PR and Closed lines ([step_2.md](./steps/step_2.md))
 
-- [ ] Implementation: tests in `tests/github_operations/test_formatters_issue_prs.py`, then `issue_prs` parameter and `_issue_pr_lines` in `formatters.py`
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests in `tests/github_operations/test_formatters_issue_prs.py`, then `issue_prs` parameter and `_issue_pr_lines` in `formatters.py`
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: Wire the lookup into `github_issue_view` ([step_3.md](./steps/step_3.md))
 
