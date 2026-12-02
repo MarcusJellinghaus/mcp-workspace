@@ -34,8 +34,9 @@ dependencies = [
     "igittigitt>=2.4.0",
     # >=1.21.1: older FastMCP imports pydantic's private eval_type_backport, which current pydantic dropped
     "mcp>=1.21.1,<2.0.0",
-    # >=3.1.45: Git.execute(strip_newline_in_stdout=...) (3.1.28) and type hints that pass mypy --strict
-    "GitPython>=3.1.45",
+    # >=3.1.60: Repo() rejects a .git file whose gitdir is missing (ref_snapshot's NOT_A_REPO); also
+    # Git.execute(strip_newline_in_stdout=...) (3.1.28) and type hints that pass mypy --strict (3.1.45)
+    "GitPython>=3.1.60",
     "mcp-coder-utils",
     "pydantic>=2.0",
     "PyGithub>=2.10.0",
