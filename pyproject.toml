@@ -21,6 +21,14 @@ classifiers = [
     "Intended Audience :: Developers",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
+# Version rules for runtime dependencies:
+# - Raise a minimum only for a feature this repo uses or a security fix
+#   (Dependabot alerts), with a one-line reason next to it.
+# - No upper limits, except for a known break (with a comment).
+# - Sibling packages (mcp-coder-utils) have no minimum: they are installed
+#   from GitHub HEAD ([tool.mcp-coder.install-from-github]).
+# - No exact versions or hashes here.
+# Check the minimums: Actions -> CI -> Run workflow -> lowest-deps: true.
 dependencies = [
     "pathspec>=1.1.1",
     "igittigitt>=2.4.0",
