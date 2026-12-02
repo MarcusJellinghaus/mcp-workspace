@@ -159,6 +159,9 @@ ignore = [
 # tools/: low-priority helper scripts that may move to an MCP server or be deleted;
 # Returns sections are not required there. S603: the argv is built in the script.
 "tools/**" = ["DOC201", "S603"]
+# The Jenkins watcher is copied verbatim from mcp_coder, whose import sorting
+# treats mcp_coder as first-party; re-sorting here would make every sync a diff.
+"tools/jenkins_watch*.py" = ["I001"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
