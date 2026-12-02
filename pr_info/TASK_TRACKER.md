@@ -23,6 +23,31 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: `issue_prs.py` — types, parser, query ([step_1.md](./steps/step_1.md))
+
+- [ ] Implementation: tests in `tests/github_operations/issues/test_issue_prs.py`, then `src/mcp_workspace/github_operations/issues/issue_prs.py` (`IssuePR`, `IssuePRs`, `_parse`, `query_issue_prs`)
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: Formatter — render the PR and Closed lines ([step_2.md](./steps/step_2.md))
+
+- [ ] Implementation: tests in `tests/github_operations/test_formatters_issue_prs.py`, then `issue_prs` parameter and `_issue_pr_lines` in `formatters.py`
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
+
+### Step 3: Wire the lookup into `github_issue_view` ([step_3.md](./steps/step_3.md))
+
+- [ ] Implementation: autouse lookup stubs and new tool tests, then `query_issue_prs` call, PR associations in `allowlist_for`, and docstring in `toolset/github_read.py`
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
+
+### Step 4: Docs and the `issue_update` skill ([step_4.md](./steps/step_4.md))
+
+- [ ] Implementation: `README.md`, `SECURITY.md`, `docs/release-notes.md`, `.claude/skills/issue_update/SKILL.md`
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against `main` and address findings
+- [ ] PR summary prepared
