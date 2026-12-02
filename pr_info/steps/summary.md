@@ -50,6 +50,8 @@ _git_branch(project_dir, name, create, base, update)
   the other result types: `status`, `old_sha`, `new_sha`, `local_only`, `origin_only`.
   `success` is True only for `updated` / `up_to_date`; `diverged`, `blocked`,
   `no_origin_branch` have `error` None (normal-but-not-done, as `GitResult` documents).
+  Exported from `git_operations/__init__.py` (import + `__all__`) like the other result
+  TypedDicts (`RemoteBranchesResult`, `CommitResult`).
 - **New fetch helper `fetch_origin_pruned(path) -> GitOutput`** plus constant
   `PRUNE_FETCH_ARGS` in `git_operations/origin_fetch.py`: `FETCH_ARGS` with `--prune`
   instead of `--no-prune` (a branch deleted on GitHub leaves no stale
@@ -73,6 +75,7 @@ Created:
 Modified:
 - `src/mcp_workspace/git_operations/origin_fetch.py` — `PRUNE_FETCH_ARGS`, `fetch_origin_pruned`
 - `src/mcp_workspace/git_operations/core.py` — `FastForwardResult`
+- `src/mcp_workspace/git_operations/__init__.py` — export `FastForwardResult`
 - `src/mcp_workspace/git_operations/branches.py` — `fast_forward_current_branch`; `switch_branch` hint text
 - `src/mcp_workspace/toolset/git_write.py` — `update` parameter, docstring
 - `src/mcp_workspace/toolset/_git_write_helpers.py` — orchestration + rendering

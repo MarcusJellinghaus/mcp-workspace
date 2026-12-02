@@ -43,6 +43,12 @@ Docstring of the tool: drop "Never fetches: a branch that exists only on GitHub 
 `"<Switched to|Already on> <name>; <update result>"` and
 `"Error: <switched to|already on> <name>, but not updated: <reason>"`.
 
+Docstring of `do_git_branch` in `_git_write_helpers.py`: Args gains
+`update: Fetch origin with --prune first; without create, then fast-forward the
+branch to origin/<name>.` Returns adds `<Switched to|Already on> <name>; <update
+result>` (with `update=True`) and `Error: <switched to|already on> <name>, but not
+updated: <reason>` to the existing forms.
+
 ## HOW
 
 - Imports in `_git_write_helpers.py`: `fast_forward_current_branch` from
@@ -118,7 +124,14 @@ pattern from `test_git_branch.py`. Helper `_push_commit(clone, branch, path, con
 in a second clone (`make_clone("other")`), check out `branch`, write `path`, commit,
 push `refs/heads/<branch>:refs/heads/<branch>`; return the new SHA. No manual
 `git fetch` in `origin_clone` in any test. Assert the exact line for each case, plus the
-repository state:
+repository state.
+
+Local tracking branches (cases 3 and 10): create the branch in `origin_clone`
+(`git checkout -b <branch>`, one commit for `feature`), `git push -u origin <branch>`,
+`git checkout main`; only then call `make_clone("other")`, which clones the branch.
+The second clone then pushes to it (case 3) or runs `git push origin --delete gone`
+(case 10). The `-u` push sets `refs/remotes/origin/<branch>` in `origin_clone` without a
+fetch.
 
 1. branch only on origin → `Switched to remote-only; already up to date`; tracks `origin/remote-only`.
 2. already on `main`, origin 1 ahead → `Already on main; updated <old7>..<new7> (1 commit)`; HEAD == pushed SHA.
