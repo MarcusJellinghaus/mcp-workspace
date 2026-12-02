@@ -23,6 +23,25 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: Shared `bot_login` helper; body-editor sites use it — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: `test_bot_login` parametrized table in `tests/github_operations/test_trust.py`; `bot_login` in `trust.py` (+ module docstring fix); `_editor_login` and `fetch_body_editor` use it
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: Feedback query selects `__typename`; parsers report `<slug>[bot]` — [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation: parser test, renamed query test, end-to-end trust test (confirm it fails first); query selects `__typename` twice; `_author_login` used by both parsers
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
+
+### Step 3: README and release notes — [step_3.md](./steps/step_3.md)
+
+- [ ] Implementation: README "GitHub configuration" and "Commenter trust" bot allowlist form; `docs/release-notes.md` entry for #439
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review full branch diff against `main`, address findings
+- [ ] PR summary prepared
