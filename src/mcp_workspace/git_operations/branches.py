@@ -9,6 +9,8 @@ from ._push_retry import retry_500
 from .branch_queries import validate_branch_name
 from .core import (
     GIT_NONINTERACTIVE_ENV,
+    FastForwardResult,
+    FastForwardStatus,
     GitResult,
     is_option_like,
     logger,
@@ -400,6 +402,148 @@ def switch_branch(project_dir: Path, name: str) -> GitResult:
     except (InvalidGitRepositoryError, NoSuchPathError):
         return _not_a_repository(project_dir)
     return _result(returncode, stderr, f"git checkout failed (exit {returncode})")
+
+
+def _ff_result(  # pylint: disable=too-many-arguments
+    status: FastForwardStatus,
+    *,
+    old_sha: str | None = None,
+    new_sha: str | None = None,
+    local_only: int = 0,
+    origin_only: int = 0,
+    error: str | None = None,
+    returncode: int | None = None,
+    stderr: str | None = None,
+) -> FastForwardResult:
+    """Build a FastForwardResult; ``success`` follows from ``status``.
+
+    Returns:
+        The result, with ``new_sha`` defaulting to ``old_sha``.
+    """
+    return {
+        "success": status in ("updated", "up_to_date"),
+        "error": error,
+        "returncode": returncode,
+        "stderr": stderr,
+        "status": status,
+        "old_sha": old_sha,
+        "new_sha": new_sha if new_sha is not None else old_sha,
+        "local_only": local_only,
+        "origin_only": origin_only,
+    }
+
+
+def _ff_git_error(command: str, returncode: int, stderr: str) -> FastForwardResult:
+    """Build the result for an unexpected non-zero git exit.
+
+    Returns:
+        A ``status="error"`` result naming ``command`` and its exit code.
+    """
+    return _ff_result(
+        "error",
+        error=f"git {command} failed (exit {returncode})",
+        returncode=returncode,
+        stderr=stderr,
+    )
+
+
+def _git_out(repo: Repo, command: str, *args: str) -> tuple[int, str, str]:
+    """Run git non-interactively without raising on a non-zero exit.
+
+    Returns:
+        ``(returncode, stdout, stderr)``; stdout decoded and stripped.
+    """
+    returncode, out, err = run_git_raw(repo, command, *args, env=GIT_NONINTERACTIVE_ENV)
+    return returncode, out.decode("utf-8", errors="replace").strip(), err
+
+
+def _fast_forward(repo: Repo) -> FastForwardResult:
+    """Fast-forward the branch HEAD points to; see fast_forward_current_branch.
+
+    Returns:
+        The FastForwardResult for ``repo``.
+    """
+    returncode, head, stderr = _git_out(repo, "symbolic_ref", "-q", "HEAD")
+    if returncode != 0 or not head.startswith("refs/heads/"):
+        return _ff_result(
+            "error",
+            error="HEAD is detached; check out a branch first",
+            returncode=returncode,
+            stderr=stderr,
+        )
+    remote = "refs/remotes/origin/" + head.removeprefix("refs/heads/")
+
+    returncode, old_sha, stderr = _git_out(repo, "rev_parse", "--verify", head)
+    if returncode != 0:
+        return _ff_git_error("rev-parse", returncode, stderr)
+    if not _ref_exists(repo, remote):
+        return _ff_result("no_origin_branch", old_sha=old_sha, returncode=0)
+
+    returncode, counts, stderr = _git_out(
+        repo, "rev_list", "--left-right", "--count", f"{head}...{remote}"
+    )
+    if returncode != 0:
+        return _ff_git_error("rev-list", returncode, stderr)
+    local_only, origin_only = (int(n) for n in counts.split())
+    if origin_only == 0:
+        return _ff_result(
+            "up_to_date", old_sha=old_sha, local_only=local_only, returncode=0
+        )
+    if local_only > 0:
+        return _ff_result(
+            "diverged",
+            old_sha=old_sha,
+            local_only=local_only,
+            origin_only=origin_only,
+            returncode=0,
+        )
+
+    # --no-autostash: merge.autoStash would turn git's refusal into a
+    # conflicted tree plus a stash entry.
+    returncode, _, merge_stderr = _git_out(
+        repo, "merge", "--ff-only", "--no-autostash", remote
+    )
+    if returncode != 0:
+        return _ff_result(
+            "blocked",
+            old_sha=old_sha,
+            origin_only=origin_only,
+            returncode=returncode,
+            stderr=merge_stderr,
+        )
+    returncode, new_sha, stderr = _git_out(repo, "rev_parse", "--verify", head)
+    if returncode != 0:
+        return _ff_git_error("rev-parse", returncode, stderr)
+    return _ff_result(
+        "updated",
+        old_sha=old_sha,
+        new_sha=new_sha,
+        origin_only=origin_only,
+        returncode=0,
+        stderr=merge_stderr,
+    )
+
+
+def fast_forward_current_branch(project_dir: Path) -> FastForwardResult:
+    """Fast-forward the checked-out branch to ``refs/remotes/origin/<branch>``.
+
+    Never fetches, pushes, rebases or creates a merge commit. Uses the same-name
+    remote-tracking ref, not the configured upstream; full refs only, so a tag of
+    the same name is never picked up.
+
+    Args:
+        project_dir: Path to the project directory containing git repository
+
+    Returns:
+        FastForwardResult; a detached HEAD or a failing git command is
+        ``status="error"``.
+    """
+    logger.debug("Fast-forwarding current branch in %s", project_dir)
+    try:
+        with safe_repo_context(project_dir) as repo:
+            return _fast_forward(repo)
+    except (InvalidGitRepositoryError, NoSuchPathError):
+        return _ff_result("error", error=_not_a_repository(project_dir)["error"])
 
 
 def delete_local_branch_force(project_dir: Path, name: str) -> GitResult:
