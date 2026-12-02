@@ -34,6 +34,11 @@ def fetch_origin_pruned(path: Path) -> GitOutput:
   (default `GIT_NETWORK_TIMEOUT`). One attempt, no retry.
 - `GitOutput` is already imported from `._subprocess_git`.
 - Do not change `FETCH_ARGS` or `fetch_origin`.
+- Update the module docstring (today: "Fetch a reference project's ``origin``, retrying
+  once.") to cover both helpers: `fetch_origin` fetches a reference project's `origin`
+  and retries once; `fetch_origin_pruned` fetches the workspace's `origin` with
+  `--prune` in one attempt. Keep the note that only remote-tracking refs are updated
+  and that maintenance and auto-gc are off.
 
 ## ALGORITHM
 

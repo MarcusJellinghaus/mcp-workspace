@@ -59,6 +59,11 @@ updated: <reason>` to the existing forms.
   `do_git_branch` still wraps the body in `run_tool`.
 - `switch_branch` not-found message becomes
   `f"Branch '{name}' not found locally or as origin/{name}; git_branch(update=True) fetches first"`.
+  That hint only reaches `update=False` callers: with `update=True`, `_git_branch` checks
+  after the fetch that `refs/heads/<name>` or `refs/remotes/origin/<name>` resolves
+  (`resolve_commit`, already imported) and otherwise returns
+  `f"Error: branch '{name}' not found locally or as origin/{name} after fetching origin"`
+  without calling `switch_branch`.
 
 ## ALGORITHM
 
@@ -66,6 +71,8 @@ updated: <reason>` to the existing forms.
 # _git_branch: existing guards unchanged, then
 if update and not (fetched := fetch_origin_pruned(project_dir))["success"]: return failure(fetched)
 if create: <existing create path, unchanged>          # no fast-forward
+if update and not (resolve_commit(refs/heads/<name>) or resolve_commit(refs/remotes/origin/<name>)):
+    return f"Error: branch '{name}' not found locally or as origin/{name} after fetching origin"
 was_current = update and get_current_branch_name(project_dir) == name
 result = switch_branch(project_dir, name);  not success → failure(result)
 return _render_update(name, was_current, fast_forward_current_branch(project_dir)) if update else f"Switched to {name}"
@@ -112,6 +119,9 @@ Extend the `lib` fixture defaults with `fetch_origin_pruned` (successful `GitOut
 - `create=True, update=True` → fetch called once, `create_and_switch_branch` called,
   `fast_forward_current_branch` not called; result `Created feature from HEAD (<sha7>)`.
 - `update=False` (existing `test_switch`) → fetch and fast-forward not called.
+- `update=True`, `resolve_commit` returning None → `Error: branch 'feature' not found
+  locally or as origin/feature after fetching origin`; fetch called, `switch_branch` and
+  the fast-forward not called.
 - `status="error"` from the fast-forward → `Error: switched to feature, but not updated: <error>`
   (the only line the integration tests cannot reach).
 - `test_switch_typo` (integration class): assert `"update=True"` in the result instead of
@@ -145,9 +155,10 @@ fetch.
 10. branch deleted on origin (`gone` pushed, local tracking branch created, second clone `push origin --delete gone`), switch from `main` → `Switched to gone; no origin/gone, not updated`; `refs/remotes/origin/gone` no longer exists.
 11. local tag `origin/main` at the old HEAD, origin 1 ahead → still `updated` to the pushed SHA (full refs; a tag is not picked up).
 12. dirty file blocks the switch → `Error: ...` from checkout; still on `main`.
-13. no `origin` remote (`git remote remove origin`) → starts with `Error: git fetch`; branch unchanged.
-14. `create=True, update=True, base="origin/main"`, origin 1 ahead → `Created feature from origin/main (<pushed7>)`.
-15. `create=True, update=True` for a name only just pushed to origin → `Error: origin/feature already exists; ...`.
+13. name on neither side (`no-such-branch`) → exactly `Error: branch 'no-such-branch' not found locally or as origin/no-such-branch after fetching origin` (no `update=True` hint); still on `main`, no branch created.
+14. no `origin` remote (`git remote remove origin`) → starts with `Error: git fetch`; branch unchanged.
+15. `create=True, update=True, base="origin/main"`, origin 1 ahead → `Created feature from origin/main (<pushed7>)`.
+16. `create=True, update=True` for a name only just pushed to origin → `Error: origin/feature already exists; ...`.
 
 If `tests/toolset/test_git_branch_update.py` exceeds the file size limit
-(`check_file_size`), split cases 13–15 into `tests/toolset/test_git_branch_update_create.py`.
+(`check_file_size`), split cases 14–16 into `tests/toolset/test_git_branch_update_create.py`.

@@ -14,7 +14,8 @@ _git_branch(project_dir, name, create, base, update)
   1. existing guards (base needs create, guard_name name/base, guard_operation)  — no network before these
   2. fetch_origin_pruned(project_dir)            failure → "Error: ..."  (nothing changed)
   3. create=True  → existing create path, no fast-forward
-  4. was_current = get_current_branch_name() == name
+  4. neither refs/heads/<name> nor refs/remotes/origin/<name> → "Error: branch ... after fetching origin"
+     was_current = get_current_branch_name() == name
      switch_branch(name)                         failure → "Error: ..." as today
   5. fast_forward_current_branch(project_dir)    → rendered as "<Switched to|Already on> <name>; <update part>"
 ```
@@ -33,6 +34,7 @@ _git_branch(project_dir, name, create, base, update)
 | diverged | `Error: <prefix lower> <name>, but not updated: diverged (<n> local, <m> on origin)` |
 | git refused the merge (local changes in the way) | `Error: <prefix lower> <name>, but not updated: fast-forward refused` + `\n<git stderr>` |
 | unexpected library error | `Error: <prefix lower> <name>, but not updated: <error>` (+ stderr) |
+| name on neither side after the fetch | `Error: branch '<name>' not found locally or as origin/<name> after fetching origin` |
 | fetch failed / no origin remote / switch failed | `Error: <reason>` (via `failure()`) |
 
 ## Architectural / design changes
@@ -64,6 +66,8 @@ _git_branch(project_dir, name, create, base, update)
   fetch from the `git` read tool failing on a ref lock surfaces as `Error:` (run_git_timed
   never raises).
 - **`switch_branch` hint text**: "run git fetch first" → points to `git_branch(update=True)`.
+  Only `update=False` callers see it; `update=True` checks the refs after its fetch and
+  returns its own not-found line.
 - `merge --no-autostash` needs git ≥ 2.27 (documented in the release notes, no probe).
 
 ## Files
