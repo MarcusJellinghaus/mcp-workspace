@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Shared `bot_login` helper; body-editor sites use it — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: `test_bot_login` parametrized table in `tests/github_operations/test_trust.py`; `bot_login` in `trust.py` (+ module docstring fix); `_editor_login` and `fetch_body_editor` use it
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `test_bot_login` parametrized table in `tests/github_operations/test_trust.py`; `bot_login` in `trust.py` (+ module docstring fix); `_editor_login` and `fetch_body_editor` use it
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: Feedback query selects `__typename`; parsers report `<slug>[bot]` — [step_2.md](./steps/step_2.md)
 

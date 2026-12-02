@@ -11,7 +11,7 @@ from collections.abc import Callable
 from github.Repository import Repository
 
 from ..base_manager import BaseGitHubManager, _cached_login
-from ..trust import is_trusted_author
+from ..trust import bot_login, is_trusted_author
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ def fetch_body_editor(
         if not editor or not editor.get("login"):
             return None
         login: str = editor["login"]
-        return f"{login}[bot]" if editor.get("__typename") == "Bot" else login
+        return bot_login(login, editor.get("__typename"))
     except Exception:  # pylint: disable=broad-exception-caught
         logger.debug(
             "Body editor lookup failed for issue #%s", issue_number, exc_info=True

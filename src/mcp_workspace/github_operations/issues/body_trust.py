@@ -18,7 +18,7 @@ from ..caching.errors import (
     rate_limit_guard,
     to_rate_limit_error,
 )
-from ..trust import is_trusted_author, normalize_author_association
+from ..trust import bot_login, is_trusted_author, normalize_author_association
 from .base_branch_trust import _BODY_EDITOR_QUERY
 from .types import IssueData
 
@@ -116,7 +116,7 @@ def _editor_login(result: Any) -> str | None:
     login = editor.get("login") if isinstance(editor, dict) else None
     if not isinstance(login, str) or not login.strip():
         raise _LookupFailed(_EDITOR_LOGIN_MISSING)
-    return f"{login}[bot]" if editor.get("__typename") == "Bot" else login
+    return bot_login(login, editor.get("__typename"))
 
 
 def check_body_trust(
