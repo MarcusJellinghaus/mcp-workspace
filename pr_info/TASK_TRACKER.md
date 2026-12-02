@@ -43,9 +43,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 4: Docs and the `issue_update` skill ([step_4.md](./steps/step_4.md))
 
-- [ ] Implementation: `README.md`, `SECURITY.md`, `docs/release-notes.md`, `.claude/skills/issue_update/SKILL.md`
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `README.md`, `SECURITY.md`, `docs/release-notes.md`, `.claude/skills/issue_update/SKILL.md`
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
