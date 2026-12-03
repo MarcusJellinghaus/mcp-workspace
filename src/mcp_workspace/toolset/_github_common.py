@@ -305,6 +305,50 @@ def dependency_lines(
     return texts[0], texts[1]
 
 
+def blocked_markers(manager: "IssueManager", children: list[Any]) -> list[str]:
+    """Build the ``[blocked by ...]`` marker of each sub-issue row.
+
+    Only open children with open blockers get a marker; each costs one
+    lookup in the child's own repository. After the first rate limit, the
+    remaining markers render their open count without a lookup.
+
+    Args:
+        manager: Manager the sub-issues were read with.
+        children: Sub-issues as returned by ``list_sub_issues``.
+
+    Returns:
+        One marker per child ("" for none), in the order of ``children``.
+    """
+    # Lazy imports: keep PyGithub off the server startup import path
+    from mcp_workspace.github_operations.base_manager import (
+        repo_full_name_from_api_url,
+    )
+    from mcp_workspace.github_operations.formatters import format_blocked_marker
+    from mcp_workspace.github_operations.issues.types import dependency_summary
+
+    markers: list[str] = []
+    stopped = False
+    base: str | None = None
+    for child in children:
+        open_count = dependency_summary(child).blocked_by_open or 0
+        if child.state != "open" or open_count <= 0:
+            markers.append("")
+            continue
+        base = base or repo_full_name(manager) or manager.repo_identifier.full_name
+        refs = None
+        if not stopped:
+            try:
+                # repository_url, not .repository: the latter is a lazy GET
+                child_repo = repo_full_name_from_api_url(child.repository_url)
+                refs = dependency_refs(manager, child_repo, child.number, "blocked_by")
+            except Exception:  # pylint: disable=broad-exception-caught
+                # dependency_refs swallows every API error but a rate limit
+                logger.debug("Dependency lookup rate-limited", exc_info=True)
+                stopped = True
+        markers.append(format_blocked_marker(open_count, refs, base))
+    return markers
+
+
 def api_error(exc: Exception, reference_name: str | None) -> str:
     """Render a GitHub or validation error as a caller-facing error string.
 

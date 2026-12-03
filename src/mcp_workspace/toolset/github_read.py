@@ -14,6 +14,7 @@ from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset._github_common import (
     allowlist_for,
     api_error,
+    blocked_markers,
     dependency_lines,
     issue_manager,
     linked_branches,
@@ -576,9 +577,14 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         Reads from the workspace repository, or the reference project's repository
         when reference_name is given.
 
+        An open child with open blockers gets "[blocked by #3, owner/repo#5]"
+        before the title, or "[blocked by N open]" when no open blocker is
+        readable. Each such child costs one extra request; closed children
+        get no marker.
+
         Returns:
-            One "#<number>  <state>  <title>" line per sub-issue, with
-            "[untrusted @login] " before the title for untrusted authors,
+            One "#<number>  <state>  <title>" line per sub-issue, with the
+            blocked marker and then "[untrusted @login] " before the title,
             "No sub-issues." when there are none, or error message string.
         """
         # Lazy import: keeps PyGithub off the server startup import path
@@ -610,10 +616,13 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 for c in children
             ]
             trusted = allowlist_for(assoc for _, assoc in authors)
+            markers = blocked_markers(manager, children)
             return "\n".join(
-                f"#{c.number}  {c.state}  {untrusted_prefix(login, assoc, trusted)}"
-                f"{c.title}"
-                for c, (login, assoc) in zip(children, authors, strict=True)
+                f"#{c.number}  {c.state}  {marker + '  ' if marker else ''}"
+                f"{untrusted_prefix(login, assoc, trusted)}{c.title}"
+                for c, (login, assoc), marker in zip(
+                    children, authors, markers, strict=True
+                )
             )
         except (GithubException, RetryError, ValueError) as exc:
             return api_error(exc, reference_name)
