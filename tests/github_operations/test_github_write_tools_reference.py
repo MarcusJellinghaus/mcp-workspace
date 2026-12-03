@@ -106,6 +106,8 @@ _TOOL_CASES: list[tuple[str, dict[str, Any]]] = [
     ("github_subissue_add", {"parent_number": 42, "child_number": 43}),
     ("github_subissue_list", {"parent_number": 42}),
     ("github_subissue_remove", {"parent_number": 42, "child_number": 43}),
+    ("github_issue_blocked_by_add", {"number": 42, "blocker": 43}),
+    ("github_issue_blocked_by_remove", {"number": 42, "blocker": 43}),
 ]
 _TOOL_IDS = [
     "label_list",
@@ -116,6 +118,8 @@ _TOOL_IDS = [
     "subissue_add",
     "subissue_list",
     "subissue_remove",
+    "issue_blocked_by_add",
+    "issue_blocked_by_remove",
 ]
 
 

@@ -37,9 +37,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: Toolset `github_issue_blocked_by_add` / `_remove` — [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation: tests (`test_github_dependencies_tools.py`, `EXPECTED`, schema snapshots, reference cases) + `github_dependencies.py`, `reference_name_text` move, `_GROUPS` registration
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, file size ≤ 750) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests (`test_github_dependencies_tools.py`, `EXPECTED`, schema snapshots, reference cases) + `github_dependencies.py`, `reference_name_text` move, `_GROUPS` registration
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, file size ≤ 750) — fix all issues
+- [x] Commit message prepared
 
 ### Step 4: Documentation of the new tools — [step_4.md](./steps/step_4.md)
 

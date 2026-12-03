@@ -12,6 +12,7 @@ from mcp_workspace.toolset._github_common import (
     issue_manager,
     pr_manager,
     ref_suffix,
+    reference_name_text,
     resolve_base_branch,
     tool_error,
 )
@@ -30,22 +31,6 @@ _BODY_FILE_RULES = (
     "Same path rules as read_file: gitignored paths are refused unless "
     ".mcp-file-access exposes them."
 )
-
-
-def _reference_name_text(effect: str) -> str:
-    """Describe the reference_name parameter of one write tool.
-
-    Args:
-        effect: What happens in the reference project's repository, ending
-            right before "that project's GitHub repository".
-
-    Returns:
-        The parameter description.
-    """
-    return (
-        f"Optional reference project name. When set, {effect} that project's "
-        "GitHub repository instead of the workspace repository."
-    )
 
 
 def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
@@ -83,7 +68,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ] = None,
         reference_name: Annotated[
             str | None,
-            Field(description=_reference_name_text("the issue is created in")),
+            Field(description=reference_name_text("the issue is created in")),
         ] = None,
         body_file: Annotated[
             str | None,
@@ -183,7 +168,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ] = None,
         reference_name: Annotated[
             str | None,
-            Field(description=_reference_name_text("the issue is edited in")),
+            Field(description=reference_name_text("the issue is edited in")),
         ] = None,
         body_file: Annotated[
             str | None,
@@ -352,7 +337,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ] = None,
         reference_name: Annotated[
             str | None,
-            Field(description=_reference_name_text("the issue is changed in")),
+            Field(description=reference_name_text("the issue is changed in")),
         ] = None,
         refresh_labels: Annotated[
             bool, Field(description="Force a reload of the label cache from GitHub.")
@@ -408,7 +393,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ],
         reference_name: Annotated[
             str | None,
-            Field(description=_reference_name_text("both issues are in")),
+            Field(description=reference_name_text("both issues are in")),
         ] = None,
     ) -> str:
         """Link an existing issue as a sub-issue of another. This writes to GitHub.
@@ -443,7 +428,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ],
         reference_name: Annotated[
             str | None,
-            Field(description=_reference_name_text("both issues are in")),
+            Field(description=reference_name_text("both issues are in")),
         ] = None,
     ) -> str:
         """Unlink a sub-issue from its parent. This writes to GitHub.
@@ -476,7 +461,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ] = "",
         reference_name: Annotated[
             str | None,
-            Field(description=_reference_name_text("the comment is posted to")),
+            Field(description=reference_name_text("the comment is posted to")),
         ] = None,
         body_file: Annotated[
             str | None,
@@ -535,7 +520,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ],
         reference_name: Annotated[
             str | None,
-            Field(description=_reference_name_text("the reply is posted to")),
+            Field(description=reference_name_text("the reply is posted to")),
         ] = None,
     ) -> str:
         """Reply to an inline PR review comment. This writes to GitHub.
@@ -576,7 +561,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ],
         reference_name: Annotated[
             str | None,
-            Field(description=_reference_name_text("the thread is resolved on")),
+            Field(description=reference_name_text("the thread is resolved on")),
         ] = None,
     ) -> str:
         """Resolve an inline PR review thread. This writes to GitHub.
