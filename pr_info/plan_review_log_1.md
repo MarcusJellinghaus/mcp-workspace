@@ -49,3 +49,17 @@ tasks
 applied
 applied
 applied
+
+## Round 3 — 2026-12-03
+
+**Findings**:
+
+`pr_info/steps/step_6.md:12` — medium — Adding the `blocked` param to `github_issue_list` changes its input schema, so `tests/toolset/test_tool_schema_snapshot.py` will fail against `tests/toolset/tool_schemas/github_issue_list.json`, which has no `blocked` property. The step's WHERE/Tests do not list that snapshot. Add it, with `"blocked": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "default": null}`, so the step stays one green commit.
+
+**Decisions**:
+
+dismiss
+
+**Changes**:
+
+dismiss
