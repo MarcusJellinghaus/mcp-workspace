@@ -171,10 +171,16 @@ class DependenciesMixin:
             blocker.state,
         )
 
+        try:
+            current = self.list_dependencies(repo.full_name, number, "blocked_by")
+        except GithubException as exc:
+            if format_rate_limit_error(exc) is not None:
+                raise
+            raise ValueError(f"issue #{number}: {_github_message(exc)}") from exc
         linked = any(
             existing.repo_full_name.casefold() == ref.repo_full_name.casefold()
             and existing.number == ref.number
-            for existing in self.list_dependencies(repo.full_name, number, "blocked_by")
+            for existing in current
         )
         ref_text = format_dependency_ref(ref, repo.full_name)
         if linked and not remove:

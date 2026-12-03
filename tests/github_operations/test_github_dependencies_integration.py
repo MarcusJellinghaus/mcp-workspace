@@ -75,6 +75,38 @@ def _wait_link(
     )
 
 
+def _add_until_count(
+    add: Callable[..., str],
+    remove: Callable[..., str],
+    manager: IssueManager,
+    repo: str,
+    blocked: int,
+    blocker: int,
+    expected: int,
+) -> str:
+    """Add the link until the add reply reports `expected` open blockers.
+
+    The count is read from the write response, which may lag. A reply with
+    another count is undone and the link added again, so the poll ends on a
+    reply that carries the post-write count.
+
+    Returns:
+        The accepted add reply.
+    """
+    count = f"(open blockers: {expected}, may lag)"
+
+    def _attempt() -> str:
+        reply = add(blocked, blocker)
+        assert reply.startswith(f"Marked #{blocked} as blocked by #{blocker}"), reply
+        _wait_link(manager, repo, blocked, blocker, present=True)
+        if count not in reply:
+            remove(blocked, blocker)
+            _wait_link(manager, repo, blocked, blocker, present=False)
+        return reply
+
+    return _poll(_attempt, lambda reply: count in reply)
+
+
 def test_blocked_by_lifecycle(github_test_setup: "GitHubTestSetup") -> None:
     """Add and remove links in every blocker form, then the error and close paths."""
     project_dir = github_test_setup["project_dir"]
@@ -124,9 +156,8 @@ def test_blocked_by_lifecycle(github_test_setup: "GitHubTestSetup") -> None:
         reply = remove(b, a)
         assert f"not blocked by #{a}" in reply, reply
 
-        reply = add(b, a)
+        reply = _add_until_count(add, remove, manager, repo, b, a, expected=1)
         assert reply.startswith(f"Marked #{b} as blocked by #{a} — {b_url}"), reply
-        _wait_link(manager, repo, b, a, present=True)
         assert manager.close_issue(a)["state"] == "closed"
         _poll(
             lambda: manager.get_issue(b),

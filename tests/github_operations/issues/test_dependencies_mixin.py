@@ -210,6 +210,33 @@ class TestWriteBlockedBy:
         with pytest.raises(ValueError, match=r"^issue #5: Gone$"):
             manager.write_blocked_by(5, manager, 7, remove=False)
 
+    def test_pre_check_error_is_labelled(self) -> None:
+        """A failed blocker listing names the blocked issue; nothing is written."""
+        manager = _manager("owner/repo")
+        blocked = _issue(5)
+        manager._get_issue_checked.side_effect = [blocked, _issue(7)]
+        manager.list_dependencies.side_effect = GithubException(
+            404, {"message": "Not Found"}, None
+        )
+
+        with pytest.raises(ValueError, match=r"^issue #5: Not Found$") as info:
+            manager.write_blocked_by(5, manager, 7, remove=False)
+
+        assert isinstance(info.value.__cause__, GithubException)
+        blocked.add_blocked_by.assert_not_called()
+
+    def test_rate_limit_on_pre_check_propagates(self) -> None:
+        """A rate limit from the blocker listing is re-raised unchanged."""
+        manager = _manager("owner/repo")
+        manager._get_issue_checked.side_effect = [_issue(5), _issue(7)]
+        error = _rate_limit()
+        manager.list_dependencies.side_effect = error
+
+        with pytest.raises(GithubException) as info:
+            manager.write_blocked_by(5, manager, 7, remove=False)
+
+        assert info.value is error
+
     def test_blocker_repo_unavailable(self) -> None:
         """An unreadable blocker repo is reported by name."""
         manager = _manager("owner/repo")
