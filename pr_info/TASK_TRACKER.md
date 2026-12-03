@@ -55,9 +55,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 6: Integration test against the test repo — [step_6.md](./steps/step_6.md)
 
-- [ ] Implementation: `test_github_dependencies_integration.py` (lifecycle + cache query acceptance)
-- [ ] Quality checks (pylint, mypy, pytest `-n auto`, single-module `github_integration` run) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `test_github_dependencies_integration.py` (lifecycle + cache query acceptance)
+- [x] Quality checks (pylint, mypy, pytest `-n auto`, single-module `github_integration` run) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
