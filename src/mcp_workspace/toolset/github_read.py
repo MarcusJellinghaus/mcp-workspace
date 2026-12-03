@@ -422,30 +422,41 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         this tool adds. "type:pull-request" is not GitHub syntax and is rejected
         with an error rather than sent, so that literal string cannot be used as
         free text either. Any other qualifier can be included inline (e.g.,
-        "fix login is:pull-request author:marcus"). Rows by untrusted authors are
-        prefixed with "[untrusted @login]".
+        "fix login is:pull-request author:marcus"). "is:blocked", "is:blocking",
+        "blocked-by:" and "blocking:" (negated too) reflect native dependency
+        links; such a query is sent with GitHub's advanced search and wrapped
+        in parentheses there, so an OR stays inside the repo scope. Rows by
+        untrusted authors are prefixed with "[untrusted @login]".
 
         Returns:
             Compact summary lines, or error message string.
         """
         # Lazy import: keeps PyGithub off the server startup import path
+        from mcp_workspace.github_operations import search
         from mcp_workspace.github_operations.formatters import format_search_results
-        from mcp_workspace.github_operations.search import SearchSpec
         from mcp_workspace.github_operations.trust import normalize_author_association
 
         try:
-            spec = SearchSpec.from_arguments(query, state, labels, assignee)
+            spec = search.SearchSpec.from_arguments(
+                query, state, labels, assignee, sort, order
+            )
             manager = issue_manager(ctx, reference_name)
             repo = manager._get_repository()  # pylint: disable=protected-access
             if not repo:
                 return repo_access_error(manager)
-            kwargs: dict[str, str] = {"query": spec.to_query(repo.full_name)}
-            if sort:
-                kwargs["sort"] = sort
-            if order:
-                kwargs["order"] = order
+            q = spec.to_query(repo.full_name)
             # pylint: disable=protected-access
-            results = manager._github_client.search_issues(**kwargs)
+            if spec.needs_advanced_search:
+                results = search.search_issues_advanced(
+                    manager._github_client, q, sort, order
+                )
+            else:
+                kwargs: dict[str, str] = {"query": q}
+                if sort:
+                    kwargs["sort"] = sort
+                if order:
+                    kwargs["order"] = order
+                results = manager._github_client.search_issues(**kwargs)
             items: list[dict[str, Any]] = []
             # max(0, ...) because islice rejects a negative stop, where the old
             # enumerate guard simply collected nothing.

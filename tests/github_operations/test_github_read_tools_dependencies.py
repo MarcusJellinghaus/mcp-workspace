@@ -9,8 +9,10 @@ from mcp_workspace.github_operations.issues.types import DependencyRef, IssueDat
 from tests.conftest import ToolMap
 
 from ._github_read_tools_helpers import make_issue
+from .search_helpers import FakeSearchResults, make_search_items
 
 _MANAGER = "mcp_workspace.github_operations.issues.IssueManager"
+_ADVANCED = "mcp_workspace.github_operations.search.search_issues_advanced"
 
 
 def _issue(
@@ -458,3 +460,70 @@ def test_subissue_marker_precedes_untrusted_prefix(
     result = tools["github_subissue_list"](parent_number=3)
 
     assert result == "#12  open  [blocked by #3]  [untrusted @x] Title"
+
+
+def _search_manager(mock_manager_cls: MagicMock) -> MagicMock:
+    mock_mgr = MagicMock()
+    mock_mgr._get_repository.return_value.full_name = "o/r"
+    mock_mgr._github_client.search_issues.return_value = FakeSearchResults(
+        make_search_items(2)
+    )
+    mock_manager_cls.return_value = mock_mgr
+    return mock_mgr
+
+
+@patch(_ADVANCED)
+@patch(_MANAGER)
+def test_search_dependency_query_uses_advanced_transport(
+    mock_manager_cls: MagicMock, mock_advanced: MagicMock, tools: ToolMap
+) -> None:
+    """A dependency qualifier goes to the advanced transport, wrapped."""
+    mock_mgr = _search_manager(mock_manager_cls)
+    mock_advanced.return_value = FakeSearchResults(make_search_items(1))
+
+    result = tools["github_search"](
+        query="is:blocked OR is:blocking", sort="updated", order="desc"
+    )
+
+    assert "#1" in result
+    mock_advanced.assert_called_once_with(
+        mock_mgr._github_client,
+        "repo:o/r is:issue (is:blocked OR is:blocking)",
+        "updated",
+        "desc",
+    )
+    mock_mgr._github_client.search_issues.assert_not_called()
+
+
+@patch(_ADVANCED)
+@patch(_MANAGER)
+def test_search_plain_query_keeps_plain_transport(
+    mock_manager_cls: MagicMock, mock_advanced: MagicMock, tools: ToolMap
+) -> None:
+    """A query without dependency qualifiers uses search_issues unchanged."""
+    mock_mgr = _search_manager(mock_manager_cls)
+
+    result = tools["github_search"](query="bug", sort="created")
+
+    assert "#2" in result
+    mock_mgr._github_client.search_issues.assert_called_once_with(
+        query="repo:o/r is:issue bug", sort="created"
+    )
+    mock_advanced.assert_not_called()
+
+
+@patch(_ADVANCED)
+@patch(_MANAGER)
+def test_search_dependency_query_invalid_sort_makes_no_request(
+    mock_manager_cls: MagicMock, mock_advanced: MagicMock, tools: ToolMap
+) -> None:
+    """An invalid sort on the advanced path is an error before any request."""
+    mock_mgr = _search_manager(mock_manager_cls)
+
+    result = tools["github_search"](query="is:blocked", sort="bogus")
+
+    assert result.startswith("Error:")
+    assert "Invalid sort: bogus" in result
+    mock_advanced.assert_not_called()
+    mock_mgr._github_client.search_issues.assert_not_called()
+    mock_mgr._get_repository.assert_not_called()

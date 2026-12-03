@@ -1,11 +1,70 @@
-"""Tests for SearchSpec dependency qualifiers - GitHub's advanced search path.
+"""Tests for GitHub's advanced search path: SearchSpec and its transport.
 
-Pure unit tests: no mocks, no server fixture.
+No server fixture; the transport tests mock only the PyGithub requester.
 """
+
+from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
-from mcp_workspace.github_operations.search import SearchSpec
+from mcp_workspace.github_operations.search import SearchSpec, search_issues_advanced
+
+
+def _search_payload(number: int) -> dict[str, Any]:
+    return {
+        "number": number,
+        "title": f"Item {number}",
+        "state": "open",
+        "url": f"https://api.github.com/repos/o/r/issues/{number}",
+        "repository_url": "https://api.github.com/repos/o/r",
+        "labels": [],
+    }
+
+
+def _client(requester: MagicMock) -> MagicMock:
+    client = MagicMock()
+    client.requester = requester
+    return client
+
+
+def test_advanced_transport_sends_advanced_search_param() -> None:
+    """One GET to /search/issues carries q, advanced_search, sort and order."""
+    requester = MagicMock()
+    requester.requestJsonAndCheck.return_value = (
+        {},
+        {"total_count": 1, "items": [_search_payload(7)]},
+    )
+
+    results = search_issues_advanced(
+        _client(requester), "repo:o/r (is:blocked)", "updated", "asc"
+    )
+    items = list(results)
+
+    assert [item.number for item in items] == [7]
+    assert results.totalCount == 1
+    requester.requestJsonAndCheck.assert_called_once()
+    call = requester.requestJsonAndCheck.call_args
+    assert call.args[0] == "GET"
+    assert call.args[1] == "/search/issues"
+    params = call.kwargs["parameters"]
+    assert params["q"] == "repo:o/r (is:blocked)"
+    assert params["advanced_search"] == "true"
+    assert params["sort"] == "updated"
+    assert params["order"] == "asc"
+
+
+def test_advanced_transport_omits_unset_sort_and_order() -> None:
+    """Without sort/order, neither parameter is sent."""
+    requester = MagicMock()
+    requester.requestJsonAndCheck.return_value = ({}, {"total_count": 0, "items": []})
+
+    assert not list(search_issues_advanced(_client(requester), "q", None, None))
+
+    params = requester.requestJsonAndCheck.call_args.kwargs["parameters"]
+    assert "sort" not in params
+    assert "order" not in params
+    assert params["advanced_search"] == "true"
 
 
 @pytest.mark.parametrize(

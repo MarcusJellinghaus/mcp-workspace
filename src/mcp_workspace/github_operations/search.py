@@ -1,13 +1,21 @@
-"""GitHub issue-search query construction and argument validation.
+"""GitHub issue-search query construction, argument validation and transport.
 
 Two-phase by design: from_arguments validates without needing a repository,
 to_query assembles once the repository is known. The github_search tool in
 toolset/github_read.py can therefore reject bad input before paying for a
-network round-trip.
+network round-trip. search_issues_advanced sends queries that need GitHub's
+advanced search.
 """
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from github.Issue import IssueSearchResult
+from github.PaginatedList import PaginatedList
+
+if TYPE_CHECKING:
+    from github import Github
 
 # A qualifier starts a token at the start of the query, after whitespace, or
 # right after "(" - so "(is:pr OR ...)" names a type like "is:pr" does.
@@ -183,3 +191,29 @@ class SearchSpec:
             parts.append(f"assignee:{self.assignee}")
         # `if p` drops an empty query, so no double or trailing space
         return " ".join(p for p in parts if p)
+
+
+def search_issues_advanced(
+    client: "Github", query: str, sort: str | None, order: str | None
+) -> PaginatedList[IssueSearchResult]:
+    """Search issues with GitHub's advanced search.
+
+    Github.search_issues cannot add URL parameters, and dependency qualifiers
+    only work with advanced_search=true, so the PaginatedList is built here on
+    the same endpoint and item type.
+
+    Args:
+        client: Authenticated PyGithub client.
+        query: Complete query string, as built by SearchSpec.to_query.
+        sort: Sort field, already validated by SearchSpec, or None.
+        order: "asc" or "desc", already validated by SearchSpec, or None.
+
+    Returns:
+        Lazy paginated results; no request is sent until iterated.
+    """
+    params = {"q": query, "advanced_search": "true"}
+    if sort:
+        params["sort"] = sort
+    if order:
+        params["order"] = order
+    return PaginatedList(IssueSearchResult, client.requester, "/search/issues", params)

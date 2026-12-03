@@ -73,9 +73,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 9: Advanced-search transport and `github_search` wiring — [step_9.md](./steps/step_9.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks (pylint, pytest, mypy, lint-imports, file size ≤ 750) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks (pylint, pytest, mypy, lint-imports, file size ≤ 750) — fix all issues
+- [x] Commit message prepared
 
 ### Step 10: Cache schema version 2 forces one full refresh — [step_10.md](./steps/step_10.md)
 
