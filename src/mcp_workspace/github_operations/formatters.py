@@ -6,6 +6,7 @@ No API calls or manager dependencies.
 
 from typing import Any, TypedDict
 
+from mcp_workspace.github_operations.issues.issue_prs import IssuePRs
 from mcp_workspace.github_operations.issues.types import CommentData, IssueData
 from mcp_workspace.github_operations.pr_types import ConversationCommentData
 from mcp_workspace.github_operations.trust import is_trusted_author
@@ -138,6 +139,40 @@ def _fence(text: str, login: str | None, association: str | None, fence_id: str)
     )
 
 
+_CLOSED_REASONS = {"NOT_PLANNED": "not planned", "DUPLICATE": "duplicate"}
+_NO_ISSUE_PRS = IssuePRs()
+
+
+def _issue_pr_lines(issue_prs: IssuePRs | None, trusted: frozenset[str]) -> list[str]:
+    """Render an issue's PR lines followed by its Closed line.
+
+    Args:
+        issue_prs: The issue's PRs and how it was closed, or None when the
+            lookup failed.
+        trusted: Lowercased login allowlist from `get_trusted_commenters`.
+
+    Returns:
+        One "PR:" line per PR in the given order, then a "Closed" line for a
+        closed issue; a single failure line when issue_prs is None.
+    """
+    if issue_prs is None:
+        return ["PR: unknown (lookup failed)"]
+    lines: list[str] = []
+    for pr in issue_prs.prs:
+        state = "open (draft)" if pr.state == "open" and pr.is_draft else pr.state
+        prefix = untrusted_prefix(pr.author, pr.association, trusted)
+        lines.append(f"PR: {prefix}{pr.ref} {state} → {pr.base}")
+    if issue_prs.closed:
+        if issue_prs.state_reason == "COMPLETED":
+            by = f" by {issue_prs.closer}" if issue_prs.closer else ""
+            lines.append(f"Closed: completed{by}")
+        elif issue_prs.state_reason in _CLOSED_REASONS:
+            lines.append(f"Closed: {_CLOSED_REASONS[issue_prs.state_reason]}")
+        else:
+            lines.append("Closed")
+    return lines
+
+
 def format_issue_view(
     issue: IssueData,
     comments: list[CommentData],
@@ -148,6 +183,7 @@ def format_issue_view(
     linked_branches: list[str] | None = None,
     include_linked_branches: bool = False,
     body_note: str | None = None,
+    issue_prs: IssuePRs | None = _NO_ISSUE_PRS,
 ) -> str:
     """Format a single issue with full detail for LLM consumption.
 
@@ -168,6 +204,10 @@ def format_issue_view(
         body_note: Replaces the body text (e.g. a pointer to a file holding
             the raw body). For an untrusted author only the title stays fenced
             and the note follows outside the fence. None keeps today's output.
+        issue_prs: The issue's PRs and how it was closed, rendered as "PR:"
+            lines and a "Closed" line after the Linked branches line.
+            ``IssuePRs()`` (the default) renders nothing; None renders
+            "PR: unknown (lookup failed)".
 
     Returns:
         Formatted multi-line text string.
@@ -193,8 +233,9 @@ def format_issue_view(
     if untrusted_count:
         noun = "comment" if untrusted_count == 1 else "comments"
         untrusted_parts.append(f"{untrusted_count} {noun}")
-    # Both lines are joined with a single newline: the summary line is line 4
-    # and survives any max_lines >= 4; Linked branches follows it as line 5.
+    # These lines are joined with a single newline: the summary line is line 4
+    # and survives any max_lines >= 4; Linked branches follows it, then the
+    # PR lines and the Closed line.
     if untrusted_parts:
         header += (
             f"\nContains text from untrusted authors: {', '.join(untrusted_parts)}"
@@ -206,6 +247,8 @@ def format_issue_view(
         else:
             branches = ", ".join(linked_branches) or "none"
         header += f"\nLinked branches: {branches}"
+    for line in _issue_pr_lines(issue_prs, trusted):
+        header += f"\n{line}"
     parts.append(header)
 
     shown = (

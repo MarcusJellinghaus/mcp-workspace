@@ -1,5 +1,12 @@
 # Release notes
 
+## Next minor release — github_issue_view shows the issue's PRs (#440)
+
+- `github_issue_view` always adds lines after the header (`State:`, untrusted summary, `Linked branches:`): one per PR, `PR: #N open|open (draft)|merged|closed → <base>` (`owner/repo#N` for other repositories), then for a closed issue `Closed: completed by PR #N` / `completed by commit <sha7>` (`owner/repo#N`, `owner/repo@<sha7>` for other repositories) / `completed` / `not planned` / `duplicate` (bare `Closed` for old issues without a reason). Costs one extra GraphQL request.
+- A failed lookup (incl. rate limit and older GitHub Enterprise Server schemas) shows `PR: unknown (lookup failed)` and no `Closed` line.
+- A PR in another repository is trusted only through `trusted_commenters`; untrusted PR lines read `PR: [untrusted @login] …`.
+- Tools that parse the rendered view must ignore the new header lines; use `body_file` for the body.
+
 ## Next minor release — git_branch update=True (#441)
 
 - `git_branch(name, update=True)`: fetches `origin` with `--prune`, switches, then fast-forwards the branch to `origin/<name>` (never merges, rebases, forces or pushes). One line per outcome; a refused update after a switch is `Error: switched to <name>, but not updated: <reason>`. With `create=True` it only fetches first.

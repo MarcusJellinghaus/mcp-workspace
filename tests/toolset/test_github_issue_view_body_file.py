@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mcp_workspace.github_operations.formatters import format_issue_view
+from mcp_workspace.github_operations.issues.issue_prs import IssuePRs
 from mcp_workspace.github_operations.issues.types import IssueData
 from mcp_workspace.reference_projects import ReferenceProject
 from mcp_workspace.toolset._context import WorkspaceContext
@@ -16,7 +17,15 @@ from tests.conftest import ToolMap
 from tests.github_operations._github_read_tools_helpers import make_comment, make_issue
 
 ISSUE_MANAGER = "mcp_workspace.github_operations.issues.IssueManager"
+ISSUE_PRS_LOOKUP = "mcp_workspace.github_operations.issues.issue_prs.query_issue_prs"
 TARGET = ".scratch/issue-42.md"
+
+
+@pytest.fixture(autouse=True)
+def issue_prs_lookup() -> Generator[MagicMock, None, None]:
+    """Stub the issue-PR lookup; tests set its return value when needed."""
+    with patch(ISSUE_PRS_LOOKUP, return_value=IssuePRs()) as lookup:
+        yield lookup
 
 
 @pytest.fixture

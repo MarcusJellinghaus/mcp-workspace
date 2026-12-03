@@ -58,7 +58,7 @@ Git write tools (`git_branch`, `git_branch_delete`, `git_commit`, `git_push`, `g
 
 GitHub tools:
 
-- `github_issue_view` fences text from untrusted authors in `<untrusted>` tags, and issue list and search tools mark their rows. These are labels for the agent, not enforcement. File content and git output carry no such label.
+- `github_issue_view` fences text from untrusted authors in `<untrusted>` tags and prefixes their PR lines with `[untrusted @login]`; PR lines contain no free text. Issue list and search tools mark their rows. These are labels for the agent, not enforcement. File content and git output carry no such label.
 - `github_pr_view` and `check_branch_status` withhold PR text from untrusted authors. See [Commenter trust](README.md#commenter-trust).
 - `reference_name` accepts only configured reference projects.
 - General issue tools refuse `status-*` labels. Only `github_issue_set_status` changes them, and only to a label that already exists in the target repository.
