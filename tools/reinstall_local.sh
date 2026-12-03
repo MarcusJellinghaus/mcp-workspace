@@ -1,128 +1,88 @@
 #!/bin/bash
-# Reinstall mcp-workspace package in development mode (editable install)
-# Usage: source tools/reinstall_local.sh   (from project root; persists venv activation)
-#    or: bash tools/reinstall_local.sh     (does not persist activation to caller)
+# Reinstall this repository into its .venv in editable mode (developer convenience).
+# Resolves an mcp-coder from OUTSIDE the repo venv, drives
+# `mcp-coder setup --refresh` against this repo, then activates the venv if
+# sourced.
+#
+# Usage: source tools/reinstall_local.sh   (persists venv activation)
+#    or: bash   tools/reinstall_local.sh   (does not persist activation)
 
-# Detect if script is sourced (return works only in sourced/function context)
 (return 0 2>/dev/null) && _SOURCED=1 || _SOURCED=0
 
-echo "============================================="
-echo "MCP-Workspace Package Reinstallation"
-echo "============================================="
-echo ""
+_reinstall_key() {  # <path> -> lowercase POSIX form, for case-insensitive comparison
+    local path="$1"
+    if command -v cygpath >/dev/null 2>&1; then path="$(cygpath -u "$path")"; fi
+    printf '%s' "$path" | tr '[:upper:]' '[:lower:]'
+}
 
-# Determine project root (parent of tools directory)
+_reinstall_cleanup() {  # the script is sourced: leave nothing behind in the caller's shell
+    unset _SOURCED _SCRIPT_PATH _SCRIPT_DIR REPO_DIR MC p _VENV_KEY _CANDIDATES _ACTIVATE _ACTIVE
+    unset -f _reinstall_key _reinstall_cleanup
+}
+
 _SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
 _SCRIPT_DIR="$( cd "$( dirname "$_SCRIPT_PATH" )" && pwd )"
-PROJECT_DIR="$( cd "$_SCRIPT_DIR/.." && pwd )"
-VENV_DIR="$PROJECT_DIR/.venv"
-VENV_BIN="$VENV_DIR/bin"
-PY="$VENV_BIN/python"
+REPO_DIR="$( cd "$_SCRIPT_DIR/.." && pwd )"
+_VENV_KEY="$(_reinstall_key "$REPO_DIR/.venv")"
 
-# Silently deactivate any active venv (will reactivate correct one at end)
-if command -v deactivate >/dev/null 2>&1; then
-    deactivate 2>/dev/null || true
+# Setup rewrites the repo venv's mcp-coder (.venv/bin or .venv/Scripts), so
+# the driver must come from elsewhere. `type -a -P` lists every PATH hit;
+# `command -v` gives only the first and so cannot be filtered.
+# MCP_CODER_VENV_PATH, when set, is tried first.
+_CANDIDATES=""
+if [ -n "$MCP_CODER_VENV_PATH" ]; then
+    _CANDIDATES="$MCP_CODER_VENV_PATH/mcp-coder"
+fi
+_CANDIDATES="$_CANDIDATES
+$(type -a -P mcp-coder 2>/dev/null)"
+
+MC=""
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    [ -x "$p" ] || continue
+    case "$(_reinstall_key "$p")" in "$_VENV_KEY/"*) continue ;; esac
+    MC="$p"; break
+done <<< "$_CANDIDATES"
+
+if [ -z "$MC" ]; then
+    echo "[FAIL] No mcp-coder found outside $REPO_DIR/.venv."
+    echo "       reinstall_local rewrites the repo venv, so it cannot be driven from it."
+    echo '       Install the tool env first (pip install "mcp-coder[python]") or set'
+    echo "       MCP_CODER_VENV_PATH to its Scripts/bin directory."
+    if [ "$_SOURCED" = "1" ]; then _reinstall_cleanup; return 1; fi
+    exit 1
 fi
 
-echo "[0/6] Checking Python environment..."
-
-if ! command -v uv >/dev/null 2>&1; then
-    echo "[FAIL] uv not found. Install it: pip install uv"
-    [ "$_SOURCED" = "1" ] && return 1 || exit 1
+if ! "$MC" setup --project-dir "$REPO_DIR" --refresh; then
+    echo "[FAIL] mcp-coder setup failed"
+    if [ "$_SOURCED" = "1" ]; then _reinstall_cleanup; return 1; fi
+    exit 1
 fi
-echo "[OK] uv found"
 
-if [ ! -f "$VENV_BIN/activate" ]; then
-    echo "Local virtual environment not found at $VENV_DIR"
-    ( cd "$PROJECT_DIR" && uv venv .venv )
-    echo "Local virtual environment created at $VENV_DIR"
+# Windows venvs keep activate in Scripts/, POSIX venvs in bin/.
+_ACTIVATE="$REPO_DIR/.venv/Scripts/activate"
+[ -f "$_ACTIVATE" ] || _ACTIVATE="$REPO_DIR/.venv/bin/activate"
+
+# Activate venv (only persists if this script was sourced)
+_ACTIVE=""
+if [ -n "$VIRTUAL_ENV" ]; then
+    _ACTIVE="$(_reinstall_key "$VIRTUAL_ENV")"
 fi
-echo "[OK] Target environment: $VENV_DIR"
-echo ""
-
-echo "[1/6] Uninstalling existing packages..."
-uv pip uninstall mcp-workspace mcp-coder-utils mcp-tools-py mcp-coder --python "$PY" 2>/dev/null || true
-echo "[OK] Packages uninstalled"
-
-echo ""
-echo "[2/6] Installing mcp-workspace (this project) in editable mode..."
-# Editable install pulls all deps (including mcp-tools-py,
-# mcp-coder-utils) from PyPI first.
-if ! ( cd "$PROJECT_DIR" && uv pip install -e ".[dev]" --python "$PY" ); then
-    echo "[FAIL] Installation failed!"
-    [ "$_SOURCED" = "1" ] && return 1 || exit 1
-fi
-echo "[OK] Package and dev dependencies installed"
-
-echo ""
-echo "[3/6] Overriding dependencies with GitHub versions..."
-# Validate read_github_deps.py succeeds before parsing its output
-if ! "$PY" "$PROJECT_DIR/tools/read_github_deps.py" >/dev/null 2>&1; then
-    echo "[FAIL] read_github_deps.py failed!"
-    "$PY" "$PROJECT_DIR/tools/read_github_deps.py"
-    [ "$_SOURCED" = "1" ] && return 1 || exit 1
-fi
-# Read GitHub dependency overrides from pyproject.toml
-while IFS= read -r CMD; do
-    [ -z "$CMD" ] && continue
-    echo "  $CMD"
-    if ! eval "$CMD --python \"$PY\""; then
-        echo "[FAIL] GitHub dependency override failed!"
-        [ "$_SOURCED" = "1" ] && return 1 || exit 1
-    fi
-done < <("$PY" "$PROJECT_DIR/tools/read_github_deps.py")
-echo "[OK] GitHub dependencies overridden from pyproject.toml"
-
-echo ""
-echo "[4/6] Reinstalling local package (editable)..."
-if ! ( cd "$PROJECT_DIR" && uv pip install -e . --python "$PY" ); then
-    echo "[FAIL] Local editable reinstall failed!"
-    [ "$_SOURCED" = "1" ] && return 1 || exit 1
-fi
-echo "[OK] Local editable install takes precedence"
-
-echo ""
-echo "[5/6] Verifying import and CLI entry point..."
-if ! "$PY" -c "import mcp_workspace; print('OK')"; then
-    echo "[FAIL] Import verification failed!"
-    [ "$_SOURCED" = "1" ] && return 1 || exit 1
-fi
-echo "[OK] mcp_workspace import verified"
-
-if ! "$VENV_BIN/mcp-workspace" --help >/dev/null 2>&1; then
-    echo "[FAIL] mcp-workspace CLI verification failed!"
-    [ "$_SOURCED" = "1" ] && return 1 || exit 1
-fi
-echo "[OK] mcp-workspace CLI works"
-
-echo ""
-echo "============================================="
-echo "[6/6] Reinstallation completed successfully!"
-echo ""
-echo "Entry point installed in: $VENV_BIN"
-echo "  - mcp-workspace"
-echo "============================================="
-echo ""
-
-# Activate the correct venv (only persists if this script was sourced)
-if [ -n "${VIRTUAL_ENV:-}" ] && [ "$VIRTUAL_ENV" != "$VENV_DIR" ]; then
+if [ -n "$_ACTIVE" ] && [ "$_ACTIVE" != "$_VENV_KEY" ]; then
     echo "  Deactivating wrong virtual environment: $VIRTUAL_ENV"
     deactivate 2>/dev/null || true
+    _ACTIVE=""
 fi
 
-if [ "${VIRTUAL_ENV:-}" != "$VENV_DIR" ]; then
-    echo "  Activating virtual environment: $VENV_DIR"
+if [ "$_ACTIVE" != "$_VENV_KEY" ]; then
     # shellcheck disable=SC1090,SC1091
-    source "$VENV_BIN/activate"
+    source "$_ACTIVATE"
 fi
 
 if [ "$_SOURCED" != "1" ]; then
     echo ""
     echo "Note: Activation does not persist because this script was not sourced."
-    echo "      To activate in your current shell, run:"
-    echo "        source $VENV_BIN/activate"
-    echo "      Or source this script next time:"
-    echo "        source tools/reinstall_local.sh"
+    echo "      To activate now, run:  source $_ACTIVATE"
 fi
 
-unset _SOURCED _SCRIPT_PATH _SCRIPT_DIR
+_reinstall_cleanup

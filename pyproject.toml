@@ -21,18 +21,31 @@ classifiers = [
     "Intended Audience :: Developers",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
+# Version rules for runtime dependencies:
+# - Raise a minimum only for a feature this repo uses or a security fix
+#   (Dependabot alerts), with a one-line reason next to it.
+# - No upper limits, except for a known break (with a comment).
+# - Sibling packages (mcp-coder-utils) have no minimum: they are installed
+#   from GitHub HEAD ([tool.mcp-coder.install-from-github]).
+# - No exact versions or hashes here.
+# Check the minimums: Actions -> CI -> Run workflow -> lowest-deps: true.
 dependencies = [
     "pathspec>=1.1.1",
     "igittigitt>=2.4.0",
-    "mcp>=1.3.0,<2.0.0",
-    "GitPython>=3.1.0",
+    # >=1.21.1: older FastMCP imports pydantic's private eval_type_backport, which current pydantic dropped
+    "mcp>=1.21.1,<2.0.0",
+    # >=3.1.60: Repo() rejects a .git file whose gitdir is missing (ref_snapshot's NOT_A_REPO); also
+    # Git.execute(strip_newline_in_stdout=...) (3.1.28) and type hints that pass mypy --strict (3.1.45)
+    "GitPython>=3.1.60",
     "mcp-coder-utils",
     "pydantic>=2.0",
     "PyGithub>=2.10.0",
     "PyYAML",
     "markdown-it-py>=3.0.0",
-    "truststore",
-    "requests>=2.28.0",
+    # >=0.6.0: truststore.inject_into_ssl
+    "truststore>=0.6.0",
+    # >=2.30.0: first release allowing urllib3 2; older ones hold types-requests at stubs mypy rejects
+    "requests>=2.30.0",
 ]
 
 [project.optional-dependencies]
@@ -159,6 +172,9 @@ ignore = [
 # tools/: low-priority helper scripts that may move to an MCP server or be deleted;
 # Returns sections are not required there. S603: the argv is built in the script.
 "tools/**" = ["DOC201", "S603"]
+# The Jenkins watcher is copied verbatim from mcp_coder, whose import sorting
+# treats mcp_coder as first-party; re-sorting here would make every sync a diff.
+"tools/jenkins_watch*.py" = ["I001"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -171,6 +187,17 @@ known_first_party = ["mcp_workspace"]
 # DEP004 if src/ imports them. Keep in sync with [project.optional-dependencies]:
 # a renamed or removed extra only produces a deptry warning, not a failure.
 optional_dependencies_dev_groups = ["dev", "typecheck"]
+
+[tool.mcp-coder.install]
+# Extras `mcp-coder install` passes to `uv` when provisioning this repo.
+extras = "dev"
+# Run by `mcp-coder install` after provisioning; any failure fails the install.
+# No `mcp-coder --version`: mcp-coder is installed here with --no-deps
+# (packages-no-deps below), and its --version exits 1 on a --no-deps install.
+post_install_checks = [
+    ["mcp-workspace", "--version"],
+    ["mcp-tools-py", "--version"],
+]
 
 [tool.mcp-coder.install-from-github]
 # Installed WITH deps (picks up external deps like jedi)

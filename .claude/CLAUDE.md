@@ -15,7 +15,7 @@ If you can't name the gap, use the MCP tool. Exempt: the approved commands under
 
 **Protected files** (`.mcp*.json`, `.claude/settings*.json`, `.mcp-file-access`): MCP refuses writes to them by design. Stop and ask the user to edit the file — a refusal is not a gap, so never fall back to Edit/Write, Bash or PowerShell.
 
-**No session scratchpad.** MCP tools can't write outside the project. Temporary files go in `.scratch/`.
+**No session scratchpad.** MCP tools can't write outside the project. Temporary files go in `.scratch/`. Other sessions may share this folder: name your files by issue or topic, and delete only the files you wrote (`delete_this_file`) or a `.scratch/` subfolder you created (`delete_directory(<subfolder>, recursive=True)`) — never `.scratch/` itself. The user deletes `.scratch/` by hand, when no session runs in this folder. Exception to the clean-up: `.scratch/logs/` (analysis logs, `/epic_run` journals) is kept. No session deletes anything there.
 
 ### Tool mapping
 
@@ -103,11 +103,11 @@ When debugging test failures, add `"-v", "-s", "--tb=short"` to extra_args.
 Don't assert Python behaviour you haven't run. Probe it:
 
 ```python
-mcp__mcp-workspace__save_file(".scratch/test_probe.py", ...)
-mcp__mcp-tools-py__run_pytest_check(extra_args=["-p", "no:cacheprovider", ".scratch/test_probe.py"])
+mcp__mcp-workspace__save_file(".scratch/test_probe_<issue or topic>.py", ...)
+mcp__mcp-tools-py__run_pytest_check(extra_args=["-p", "no:cacheprovider", ".scratch/test_probe_<issue or topic>.py"])
 ```
 
-A path argument scopes the run, so a probe costs seconds. Delete when done — `delete_directory(".scratch", recursive=True)`; CI blocks any PR carrying one. `.scratch/` is gitignored; `.mcp-file-access` makes it read-write for the MCP file tools, and it is never committed.
+A path argument scopes the run, so a probe costs seconds. Delete your probe file when done (`delete_this_file`); CI blocks any PR carrying one. `.scratch/` is gitignored; `.mcp-file-access` makes it read-write for the MCP file tools, and it is never committed.
 
 Never use `python -c` via Bash. If you reason instead of running, label the conclusion analytical.
 
@@ -132,6 +132,11 @@ git add / rebase / push --force-with-lease (rebase conflict resolution: git add 
 **Bash discipline:** no `cd` prefix, no `git -C` — commands already run in the project directory. Don't chain approved with unapproved commands. Run them separately.
 
 **Commit messages:** standard format. See Writing style for length. No attribution footers.
+
+## Jenkins builds
+
+- Follow one issue's builds live until something needs a look: `/jenkins_watch <issue>` (runs `tools/jenkins_watch.sh --output …` in the background; a Monitor on `tools/jenkins_watch_follow.sh` reports each new build and status change in the chat; logs go to `.scratch/jenkins_watch_<issue or all>_<date>/`, deleted when the watch ends).
+- The watcher is a copy of mcp_coder's `tools/jenkins_watch*`; `jenkins_watch.sh` runs it with the tool env's Python (`MCP_CODER_VENV_PATH`), which has mcp-coder. Its tests stay in mcp_coder.
 
 ## Shared Libraries
 

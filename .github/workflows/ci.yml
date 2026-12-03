@@ -5,6 +5,9 @@ name: CI
 #   Pull request only           → check-forbidden-folders and pr-checks.
 #   PR and main push            → coverage.
 # github-integration-tests also needs the credentials check-github-secrets looks for.
+# Dispatch with lowest-deps: true → the same jobs with the libraries at their
+#   pyproject.toml minimums (lowest-direct); the usual install then adds the
+#   tools at current versions without touching those libraries.
 # Job and matrix row names are required-check names: don't rename them, and never skip a check with a step-level `if`.
 
 on:
@@ -13,6 +16,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      lowest-deps:
+        description: 'Install libraries at their declared minimums (checks the pyproject.toml floors)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -132,8 +140,13 @@ jobs:
         # the bare `mcp-coder-utils` requirement. Without this the whole
         # install aborts, leaving runtime deps like `mcp` uninstalled and
         # breaking every downstream check (mypy/pylint/pytest).
+        env:
+          LOWEST_DEPS: ${{ inputs.lowest-deps }}
         run: |
           mapfile -t SPECS < <(python tools/read_github_deps.py --specs)
+          if [ "$LOWEST_DEPS" = "true" ]; then
+            uv pip install --system --resolution lowest-direct "${SPECS[@]}" "."
+          fi
           uv pip install --system "${SPECS[@]}" -e ".[dev]"
 
       - name: Environment info
@@ -207,8 +220,13 @@ jobs:
       - name: Install dependencies
         # See note in the `push-checks` job: mcp-coder-utils is git-only and must be
         # pre-installed so the editable project install can resolve it.
+        env:
+          LOWEST_DEPS: ${{ inputs.lowest-deps }}
         run: |
           mapfile -t SPECS < <(python tools/read_github_deps.py --specs)
+          if [ "$LOWEST_DEPS" = "true" ]; then
+            uv pip install --system --resolution lowest-direct "${SPECS[@]}" "."
+          fi
           uv pip install --system "${SPECS[@]}" -e ".[dev]"
 
       - name: Environment info
@@ -240,8 +258,13 @@ jobs:
       - name: Install dependencies
         # See note in the `push-checks` job: mcp-coder-utils is git-only and must be
         # pre-installed so the editable project install can resolve it.
+        env:
+          LOWEST_DEPS: ${{ inputs.lowest-deps }}
         run: |
           mapfile -t SPECS < <(python tools/read_github_deps.py --specs)
+          if [ "$LOWEST_DEPS" = "true" ]; then
+            uv pip install --system --resolution lowest-direct "${SPECS[@]}" "."
+          fi
           uv pip install --system "${SPECS[@]}" -e ".[dev]"
 
       - name: Environment info
@@ -289,8 +312,13 @@ jobs:
       - name: Install dependencies
         # See note in the `push-checks` job: mcp-coder-utils is git-only and must be
         # pre-installed so the editable project install can resolve it.
+        env:
+          LOWEST_DEPS: ${{ inputs.lowest-deps }}
         run: |
           mapfile -t SPECS < <(python tools/read_github_deps.py --specs)
+          if [ "$LOWEST_DEPS" = "true" ]; then
+            uv pip install --system --resolution lowest-direct "${SPECS[@]}" "."
+          fi
           uv pip install --system "${SPECS[@]}" -e ".[dev]"
 
       - name: Environment info
@@ -376,8 +404,13 @@ jobs:
         # the bare `mcp-coder-utils` requirement. Without this the whole
         # install aborts, leaving runtime deps like `mcp` uninstalled and
         # breaking every downstream check (mypy/pylint/pytest).
+        env:
+          LOWEST_DEPS: ${{ inputs.lowest-deps }}
         run: |
           mapfile -t SPECS < <(python tools/read_github_deps.py --specs)
+          if [ "$LOWEST_DEPS" = "true" ]; then
+            uv pip install --system --resolution lowest-direct "${SPECS[@]}" "."
+          fi
           uv pip install --system "${SPECS[@]}" -e ".[dev]"
 
       - name: Environment info

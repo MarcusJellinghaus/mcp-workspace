@@ -81,7 +81,7 @@ The project includes several development utility scripts in the `tools/` directo
 
 - `run_all_checks.bat` / `.sh` - Run all code quality and architecture checks
 - `pylint_check.bat` - Run pylint checks
-- `reinstall_local.bat` / `.sh` - Reinstall the package in development mode
+- `reinstall_local.bat` / `.sh` - Reinstall the package in development mode, driven by `mcp-coder setup --refresh` (extras and post-install checks from `[tool.mcp-coder.install]`, GitHub overrides from `[tool.mcp-coder.install-from-github]`). Needs an mcp-coder outside the repo `.venv`: a tool env (`pip install "mcp-coder[python]"`) found via `MCP_CODER_VENV_PATH` or `PATH`. Without one it stops with that hint; it no longer creates `.venv` with `uv`. Use `call tools\reinstall_local.bat` on Windows, `source tools/reinstall_local.sh` elsewhere, to keep the venv active.
 
 ## Code Style
 

@@ -1,6 +1,6 @@
 ---
 description: Analyse GitHub issue requirements, feasibility, and implementation approaches
-argument-hint: "<issue-number>"
+argument-hint: "<issue-number> [--repo owner/repo]"
 allowed-tools:
   - mcp__mcp-workspace__github_issue_view
   - mcp__mcp-workspace__git
@@ -22,6 +22,18 @@ If no issue number is provided:
 Fetch the issue using `mcp__mcp-workspace__github_issue_view`.
 
 **Read linked issues first.** If the issue points to an epic, design doc, dependencies, or sibling issues, read those before analysing — it may not be self-contained, and any "read first" note is mandatory.
+
+## Cross-repo
+
+Applies when `--repo owner/repo` is given in `$ARGUMENTS` or in the launch prompt:
+
+- Resolve it as in the "Cross-Repo Issues" section of `.claude/skills/issue_approve/SKILL.md`.
+- Read the issue with `reference_name`.
+- Read the other repo's code with `mcp__mcp-workspace__list_reference_directory`,
+  `mcp__mcp-workspace__read_reference_file`, `mcp__mcp-workspace__search_reference_files`,
+  and `mcp__mcp-workspace__git` with `reference_name`.
+- Probes run only in this workspace, so label cross-repo findings analytical.
+- Base-branch check: `mcp__mcp-workspace__git` command `ls_remote` with `reference_name`.
 
 ## Instructions
 
