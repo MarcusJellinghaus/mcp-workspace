@@ -128,13 +128,9 @@ class TestCacheFileOperations:
             cache_path.write_text(json.dumps(sample_cache_data))
 
             result = _load_cache_file(cache_path)
-            # cached_at / version are surfaced with safe defaults for old-shape
-            # data; updates_covered_through is present in the fixture and round-trips.
-            expected: CacheData = {
-                **sample_cache_data,
-                "cached_at": {},
-                "version": None,
-            }
+            # cached_at is surfaced with a safe default when absent;
+            # updates_covered_through and version round-trip from the fixture.
+            expected: CacheData = {**sample_cache_data, "cached_at": {}}
             assert result == expected
 
     def test_load_cache_file_invalid_json(self) -> None:

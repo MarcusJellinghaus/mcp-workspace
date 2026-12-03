@@ -11,6 +11,17 @@
       ],
       "default": null
     },
+    "blocked": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "labels": {
       "anyOf": [
         {

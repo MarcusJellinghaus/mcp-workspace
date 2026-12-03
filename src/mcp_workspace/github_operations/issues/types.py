@@ -79,6 +79,62 @@ class IssueData(TypedDict):
     author_association: str | None
     base_branch: NotRequired[str | None]
     base_branch_error: NotRequired[str | None]
+    blocked_by_open: NotRequired[int | None]
+    blocked_by_total: NotRequired[int | None]
+    blocking_total: NotRequired[int | None]
+
+
+DependencyKind = Literal["blocked_by", "blocking"]
+
+
+class DependencySummary(NamedTuple):
+    """Native issue-dependency counts; ``None`` means unknown."""
+
+    blocked_by_open: int | None
+    blocked_by_total: int | None
+    blocking_total: int | None
+
+
+class DependencyRef(NamedTuple):
+    """One dependency link: the linked issue's repo, number and state."""
+
+    repo_full_name: str
+    number: int
+    state: str
+
+
+def _count(summary: dict[str, object], key: str) -> int | None:
+    value = summary.get(key)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def dependency_summary(issue: "Issue") -> DependencySummary:
+    """Read the dependency counts from the issue's raw REST payload.
+
+    Reads ``_rawData`` instead of the ``issue_dependencies_summary``
+    attribute, which would trigger a lazy GET when the key is absent.
+
+    Args:
+        issue: PyGithub Issue (or any object with a ``_rawData`` dict)
+
+    Returns:
+        DependencySummary; each count is ``None`` when missing or not an int
+    """
+    raw_data = getattr(issue, "_rawData", None)  # pylint: disable=protected-access
+    summary = (
+        raw_data.get("issue_dependencies_summary")
+        if isinstance(raw_data, dict)
+        else None
+    )
+    if not isinstance(summary, dict):
+        return DependencySummary(None, None, None)
+    return DependencySummary(
+        _count(summary, "blocked_by"),
+        _count(summary, "total_blocked_by"),
+        _count(summary, "total_blocking"),
+    )
 
 
 class BranchLookup(NamedTuple):
@@ -138,7 +194,8 @@ def issue_to_data(github_issue: "Issue") -> IssueData:
     """Convert a PyGithub Issue into IssueData.
 
     Does not populate ``base_branch`` / ``base_branch_error`` — callers that
-    need them parse the body themselves.
+    need them parse the body themselves. Always sets the three dependency
+    counts (``None`` when the payload carries no summary).
 
     Args:
         github_issue: PyGithub Issue to convert
@@ -146,6 +203,7 @@ def issue_to_data(github_issue: "Issue") -> IssueData:
     Returns:
         IssueData with the issue's current fields
     """
+    deps = dependency_summary(github_issue)
     return IssueData(
         number=github_issue.number,
         title=github_issue.title,
@@ -165,6 +223,9 @@ def issue_to_data(github_issue: "Issue") -> IssueData:
         author_association=normalize_author_association(
             github_issue.author_association
         ),
+        blocked_by_open=deps.blocked_by_open,
+        blocked_by_total=deps.blocked_by_total,
+        blocking_total=deps.blocking_total,
     )
 
 
@@ -173,6 +234,10 @@ __all__ = [
     "IssueData",
     "CommentData",
     "EventData",
+    "DependencyKind",
+    "DependencySummary",
+    "DependencyRef",
+    "dependency_summary",
     "create_empty_issue_data",
     "issue_to_data",
 ]

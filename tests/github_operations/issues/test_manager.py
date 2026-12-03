@@ -335,7 +335,7 @@ class TestIssueManagerCore:
         mock_issue.body = ""
         mock_pr = MagicMock()
         mock_pr.number = 2
-        mock_pr.pull_request = MagicMock()  # Has pull_request attribute
+        mock_pr._rawData = {"pull_request": {}}  # key present = is a PR
         mock_pr.body = ""
 
         mock_issue_manager._repository.get_issues.return_value = [mock_issue, mock_pr]
@@ -411,7 +411,7 @@ class TestIssueManagerCore:
         mock_issue.body = ""
         mock_pr = MagicMock()
         mock_pr.number = 2
-        mock_pr.pull_request = MagicMock()
+        mock_pr._rawData = {"pull_request": {}}
         mock_pr.body = ""
 
         mock_issue_manager._repository.get_issues.return_value = [mock_issue, mock_pr]
@@ -628,7 +628,7 @@ class TestListIssuesExtendedParams:
             item.number = i + 1
             item.body = ""
             # Alternate: issue, PR, issue, PR, issue, PR
-            item.pull_request = MagicMock() if i % 2 == 1 else None
+            item._rawData = {"pull_request": {}} if i % 2 == 1 else {}
             items.append(item)
 
         mock_issue_manager._repository.get_issues.return_value = items

@@ -15,6 +15,7 @@ from mcp_workspace.github_operations._network import _reset_network_diagnostics_
 from mcp_workspace.github_operations.caching import _store
 from mcp_workspace.github_operations.issues import CacheData, IssueData, IssueManager
 from mcp_workspace.github_operations.issues import manager as manager_module
+from mcp_workspace.github_operations.issues.cache import CACHE_SCHEMA_VERSION
 
 from ._issue_test_helpers import make_issue_manager
 
@@ -138,6 +139,7 @@ def sample_cache_data() -> CacheData:
         "last_checked": "2025-12-31T10:30:00Z",
         "last_full_refresh": "2025-12-31T10:30:00Z",
         "updates_covered_through": "2025-12-31T09:00:00Z",
+        "version": CACHE_SCHEMA_VERSION,
         "issues": {
             "123": {
                 "number": 123,

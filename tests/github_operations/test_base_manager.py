@@ -19,6 +19,7 @@ from mcp_workspace.github_operations.base_manager import (
     clear_login_cache,
     clear_repository_cache,
     get_authenticated_username,
+    repo_full_name_from_api_url,
 )
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from tests.github_operations.conftest import make_retry_error
@@ -2034,6 +2035,22 @@ class TestGetIssueChecked:
         result = manager._get_issue_checked(repo, 72)
 
         assert result is issue
+
+
+class TestRepoFullNameFromApiUrl:
+    """Unit tests for repo_full_name_from_api_url()."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://api.github.com/repos/Owner/Repo",
+            "https://api.github.com/repos/Owner/Repo/",
+            "https://ghe.corp.com/api/v3/repos/Owner/Repo",
+        ],
+    )
+    def test_returns_owner_and_repo(self, url: str) -> None:
+        """The last two path segments are returned, case preserved."""
+        assert repo_full_name_from_api_url(url) == "Owner/Repo"
 
 
 class TestLastRepositoryError:

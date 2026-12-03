@@ -578,6 +578,7 @@ def test_github_issue_list_with_filters(
         assignee="alice",
         since=datetime.fromisoformat("2024-06-01T00:00:00"),
         max_results=11,
+        blocked=None,
     )
 
 
@@ -615,7 +616,7 @@ def test_github_issue_list_non_positive_max_results(
     assert "No issues found." not in result
     assert result == (
         "... showing 0 of 1+ results "
-        "— raise max_results or narrow with state/labels/assignee/since."
+        "— raise max_results or narrow with state/labels/assignee/since/blocked."
     )
 
 

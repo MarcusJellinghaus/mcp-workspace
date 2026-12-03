@@ -7,7 +7,11 @@ No API calls or manager dependencies.
 from typing import Any, TypedDict
 
 from mcp_workspace.github_operations.issues.issue_prs import IssuePRs
-from mcp_workspace.github_operations.issues.types import CommentData, IssueData
+from mcp_workspace.github_operations.issues.types import (
+    CommentData,
+    DependencyRef,
+    IssueData,
+)
 from mcp_workspace.github_operations.pr_types import ConversationCommentData
 from mcp_workspace.github_operations.trust import is_trusted_author
 
@@ -73,6 +77,99 @@ def format_withheld_line(counts: list[tuple[str, int]]) -> str | None:
     if not parts:
         return None
     return f"Withheld from untrusted authors: {', '.join(parts)} — review on GitHub"
+
+
+def format_dependency_ref(ref: DependencyRef, base_repo: str) -> str:
+    """Render a dependency ref relative to the repo the tool reads.
+
+    Args:
+        ref: The dependency link.
+        base_repo: ``owner/repo`` the tool reads; compared case-insensitively.
+
+    Returns:
+        ``#N`` for the base repo, ``owner/repo#N`` otherwise.
+    """
+    if ref.repo_full_name.lower() == base_repo.lower():
+        return f"#{ref.number}"
+    return f"{ref.repo_full_name}#{ref.number}"
+
+
+def render_refs(
+    refs: list[DependencyRef],
+    base_repo: str,
+    expected: int | None,
+    *,
+    with_state: bool,
+) -> str | None:
+    """Join refs, reporting how many of the expected ones were not readable.
+
+    Args:
+        refs: Readable dependency links.
+        base_repo: ``owner/repo`` the tool reads.
+        expected: Count the summary reported; None when unknown.
+        with_state: Append `` (state)`` to each ref.
+
+    Returns:
+        The joined refs with a `` (+k not readable)`` suffix when ``expected``
+        exceeds ``len(refs)``, or None when ``refs`` is empty.
+    """
+    if not refs:
+        return None
+    rendered = [
+        format_dependency_ref(r, base_repo) + (f" ({r.state})" if with_state else "")
+        for r in refs
+    ]
+    text = ", ".join(rendered)
+    missing = (expected or 0) - len(refs)
+    if missing > 0:
+        text += f" (+{missing} not readable)"
+    return text
+
+
+def format_dependency_text(
+    refs: list[DependencyRef] | None,
+    total: int,
+    base_repo: str,
+    *,
+    skipped: bool = False,
+) -> str:
+    """Render the value of a ``Blocked by:`` / ``Blocking:`` view line.
+
+    Args:
+        refs: Readable dependency links, or None when the lookup failed.
+        total: Count from the issue's dependency summary.
+        base_repo: ``owner/repo`` the tool reads.
+        skipped: The lookup was skipped (after a rate limit); show the total.
+
+    Returns:
+        The line value.
+    """
+    if skipped:
+        return f"{total} total"
+    if refs is None:
+        return "unknown (lookup failed)"
+    return (
+        render_refs(refs, base_repo, total, with_state=True)
+        or f"none readable ({total} total)"
+    )
+
+
+def format_blocked_marker(
+    open_count: int, refs: list[DependencyRef] | None, base_repo: str
+) -> str:
+    """Render the ``[blocked by ...]`` marker of a sub-issue row.
+
+    Args:
+        open_count: Open-blocker count from the dependency summary.
+        refs: Blocking links, or None when the lookup failed or was skipped.
+        base_repo: ``owner/repo`` the tool reads.
+
+    Returns:
+        The open blockers' refs, or the open count when none are readable.
+    """
+    open_refs = [r for r in refs or [] if r.state == "open"]
+    text = render_refs(open_refs, base_repo, open_count, with_state=False)
+    return f"[blocked by {text or f'{open_count} open'}]"
 
 
 def find_latest_marked_comment(
@@ -184,6 +281,8 @@ def format_issue_view(
     include_linked_branches: bool = False,
     body_note: str | None = None,
     issue_prs: IssuePRs | None = _NO_ISSUE_PRS,
+    blocked_by: str | None = None,
+    blocking: str | None = None,
 ) -> str:
     """Format a single issue with full detail for LLM consumption.
 
@@ -208,6 +307,10 @@ def format_issue_view(
             lines and a "Closed" line after the Linked branches line.
             ``IssuePRs()`` (the default) renders nothing; None renders
             "PR: unknown (lookup failed)".
+        blocked_by: Value of a "Blocked by:" line after the PR lines and the
+            Closed line; None omits the line.
+        blocking: Value of a "Blocking:" line after "Blocked by:"; None omits
+            the line.
 
     Returns:
         Formatted multi-line text string.
@@ -235,7 +338,7 @@ def format_issue_view(
         untrusted_parts.append(f"{untrusted_count} {noun}")
     # These lines are joined with a single newline: the summary line is line 4
     # and survives any max_lines >= 4; Linked branches follows it, then the
-    # PR lines and the Closed line.
+    # PR lines, the Closed line, and the Blocked by / Blocking lines.
     if untrusted_parts:
         header += (
             f"\nContains text from untrusted authors: {', '.join(untrusted_parts)}"
@@ -249,6 +352,10 @@ def format_issue_view(
         header += f"\nLinked branches: {branches}"
     for line in _issue_pr_lines(issue_prs, trusted):
         header += f"\n{line}"
+    if blocked_by is not None:
+        header += f"\nBlocked by: {blocked_by}"
+    if blocking is not None:
+        header += f"\nBlocking: {blocking}"
     parts.append(header)
 
     shown = (
@@ -292,10 +399,13 @@ def format_issue_list(
     repo_full_name: str | None = None,
     *,
     trusted: frozenset[str],
+    blocked: bool | None = None,
 ) -> str:
     """Format issue list as compact summary lines.
 
-    Rows by untrusted authors carry an "[untrusted @login]" prefix.
+    Rows by untrusted authors carry an "[untrusted @login]" prefix. Rows with
+    open blockers carry a "[blocked by N open]" marker before that prefix, so
+    a title cannot forge the marker slot.
 
     The truncation notice is driven by the caller's over-fetch. Issue listing
     has no total count, so the only evidence that more results exist is a
@@ -319,6 +429,8 @@ def format_issue_list(
         repo_full_name: Repository the issues were listed from, named in the
             empty-result message when known.
         trusted: Lowercased login allowlist from `get_trusted_commenters`.
+        blocked: The listing's blocked filter; names blocked or unblocked
+            issues in the empty-result message when set.
 
     Returns:
         Compact one-line-per-issue text, with a truncation notice when the
@@ -335,18 +447,21 @@ def format_issue_list(
     # genuinely empty listing.
     if not issues:
         where = f" in {repo_full_name}" if repo_full_name else ""
-        return f"No issues found{where}."
+        kind = {True: "blocked ", False: "unblocked ", None: ""}[blocked]
+        return f"No {kind}issues found{where}."
 
     lines: list[str] = []
     for issue in displayed:
         labels_str = ", ".join(issue["labels"]) if issue["labels"] else ""
         label_part = f"  {labels_str}" if labels_str else ""
-        # Stale cache entries can lack the key, so read it with .get().
+        # Stale cache entries can lack the keys, so read them with .get().
         prefix = untrusted_prefix(
             issue["user"], issue.get("author_association"), trusted
         )
+        open_blockers = issue.get("blocked_by_open") or 0
+        marker = f"[blocked by {open_blockers} open] " if open_blockers > 0 else ""
         lines.append(
-            f"#{issue['number']} [{issue['state']}] {prefix}{issue['title']}"
+            f"#{issue['number']} [{issue['state']}] {marker}{prefix}{issue['title']}"
             f"{label_part}"
         )
 
@@ -359,7 +474,7 @@ def format_issue_list(
         # which scans as "there are none".
         notice = (
             f"... showing {len(displayed)} of {len(issues)}+ results "
-            f"— raise max_results or narrow with state/labels/assignee/since."
+            f"— raise max_results or narrow with state/labels/assignee/since/blocked."
         )
         # A cap of 0 displays nothing, so the notice is the whole render —
         # emitted bare rather than under a blank line and an empty list.

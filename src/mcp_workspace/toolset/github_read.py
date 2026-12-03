@@ -14,6 +14,8 @@ from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset._github_common import (
     allowlist_for,
     api_error,
+    blocked_markers,
+    dependency_lines,
     issue_manager,
     linked_branches,
     ref_suffix,
@@ -91,6 +93,14 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         failed)" when the lookup fails. No PR line does not prove that no PR
         exists: only PRs with "Closes #N" or a manual link are found.
 
+        Native issue dependencies add a "Blocked by:" and a "Blocking:" line,
+        each omitted when the issue has no such links. Each lists numbers and
+        states only, e.g. "#12 (open), owner/repo#7 (closed)": "#N" for this
+        repository, "owner/repo#N" across repositories. Links the token cannot
+        read show as "(+K not readable)", or "none readable (N total)" when none
+        is readable; a failed lookup shows "unknown (lookup failed)", and a
+        lookup skipped after a rate limit shows "N total".
+
         Returns:
             Formatted issue detail text, or error message string.
         """
@@ -111,6 +121,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                     return repo_access_error(manager)
                 return f"Error: Issue #{number} not found in {full_name}"
             comments = manager.get_comments(number) if include_comments else []
+            blocked_by, blocking = dependency_lines(manager, issue)
             linked = (
                 linked_branches(ctx, number, reference_name)
                 if include_linked_branches
@@ -142,6 +153,8 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 include_linked_branches=include_linked_branches,
                 body_note=body_note,
                 issue_prs=issue_prs,
+                blocked_by=blocked_by,
+                blocking=blocking,
             )
         except Exception as e:
             return tool_error(e)
@@ -173,10 +186,25 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         reference_name: Annotated[
             str | None, Field(description=_REFERENCE_NAME_READ)
         ] = None,
+        blocked: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "True lists only issues with an open native blocker, False "
+                    "the rest. Filters on native dependency links only, not the "
+                    "'blocked' label; issues without a dependency summary count "
+                    "as unblocked (default: no filter)"
+                )
+            ),
+        ] = None,
     ) -> str:
         """List GitHub issues with optional filters.
 
-        Rows by untrusted authors are prefixed with "[untrusted @login]".
+        Row format: "#N [state] [blocked by N open] [untrusted @login] Title  labels".
+        The "[blocked by N open]" marker shows issues with open native blockers,
+        taken from the listing itself at no extra request; its wording differs
+        from a "blocked" label. Rows by untrusted authors carry the
+        "[untrusted @login]" prefix.
 
         Returns:
             Compact summary lines, or error message string.
@@ -201,6 +229,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 assignee=assignee,
                 since=since_dt,
                 max_results=capped + 1,
+                blocked=blocked,
             )
             full_name: str | None = None
             if not issues:
@@ -208,7 +237,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 if full_name is None:
                     return repo_access_error(manager)
             trusted = allowlist_for(i.get("author_association") for i in issues)
-            return format_issue_list(issues, capped, full_name, trusted=trusted)
+            return format_issue_list(
+                issues, capped, full_name, trusted=trusted, blocked=blocked
+            )
         except Exception as e:
             return tool_error(e)
 
@@ -391,30 +422,41 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         this tool adds. "type:pull-request" is not GitHub syntax and is rejected
         with an error rather than sent, so that literal string cannot be used as
         free text either. Any other qualifier can be included inline (e.g.,
-        "fix login is:pull-request author:marcus"). Rows by untrusted authors are
-        prefixed with "[untrusted @login]".
+        "fix login is:pull-request author:marcus"). "is:blocked", "is:blocking",
+        "blocked-by:" and "blocking:" (negated too) reflect native dependency
+        links; such a query is sent with GitHub's advanced search and wrapped
+        in parentheses there, so an OR stays inside the repo scope. Rows by
+        untrusted authors are prefixed with "[untrusted @login]".
 
         Returns:
             Compact summary lines, or error message string.
         """
         # Lazy import: keeps PyGithub off the server startup import path
+        from mcp_workspace.github_operations import search
         from mcp_workspace.github_operations.formatters import format_search_results
-        from mcp_workspace.github_operations.search import SearchSpec
         from mcp_workspace.github_operations.trust import normalize_author_association
 
         try:
-            spec = SearchSpec.from_arguments(query, state, labels, assignee)
+            spec = search.SearchSpec.from_arguments(
+                query, state, labels, assignee, sort, order
+            )
             manager = issue_manager(ctx, reference_name)
             repo = manager._get_repository()  # pylint: disable=protected-access
             if not repo:
                 return repo_access_error(manager)
-            kwargs: dict[str, str] = {"query": spec.to_query(repo.full_name)}
-            if sort:
-                kwargs["sort"] = sort
-            if order:
-                kwargs["order"] = order
+            q = spec.to_query(repo.full_name)
             # pylint: disable=protected-access
-            results = manager._github_client.search_issues(**kwargs)
+            if spec.needs_advanced_search:
+                results = search.search_issues_advanced(
+                    manager._github_client, q, sort, order
+                )
+            else:
+                kwargs: dict[str, str] = {"query": q}
+                if sort:
+                    kwargs["sort"] = sort
+                if order:
+                    kwargs["order"] = order
+                results = manager._github_client.search_issues(**kwargs)
             items: list[dict[str, Any]] = []
             # max(0, ...) because islice rejects a negative stop, where the old
             # enumerate guard simply collected nothing.
@@ -546,9 +588,14 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         Reads from the workspace repository, or the reference project's repository
         when reference_name is given.
 
+        An open child with open blockers gets "[blocked by #3, owner/repo#5]"
+        before the title, or "[blocked by N open]" when no open blocker is
+        readable. Each such child costs one extra request; closed children
+        get no marker.
+
         Returns:
-            One "#<number>  <state>  <title>" line per sub-issue, with
-            "[untrusted @login] " before the title for untrusted authors,
+            One "#<number>  <state>  <title>" line per sub-issue, with the
+            blocked marker and then "[untrusted @login] " before the title,
             "No sub-issues." when there are none, or error message string.
         """
         # Lazy import: keeps PyGithub off the server startup import path
@@ -580,10 +627,13 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 for c in children
             ]
             trusted = allowlist_for(assoc for _, assoc in authors)
+            markers = blocked_markers(manager, children)
             return "\n".join(
-                f"#{c.number}  {c.state}  {untrusted_prefix(login, assoc, trusted)}"
-                f"{c.title}"
-                for c, (login, assoc) in zip(children, authors, strict=True)
+                f"#{c.number}  {c.state}  {marker + '  ' if marker else ''}"
+                f"{untrusted_prefix(login, assoc, trusted)}{c.title}"
+                for c, (login, assoc), marker in zip(
+                    children, authors, markers, strict=True
+                )
             )
         except (GithubException, RetryError, ValueError) as exc:
             return api_error(exc, reference_name)

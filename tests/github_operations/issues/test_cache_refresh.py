@@ -132,6 +132,7 @@ class TestUpdatesCoveredThrough:
         seed: CacheData = {
             "last_checked": "2025-12-31T11:58:00+00:00",
             "last_full_refresh": "2025-12-31T10:00:00+00:00",
+            "version": CACHE_SCHEMA_VERSION,
             "issues": {"1": _make_cursor_issue(1, "2025-12-31T09:00:00Z")},
         }
         if updates_covered_through is not None:
@@ -421,6 +422,7 @@ class TestWatermarkRecovery:
             "last_checked": "2025-12-31T11:55:00+00:00",
             "last_full_refresh": "2025-12-31T10:00:00+00:00",
             "updates_covered_through": "2025-12-31T11:59:00+00:00",
+            "version": CACHE_SCHEMA_VERSION,
             "issues": {"1": _make_cursor_issue(1, "2025-12-31T09:00:00Z")},
         }
         _save_cache_file(cache_file, seed)
@@ -466,6 +468,7 @@ class TestCacheBookkeeping:
             "last_checked": "2025-12-31T11:58:00+00:00",
             "last_full_refresh": "2025-12-31T10:00:00+00:00",
             "updates_covered_through": "2025-12-31T11:00:00+00:00",
+            "version": CACHE_SCHEMA_VERSION,
             "issues": {"1": _make_cursor_issue(1, "2025-12-31T09:00:00Z")},
         }
 

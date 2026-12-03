@@ -12,12 +12,17 @@ from pathlib import Path
 from typing import Any
 
 from github.Issue import Issue
+from github.PaginatedList import PaginatedList
 from github.Repository import Repository
 from mcp_coder_utils.log_utils import log_function_call
 
 from mcp_workspace import config
 
-from ..base_manager import BaseGitHubManager, _handle_github_errors
+from ..base_manager import (
+    BaseGitHubManager,
+    _handle_github_errors,
+    repo_full_name_from_api_url,
+)
 from ..trust import normalize_author_association
 from . import body_trust
 from .base import (
@@ -32,7 +37,14 @@ from .comments_mixin import CommentsMixin
 from .events_mixin import EventsMixin
 from .labels_mixin import LabelsMixin
 from .sub_issues_mixin import SubIssuesMixin
-from .types import IssueData, create_empty_issue_data, issue_to_data
+from .types import (
+    DependencyKind,
+    DependencyRef,
+    IssueData,
+    create_empty_issue_data,
+    dependency_summary,
+    issue_to_data,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -256,10 +268,14 @@ class IssueManager(
         labels: list[str] | None = None,
         assignee: str | None = None,
         max_results: int | None = None,
+        blocked: bool | None = None,
     ) -> list[IssueData]:
         """List issues without error handling. Raises on API failure.
 
         Private method for callers that need to detect failures (e.g., cache).
+        Arguments match ``list_issues``. ``blocked`` filters on native
+        dependency links only (open blockers > 0), never on a ``blocked``
+        label; an issue without a dependency summary counts as unblocked.
 
         Returns:
             List of IssueData dictionaries with issue information.
@@ -289,9 +305,18 @@ class IssueManager(
         allowlist = functools.cache(config.get_trusted_commenters)
 
         for issue in issues_iterator:
-            # Filter out pull requests if not requested
-            if not include_pull_requests and issue.pull_request is not None:
+            # Read from the raw payload: the pull_request attribute triggers a
+            # lazy GET per issue when the key is absent
+            raw_data = issue._rawData  # pylint: disable=protected-access
+            if not include_pull_requests and "pull_request" in raw_data:
                 continue
+
+            # Filter before conversion so dropped issues cost no trust lookup
+            # and do not count towards max_results
+            if blocked is not None:
+                is_blocked = (dependency_summary(issue).blocked_by_open or 0) > 0
+                if is_blocked != blocked:
+                    continue
 
             # Convert to IssueData and parse base_branch from body
             data = issue_to_data(issue)
@@ -315,6 +340,7 @@ class IssueManager(
         labels: list[str] | None = None,
         assignee: str | None = None,
         max_results: int | None = None,
+        blocked: bool | None = None,
     ) -> list[IssueData]:
         """List all issues in the repository with pagination support.
 
@@ -325,6 +351,11 @@ class IssueManager(
             labels: Filter by label names (optional)
             assignee: Filter by assignee username, 'none', or '*' (optional)
             max_results: Maximum number of issues to return (optional)
+            blocked: True keeps only issues with an open native blocker, False
+                only those without; None (default) applies no filter. Native
+                dependency links only, not the ``blocked`` label; an issue
+                without a dependency summary counts as unblocked. Applied
+                before ``max_results``.
 
         Returns:
             List of IssueData dictionaries with issue information, or empty list on error.
@@ -348,7 +379,50 @@ class IssueManager(
             labels=labels,
             assignee=assignee,
             max_results=max_results,
+            blocked=blocked,
         )
+
+    @log_function_call
+    def list_dependencies(
+        self, repo_full_name: str, number: int, kind: DependencyKind
+    ) -> list[DependencyRef]:
+        """List the native dependency links of one issue.
+
+        Reads ``/repos/{repo}/issues/{number}/dependencies/{kind}`` directly,
+        so the issue itself is never fetched and the repo may differ from the
+        manager's. Not wrapped in ``_handle_github_errors``: callers decide how
+        a failed lookup renders.
+
+        Args:
+            repo_full_name: "owner/repo" of the issue whose links are read.
+            number: Issue number.
+            kind: "blocked_by" (issues blocking this one) or "blocking"
+                (issues this one blocks).
+
+        Returns:
+            One DependencyRef per link the token can read, in API order. Each
+            ref carries the linked issue's own repo, so cross-repo links keep it.
+
+        Raises:
+            ValueError: If the number is invalid or kind is unknown.
+        """
+        validate_issue_number(number)
+        if kind not in ("blocked_by", "blocking"):
+            raise ValueError(
+                f"Dependency kind must be 'blocked_by' or 'blocking', got {kind!r}"
+            )
+        url = f"/repos/{repo_full_name}/issues/{number}/dependencies/{kind}"
+        items = PaginatedList(
+            Issue, self._github_client.requester, url, {"per_page": 50}
+        )
+        return [
+            DependencyRef(
+                repo_full_name_from_api_url(item.repository_url),
+                item.number,
+                item.state,
+            )
+            for item in items
+        ]
 
     @log_function_call
     @_handle_github_errors(default_return=create_empty_issue_data())

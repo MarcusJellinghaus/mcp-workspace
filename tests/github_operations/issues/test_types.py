@@ -29,6 +29,14 @@ def _github_issue(author_association: object = "MEMBER") -> MagicMock:
     github_issue.html_url = "https://github.com/test/repo/issues/7"
     github_issue.locked = False
     github_issue.author_association = author_association
+    github_issue._rawData = {
+        "issue_dependencies_summary": {
+            "blocked_by": 1,
+            "blocking": 0,
+            "total_blocked_by": 2,
+            "total_blocking": 3,
+        }
+    }
     return github_issue
 
 
@@ -52,7 +60,21 @@ class TestIssueToData:
             "url": "https://github.com/test/repo/issues/7",
             "locked": False,
             "author_association": "MEMBER",
+            "blocked_by_open": 1,
+            "blocked_by_total": 2,
+            "blocking_total": 3,
         }
+
+    def test_missing_dependency_summary_is_none(self) -> None:
+        """Test that the counts are present and None without a summary."""
+        github_issue = _github_issue()
+        github_issue._rawData = {}
+
+        result = issue_to_data(github_issue)
+
+        assert result["blocked_by_open"] is None
+        assert result["blocked_by_total"] is None
+        assert result["blocking_total"] is None
 
     @pytest.mark.parametrize(
         "value", [MagicMock(), None, 5], ids=["mock", "none", "int"]

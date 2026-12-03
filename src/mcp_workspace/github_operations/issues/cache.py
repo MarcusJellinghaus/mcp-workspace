@@ -4,7 +4,8 @@ This module provides caching functionality for GitHub issues to improve performa
 and reduce API calls. Its main entry point is get_all_cached_issues().
 
 Cache file I/O (CacheData, load, save, path, metrics) lives in ``_cache_io``;
-label updates to cached issues live in ``cache_labels``.
+label updates to cached issues live in ``cache_labels``; the re-read of issues
+cached as blocked lives in ``cache_dependencies``.
 """
 
 import logging
@@ -29,6 +30,7 @@ from ._cache_io import (
     _log_cache_metrics,
     _save_cache_file,
 )
+from .cache_dependencies import reread_blocked_issues
 from .types import IssueData
 
 if TYPE_CHECKING:
@@ -36,9 +38,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Cache-schema version written on every save. Not branched on: the self-healing
-# migration keys off updates_covered_through absence (see _fetch_and_merge_issues).
-CACHE_SCHEMA_VERSION: int = 1
+# Cache-schema version written on every save. A stored version that is lower,
+# missing or not an int gets one full refresh (get_all_cached_issues clears the
+# parsed last_full_refresh), so every entry gains the current IssueData keys.
+# Old installs still writing version 1 to the same cache file trigger another
+# full refresh each time, until all of them are updated.
+CACHE_SCHEMA_VERSION: int = 2
 
 
 def _log_stale_cache_entries(
@@ -485,6 +490,20 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
                 f"Invalid last_full_refresh in cache: {last_full_refresh_str}, error: {e}"
             )
 
+    # An outdated schema version forces one full refresh. Clearing the parsed
+    # value makes both _is_full_refresh_due callers below agree on it.
+    version = cache_data.get("version")
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version < CACHE_SCHEMA_VERSION
+    ):
+        logger.debug(
+            f"Outdated cache schema version {version!r} (current "
+            f"{CACHE_SCHEMA_VERSION}) for {repo_name}, forcing full refresh"
+        )
+        last_full_refresh = None
+
     # Parse updates_covered_through data cursor (like last_full_refresh). A
     # missing or malformed value stays None and self-heals via a full refresh.
     updates_covered_through = None
@@ -591,6 +610,13 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
                 cached_at_snapshot,
                 fetched_keys,
                 now,
+            )
+
+        # Step 5b2: Re-read open issues cached as blocked; dependency changes
+        # don't move updated_at, so the incremental list misses them.
+        if not was_full_refresh:
+            reread_blocked_issues(
+                issue_manager, cache_data, set(fresh_dict) | fetched_keys, now
             )
 
         # Step 5c: Stamp the cached_at sidecar for every issue in fresh_dict. On
