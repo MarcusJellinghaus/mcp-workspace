@@ -27,3 +27,12 @@ def mock_manager() -> IssueBranchManager:
         # Set cached github client so lazy property doesn't trigger outside patch
         manager._cached_github_client = mock_github_cls.return_value
         return manager
+
+
+@pytest.fixture(autouse=True)
+def _no_blocked_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep get_all_cached_issues tests off the is:blocked search."""
+    monkeypatch.setattr(
+        "mcp_workspace.github_operations.issues.cache_dependencies.search_blocked_numbers",
+        lambda *_args, **_kwargs: [],
+    )

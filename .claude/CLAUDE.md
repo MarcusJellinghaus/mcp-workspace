@@ -71,6 +71,8 @@ If you can't name the gap, use the MCP tool. Exempt: the approved commands under
 | Link a sub-issue | `mcp__mcp-workspace__github_subissue_add` |
 | List sub-issues | `mcp__mcp-workspace__github_subissue_list` |
 | Unlink a sub-issue | `mcp__mcp-workspace__github_subissue_remove` |
+| Add a "blocked by" link | `mcp__mcp-workspace__github_issue_blocked_by_add` |
+| Remove a "blocked by" link | `mcp__mcp-workspace__github_issue_blocked_by_remove` |
 | Create GitHub PR | `mcp__mcp-workspace__github_pr_create` |
 | List GitHub labels | `mcp__mcp-workspace__github_label_list` |
 

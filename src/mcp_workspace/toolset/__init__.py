@@ -17,6 +17,7 @@ from mcp_workspace.toolset import (
     delete,
     git,
     git_write,
+    github_dependencies,
     github_read,
     github_write,
     move,
@@ -39,6 +40,7 @@ _GROUPS: tuple[Callable[[ToolSink, WorkspaceContext], None], ...] = (
     git_write.register,
     github_read.register,
     github_write.register,
+    github_dependencies.register,
     checks.register,
 )
 

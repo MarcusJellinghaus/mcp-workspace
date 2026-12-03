@@ -34,6 +34,22 @@ def ref_suffix(reference_name: str | None) -> str:
     return "" if reference_name is None else f" in reference project '{reference_name}'"
 
 
+def reference_name_text(effect: str) -> str:
+    """Describe the reference_name parameter of one write tool.
+
+    Args:
+        effect: What happens in the reference project's repository, ending
+            right before "that project's GitHub repository".
+
+    Returns:
+        The parameter description.
+    """
+    return (
+        f"Optional reference project name. When set, {effect} that project's "
+        "GitHub repository instead of the workspace repository."
+    )
+
+
 def issue_manager(ctx: WorkspaceContext, reference_name: str | None) -> "IssueManager":
     """Build an IssueManager for the workspace repo or a reference project.
 

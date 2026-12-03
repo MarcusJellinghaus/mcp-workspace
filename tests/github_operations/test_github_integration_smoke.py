@@ -274,24 +274,6 @@ class TestLabelsManagerSmoke:
 class TestCIResultsManagerSmoke:
     """Smoke test for CIResultsManager GitHub API integration."""
 
-    def test_basic_api_connectivity(
-        self, ci_manager: CIResultsManager, github_test_setup: "GitHubTestSetup"
-    ) -> None:
-        """Verify basic GitHub Actions API connectivity."""
-        # Get default branch dynamically (Decision 21)
-        from mcp_workspace.git_operations import get_default_branch_name
-
-        project_dir = github_test_setup["project_dir"]
-        default_branch = get_default_branch_name(project_dir) or "main"
-
-        # Test CI status retrieval works
-        status = ci_manager.get_latest_ci_status(default_branch)
-        assert isinstance(status, dict)
-        assert "run" in status
-        assert "jobs" in status
-
-        print(f"[OK] CI status retrieved for branch '{default_branch}'")
-
     def test_ci_analysis_workflow(
         self, ci_manager: CIResultsManager, github_test_setup: "GitHubTestSetup"
     ) -> None:
@@ -304,6 +286,9 @@ class TestCIResultsManagerSmoke:
 
         # Get CI status
         status = ci_manager.get_latest_ci_status(default_branch)
+        assert isinstance(status, dict)
+        assert "run" in status
+        assert "jobs" in status
 
         if status["run"]:  # If there are CI runs
             run_id = status["run"]["run_ids"][0]

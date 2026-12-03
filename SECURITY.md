@@ -61,6 +61,7 @@ GitHub tools:
 - `github_issue_view` fences text from untrusted authors in `<untrusted>` tags and prefixes their PR lines with `[untrusted @login]`; PR lines contain no free text. Issue list and search tools mark their rows. These are labels for the agent, not enforcement. File content and git output carry no such label.
 - `github_pr_view` and `check_branch_status` withhold PR text from untrusted authors. See [Commenter trust](README.md#commenter-trust).
 - `reference_name` accepts only configured reference projects.
+- The `blocker` of `github_issue_blocked_by_add` / `_remove` must be in the workspace repository or a reference project's repository, on the same GitHub host as the blocked issue; anything else is rejected before any request.
 - General issue tools refuse `status-*` labels. Only `github_issue_set_status` changes them, and only to a label that already exists in the target repository.
 - The `/approve` workflow only acts on comments from `OWNER`, `MEMBER` or `COLLABORATOR`.
 

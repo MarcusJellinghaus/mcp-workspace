@@ -194,7 +194,11 @@ class SearchSpec:
 
 
 def search_issues_advanced(
-    client: "Github", query: str, sort: str | None, order: str | None
+    client: "Github",
+    query: str,
+    sort: str | None,
+    order: str | None,
+    per_page: int | None = None,
 ) -> PaginatedList[IssueSearchResult]:
     """Search issues with GitHub's advanced search.
 
@@ -207,6 +211,7 @@ def search_issues_advanced(
         query: Complete query string, as built by SearchSpec.to_query.
         sort: Sort field, already validated by SearchSpec, or None.
         order: "asc" or "desc", already validated by SearchSpec, or None.
+        per_page: Page size, or None for the client's default.
 
     Returns:
         Lazy paginated results; no request is sent until iterated.
@@ -216,4 +221,6 @@ def search_issues_advanced(
         params["sort"] = sort
     if order:
         params["order"] = order
+    if per_page is not None:
+        params["per_page"] = str(per_page)
     return PaginatedList(IssueSearchResult, client.requester, "/search/issues", params)

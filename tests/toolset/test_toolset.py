@@ -53,6 +53,8 @@ EXPECTED: dict[str, tuple[str, bool]] = {
     "github_review_thread_resolve": ("workspace.github", False),
     "github_subissue_add": ("workspace.github", False),
     "github_subissue_remove": ("workspace.github", False),
+    "github_issue_blocked_by_add": ("workspace.github", False),
+    "github_issue_blocked_by_remove": ("workspace.github", False),
     "github_pr_create": ("workspace.github", False),
     "check_file_size": ("workspace.checks", True),
     "check_branch_status": ("workspace.checks", True),
