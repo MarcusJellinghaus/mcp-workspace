@@ -91,9 +91,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 12: README — [step_12.md](./steps/step_12.md)
 
-- [ ] Implementation (README updates, within the 750-line limit)
-- [ ] Quality checks (pylint, pytest, mypy, file size ≤ 750) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (README updates, within the 750-line limit)
+- [x] Quality checks (pylint, pytest, mypy, file size ≤ 750) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
