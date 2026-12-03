@@ -9,6 +9,13 @@ network round-trip.
 import re
 from dataclasses import dataclass
 
+# A qualifier starts a token at the start of the query, after whitespace, or
+# right after "(" - so "(is:pr OR ...)" names a type like "is:pr" does.
+_TOKEN_START = r"(?:^|[\s(])"  # noqa: S105 -- regex prefix, not a credential
+
+_ADVANCED_SORTS = ("comments", "created", "updated")
+_ADVANCED_ORDERS = ("asc", "desc")
+
 
 @dataclass
 class SearchSpec:
@@ -25,6 +32,10 @@ class SearchSpec:
         needs_type_default: True when the query names no result type, so
             "is:issue" must be added.
         has_inline_state: True when the query already names a state inline.
+        needs_advanced_search: True when the query uses a dependency qualifier
+            (is:blocked, is:blocking, blocked-by:, blocking:, negated too),
+            which only GitHub's advanced search understands. The query is
+            then wrapped in parentheses so an OR stays inside the repo scope.
     """
 
     query: str
@@ -33,6 +44,7 @@ class SearchSpec:
     assignee: str | None
     needs_type_default: bool
     has_inline_state: bool
+    needs_advanced_search: bool
 
     @classmethod
     def from_arguments(
@@ -41,6 +53,8 @@ class SearchSpec:
         state: str | None = None,
         labels: list[str] | None = None,
         assignee: str | None = None,
+        sort: str | None = None,
+        order: str | None = None,
     ) -> "SearchSpec":
         """Validate and normalize search arguments.
 
@@ -49,13 +63,16 @@ class SearchSpec:
             state: "open", "closed" or "all", matched case-insensitively.
             labels: Label names to AND together.
             assignee: Assignee username.
+            sort: Sort field; validated only for advanced-search queries.
+            order: "asc" or "desc"; validated only for advanced-search queries.
 
         Returns:
             A SearchSpec with normalized values and precomputed flags.
 
         Raises:
-            ValueError: If state, query, a label or assignee is invalid. The
-                message carries no "Error: " prefix - the MCP handler adds it.
+            ValueError: If state, query, a label, assignee, or (advanced path
+                only) sort or order is invalid. The message carries no
+                "Error: " prefix - the MCP handler adds it.
         """
         # Case-insensitive, matching every inline qualifier check below
         normalized_state = state.lower() if state else None
@@ -94,6 +111,23 @@ class SearchSpec:
                 f"Invalid assignee {assignee!r}: "
                 "a GitHub username cannot contain whitespace"
             )
+        needs_advanced_search = bool(
+            re.search(
+                _TOKEN_START + r"-?(?:is:(?:blocked|blocking)|blocked-by:|blocking:)",
+                query,
+                re.IGNORECASE,
+            )
+        )
+        # Only the advanced transport forwards sort/order verbatim; the plain
+        # path keeps its existing handling.
+        if needs_advanced_search:
+            if sort and sort not in _ADVANCED_SORTS:
+                raise ValueError(
+                    f"Invalid sort: {sort}. "
+                    "Expected 'comments', 'created' or 'updated'."
+                )
+            if order and order not in _ADVANCED_ORDERS:
+                raise ValueError(f"Invalid order: {order}. Expected 'asc' or 'desc'.")
         return cls(
             query=query,
             state=normalized_state,
@@ -102,7 +136,8 @@ class SearchSpec:
             # GitHub's /search/issues rejects a query that names no result type.
             # "type:pull-request" is deliberately absent - it is rejected above.
             needs_type_default=not re.search(
-                r"(?:^|\s)(?:is:(?:issue|pr|pull-request)|type:(?:issue|pr))(?![\w-])",
+                _TOKEN_START
+                + r"(?:is:(?:issue|pr|pull-request)|type:(?:issue|pr))(?![\w-])",
                 query,
                 re.IGNORECASE,
             ),
@@ -113,11 +148,12 @@ class SearchSpec:
             # "state:" form here cannot silently drop the caller's state filter.
             has_inline_state=bool(
                 re.search(
-                    r"(?:^|\s)(?:is|state):(?:open|closed)(?![\w-])",
+                    _TOKEN_START + r"(?:is|state):(?:open|closed)(?![\w-])",
                     query,
                     re.IGNORECASE,
                 )
             ),
+            needs_advanced_search=needs_advanced_search,
         )
 
     def to_query(self, repo_full_name: str) -> str:
@@ -132,7 +168,12 @@ class SearchSpec:
         parts = [f"repo:{repo_full_name}"]
         if self.needs_type_default:
             parts.append("is:issue")
-        parts.append(self.query)
+        # Advanced search binds OR loosest, so an unwrapped "a OR b" would
+        # escape the repo scope and the other qualifiers.
+        if self.needs_advanced_search and self.query:
+            parts.append(f"({self.query})")
+        else:
+            parts.append(self.query)
         if self.state in ("open", "closed") and not self.has_inline_state:
             parts.append(f"is:{self.state}")
         for label in self.labels:
