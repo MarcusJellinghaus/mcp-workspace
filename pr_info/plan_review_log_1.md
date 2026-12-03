@@ -29,3 +29,23 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-03
+
+**Findings**:
+
+pr_info/steps/step_5.md:31 — low — `dependency_refs` repeats the rate-limit check with its own `format_rate_limit_error(exc) is not None` test. `_github_common._rate_limit_message` already does this check in the same module and also recognises `GitHubRateLimitError`. Reuse that helper instead of writing a second one.
+pr_info/steps/step_6.md:43 — low — The tool tests mock `manager.list_issues`, so "listed under `blocked=False`" for a closed-only blocker or a `null` summary would only check the mock's own return value. That case (`blocked_by == 0`, `total_blocked_by > 0` kept under `blocked=False`) belongs in step 2's manager filter tests (pr_info/steps/step_2.md:56), which name only `null`/missing summaries.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_5.md (around line 31), have `dependency_refs` reuse `_github_common._rate_limit_message` for rate-limit detection instead of its own `format_rate_limit_error(exc) is not None` check, so `GitHubRateLimitError` is also recognised.
+- Move the filter case where only closed blockers exist (`blocked_by == 0`, `total_blocked_by > 0`, kept under `blocked=False`) into step 2's manager filter tests in pr_info/steps/step_2.md (around line 56), next to the existing `null`/missing-summary cases. In pr_info/steps/step_6.md (around line 43), keep only the tool-level assertion that no marker is shown for the closed-only and `null`-summary cases. Remove the `blocked=False` listing assertion there, since it only checks the mock.
+
+**Changes**:
+
+applied
+applied
+applied
