@@ -578,6 +578,7 @@ def test_github_issue_list_with_filters(
         assignee="alice",
         since=datetime.fromisoformat("2024-06-01T00:00:00"),
         max_results=11,
+        blocked=None,
     )
 
 

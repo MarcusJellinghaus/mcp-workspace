@@ -55,9 +55,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 6: `github_issue_list` `blocked` param and marker — [step_6.md](./steps/step_6.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks (pylint, pytest, mypy, lint-imports, file size ≤ 750) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks (pylint, pytest, mypy, lint-imports, file size ≤ 750) — fix all issues
+- [x] Commit message prepared
 
 ### Step 7: `github_subissue_list` blocked markers — [step_7.md](./steps/step_7.md)
 

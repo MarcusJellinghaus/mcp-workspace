@@ -185,10 +185,25 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         reference_name: Annotated[
             str | None, Field(description=_REFERENCE_NAME_READ)
         ] = None,
+        blocked: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "True lists only issues with an open native blocker, False "
+                    "the rest. Filters on native dependency links only, not the "
+                    "'blocked' label; issues without a dependency summary count "
+                    "as unblocked (default: no filter)"
+                )
+            ),
+        ] = None,
     ) -> str:
         """List GitHub issues with optional filters.
 
-        Rows by untrusted authors are prefixed with "[untrusted @login]".
+        Row format: "#N [state] [blocked by N open] [untrusted @login] Title  labels".
+        The "[blocked by N open]" marker shows issues with open native blockers,
+        taken from the listing itself at no extra request; its wording differs
+        from a "blocked" label. Rows by untrusted authors carry the
+        "[untrusted @login]" prefix.
 
         Returns:
             Compact summary lines, or error message string.
@@ -213,6 +228,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 assignee=assignee,
                 since=since_dt,
                 max_results=capped + 1,
+                blocked=blocked,
             )
             full_name: str | None = None
             if not issues:
@@ -220,7 +236,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 if full_name is None:
                     return repo_access_error(manager)
             trusted = allowlist_for(i.get("author_association") for i in issues)
-            return format_issue_list(issues, capped, full_name, trusted=trusted)
+            return format_issue_list(
+                issues, capped, full_name, trusted=trusted, blocked=blocked
+            )
         except Exception as e:
             return tool_error(e)
 

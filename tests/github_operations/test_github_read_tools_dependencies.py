@@ -1,4 +1,4 @@
-"""Tests for the dependency lines of github_issue_view."""
+"""Tests for the dependency output of github_issue_view and github_issue_list."""
 
 from unittest.mock import MagicMock, patch
 
@@ -173,3 +173,103 @@ def test_view_repo_unresolved_falls_back_to_identifier(
 
     assert "Blocked by: #4 (open)" in result
     mock_mgr.list_dependencies.assert_called_once_with("conf/repo", 42, "blocked_by")
+
+
+def _list_manager(mock_manager_cls: MagicMock, issues: list[IssueData]) -> MagicMock:
+    mock_mgr = MagicMock()
+    mock_mgr.list_issues.return_value = issues
+    mock_mgr._get_repository.return_value.full_name = "o/r"
+    mock_manager_cls.return_value = mock_mgr
+    return mock_mgr
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+@patch(_MANAGER)
+def test_list_forwards_blocked(
+    mock_manager_cls: MagicMock, tools: ToolMap, blocked: bool
+) -> None:
+    """The blocked filter reaches list_issues unchanged."""
+    mock_mgr = _list_manager(mock_manager_cls, [_issue()])
+
+    tools["github_issue_list"](blocked=blocked)
+
+    assert mock_mgr.list_issues.call_args.kwargs["blocked"] is blocked
+
+
+@patch(_MANAGER)
+def test_list_default_forwards_blocked_none(
+    mock_manager_cls: MagicMock, tools: ToolMap
+) -> None:
+    """Without the parameter, list_issues receives blocked=None."""
+    mock_mgr = _list_manager(mock_manager_cls, [_issue()])
+
+    tools["github_issue_list"]()
+
+    assert "blocked" in mock_mgr.list_issues.call_args.kwargs
+    assert mock_mgr.list_issues.call_args.kwargs["blocked"] is None
+
+
+@patch(_MANAGER)
+def test_list_marker_precedes_untrusted_prefix(
+    mock_manager_cls: MagicMock, monkeypatch: pytest.MonkeyPatch, tools: ToolMap
+) -> None:
+    """An issue with open blockers shows the marker before the untrusted prefix."""
+    monkeypatch.setattr(
+        "mcp_workspace.config.get_trusted_commenters",
+        MagicMock(return_value=frozenset()),
+    )
+    issue = _issue(blocked_by_total=3, blocking_total=0, blocked_by_open=2)
+    issue["number"] = 12
+    issue["title"] = "Title"
+    issue["user"] = "x"
+    issue["author_association"] = "NONE"
+    _list_manager(mock_manager_cls, [issue])
+
+    result = tools["github_issue_list"]()
+
+    assert result == "#12 [open] [blocked by 2 open] [untrusted @x] Title  bug"
+
+
+@pytest.mark.parametrize(
+    ("open_count", "total"),
+    [(0, 2), (None, None)],
+    ids=["closed-blocker-only", "no-summary"],
+)
+@patch(_MANAGER)
+def test_list_no_marker_without_open_blockers(
+    mock_manager_cls: MagicMock,
+    tools: ToolMap,
+    open_count: int | None,
+    total: int | None,
+) -> None:
+    """Closed blockers only, or a PR / null summary, render no marker."""
+    issue = _issue(blocked_by_total=total, blocking_total=total)
+    issue["blocked_by_open"] = open_count
+    _list_manager(mock_manager_cls, [issue])
+
+    result = tools["github_issue_list"]()
+
+    assert result == "#42 [open] Test issue  bug"
+
+
+@pytest.mark.parametrize(
+    ("blocked", "expected"),
+    [
+        (True, "No blocked issues found in o/r."),
+        (False, "No unblocked issues found in o/r."),
+        (None, "No issues found in o/r."),
+    ],
+)
+@patch(_MANAGER)
+def test_list_empty_result_names_filter(
+    mock_manager_cls: MagicMock,
+    tools: ToolMap,
+    blocked: bool | None,
+    expected: str,
+) -> None:
+    """The empty-result text names the blocked filter when it is set."""
+    _list_manager(mock_manager_cls, [])
+
+    result = tools["github_issue_list"](blocked=blocked)
+
+    assert result == expected
