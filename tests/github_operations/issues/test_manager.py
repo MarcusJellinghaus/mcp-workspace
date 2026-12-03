@@ -167,6 +167,14 @@ class TestIssueManagerCore:
         with pytest.raises(ValueError, match="Issue title cannot be empty"):
             mock_issue_manager.create_issue("", "body")
 
+    def test_create_issue_whitespace_title(
+        self, mock_issue_manager: IssueManager
+    ) -> None:
+        """Test that a whitespace-only title raises ValueError."""
+        with pytest.raises(ValueError, match="Issue title cannot be empty"):
+            mock_issue_manager.create_issue("   \n\t   ", "body")
+        mock_issue_manager._repository.create_issue.assert_not_called()
+
     def test_close_issue_success(self, mock_issue_manager: IssueManager) -> None:
         """Test successful issue closing."""
         issue_number = 1
@@ -182,6 +190,14 @@ class TestIssueManagerCore:
         """Test closing issue with invalid number."""
         with pytest.raises(ValueError, match="Issue number must be a positive integer"):
             mock_issue_manager.close_issue(0)
+
+    def test_close_issue_negative_number(
+        self, mock_issue_manager: IssueManager
+    ) -> None:
+        """Test closing issue with a negative number."""
+        with pytest.raises(ValueError, match="Issue number must be a positive integer"):
+            mock_issue_manager.close_issue(-1)
+        mock_issue_manager._repository.get_issue.assert_not_called()
 
     def test_reopen_issue_success(self, mock_issue_manager: IssueManager) -> None:
         """Test successful issue reopening."""

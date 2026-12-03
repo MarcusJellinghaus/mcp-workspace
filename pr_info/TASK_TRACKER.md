@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Integration-test cleanup — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: remove duplicate/misgrouped integration tests, re-mark PR validation tests `git_integration`, add `close_issue(-1)` and whitespace-title unit cases
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, vulture) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: remove duplicate/misgrouped integration tests, re-mark PR validation tests `git_integration`, add `close_issue(-1)` and whitespace-title unit cases
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, vulture) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: GitHub layer `DependenciesMixin.write_blocked_by` — [step_2.md](./steps/step_2.md)
 
