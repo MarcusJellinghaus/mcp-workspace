@@ -22,7 +22,7 @@ Step 2a of epic #430. Builds on #431 (PR #446): reuses `IssueManager.list_depend
 | `toolset/_github_common.py` | Gains `reference_name_text()` (moved from `github_write.py`). |
 | `toolset/__init__.py` | `github_dependencies.register` in `_GROUPS`. |
 | `github_operations/search.py` | `search_issues_advanced(..., per_page=None)`. |
-| `github_operations/issues/cache_dependencies.py` | Re-read loop extracted into `_reread_keys()` (returns the re-read keys). New `search_blocked_numbers()` (one `is:blocked` advanced search, the patch point for tests) and `reread_newly_blocked_issues()`. `reread_blocked_issues()` now returns the keys it re-read. |
+| `github_operations/issues/cache_dependencies.py` | Re-read loop extracted into `_reread_keys()` (returns the re-read keys). New `blocked_search_query()` (the single source of the query), `search_blocked_numbers()` (one `is:blocked` advanced search, the patch point for tests) and `reread_newly_blocked_issues()`. `reread_blocked_issues()` now returns the keys it re-read. |
 | `github_operations/issues/cache.py` | Step 5b2 runs both re-reads with one shared skip set. |
 
 Single source of truth: GitHub. The tools never write to the cache.

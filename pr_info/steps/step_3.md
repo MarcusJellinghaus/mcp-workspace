@@ -157,6 +157,9 @@ the `make_tools` fixture with reference projects `sibling` (`https://github.com/
   `get_repository_identifier` to return `RepoIdentifier("owner", "repo")`.
 - Disallowed repo `other/x#5` → error naming the allowed repos and `nourl`; no write.
 - Hostname mismatch: a URL on `ghe.corp.com` (matches `ghe` by name only) → host error; no write.
+- Hostname in the allowed-repos key: `blocker="owner/ghe#5"` on the github.com workspace (reference
+  project `ghe` is on `ghe.corp.com`) → "not allowed" error; no write, no second `IssueManager`.
+  A map keyed on `owner/repo` alone would wrongly accept it.
 - Self-link: `number=5, blocker="#5"`, `"owner/repo#5"` and the URL form all → "cannot block itself"; no write.
 - Replies: add/remove text, a cross-repo ref renders `owner/sibling#5`, and a count of `None` omits
   the parenthesis.

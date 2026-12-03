@@ -54,7 +54,7 @@ add(B, A); close_issue(A); _poll(get_issue(B), blocked_by_open == 0 and blocked_
 ## ALGORITHM — `test_cache_blocked_query_accepted`
 
 ```
-query = SearchSpec.from_arguments("is:blocked", state="open").to_query(repo)
+query = blocked_search_query(manager.repo_identifier)   # from cache_dependencies: the cache step's exact query
 results = search_issues_advanced(manager._github_client, query, None, None, per_page=100)
 list(islice(results, 100)); assert isinstance(results.totalCount, int)   # no 422 = query accepted
 ```

@@ -27,6 +27,7 @@ def search_issues_advanced(client, query, sort, order, per_page: int | None = No
 # cache_dependencies.py
 def _reread_keys(issue_manager, cache_data: CacheData, keys: list[str], now: datetime) -> set[str]
 def reread_blocked_issues(issue_manager, cache_data, skip_keys, now) -> set[str]       # now returns the re-read keys
+def blocked_search_query(repo_identifier: RepoIdentifier) -> str          # the one place the query is built
 def search_blocked_numbers(issue_manager, repo_identifier: RepoIdentifier) -> list[int]
 def reread_newly_blocked_issues(issue_manager, repo_identifier: RepoIdentifier,
                                 cache_data: CacheData, skip_keys: set[str], now: datetime) -> set[str]
@@ -43,8 +44,10 @@ def reread_newly_blocked_issues(issue_manager, repo_identifier: RepoIdentifier,
 - `reread_blocked_issues` keeps its key selection and calls `_reread_keys`.
 - `search_blocked_numbers` is the test seam. `reread_newly_blocked_issues` must call it through the
   module global so the conftest patch applies.
-- Query: `SearchSpec.from_arguments("is:blocked", state="open").to_query(repo_identifier.full_name)`,
-  which gives `repo:o/r is:issue (is:blocked) is:open`.
+- Query: `blocked_search_query(repo_identifier)` returns
+  `SearchSpec.from_arguments("is:blocked", state="open").to_query(repo_identifier.full_name)`,
+  which gives `repo:o/r is:issue (is:blocked) is:open`. `search_blocked_numbers` and step 6's
+  integration test both call it; nothing else builds this query.
 - Client: `issue_manager._github_client` (`# pylint: disable=protected-access`, as `toolset/github_read.py` does).
 - `cache.py` step 5b2:
 
@@ -60,7 +63,7 @@ if not was_full_refresh:
 ## ALGORITHM — `search_blocked_numbers`
 
 ```
-query = SearchSpec.from_arguments("is:blocked", state="open").to_query(repo_identifier.full_name)
+query = blocked_search_query(repo_identifier)
 try: results = search_issues_advanced(client, query, None, None, per_page=100)
      items = list(islice(results, 100)); total = results.totalCount   # totalCount only AFTER iterating
 except Exception as e: warn ("search rate limit" if to_rate_limit_error(e) else "search failed") + skip; return []
@@ -102,7 +105,9 @@ patch is applied), and patches `cache_dependencies.search_issues_advanced` for i
 - `search_issues_advanced` gets `per_page="100"` in its params (unit test in the existing search tests,
   or here via a mocked `PaginatedList`).
 - `real_search`:
-  - the query string is exactly `repo:owner/repo is:issue (is:blocked) is:open`;
+  - `blocked_search_query(RepoIdentifier("owner", "repo"))` is exactly
+    `repo:owner/repo is:issue (is:blocked) is:open`, and `real_search` passes that string to
+    `search_issues_advanced`;
   - results from another repo and PR results (`_rawData` with `pull_request`) are dropped;
   - total 150 → warning logged;
   - `GithubException` 500 → `[]` with a warning;
@@ -113,7 +118,10 @@ patch is applied), and patches `cache_dependencies.search_issues_advanced` for i
   - #7 cached with `blocked_by_open` missing → re-read;
   - #7 not cached → no `get_issue`;
   - #7 already in the incremental list → not read twice;
-  - #7 cached as blocked → read once (by `reread_blocked_issues`), not twice;
+  - #7 cached as blocked (`blocked_by_open` 1), and the mocked `get_issue(7)` called by
+    `reread_blocked_issues` returns `blocked_by_open` 0 (now unblocked), while the search still
+    returns `[7]` → `get_issue(7)` is called exactly once. The newly-blocked filter would accept the
+    re-read entry, so only `skip |= reread_blocked_issues(...)` prevents the second read;
   - `get_issue` raising a core rate limit → `GitHubRateLimitError` propagates.
 - Full refresh → the search isn't called.
 
