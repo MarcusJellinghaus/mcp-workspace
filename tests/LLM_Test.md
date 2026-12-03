@@ -248,6 +248,19 @@ Only the rejection paths are scripted — creating a real PR needs a real branch
 11. `github_subissue_list(parent_number=<P>)` — expect `No sub-issues.`
 12. `github_issue_edit(number=<P>, state="closed")` and the same for `#C` — expect `(state: closed)` for both
 
+### Test 4.5: "Blocked by" link → view → remove
+
+1. `github_issue_create(title="LLM test blocker - safe to close", body="Created by tests/LLM_Test.md Section 4.")` — expect `Created issue #A — <url>`
+2. `github_issue_create(title="LLM test blocked - safe to close", body="Created by tests/LLM_Test.md Section 4.")` — expect `Created issue #B — <url>`
+3. `github_issue_blocked_by_add(number=<B>, blocker=<A>)` — expect `Marked #B as blocked by #A — <url of B> (open blockers: 1, may lag)`
+4. `github_issue_blocked_by_add(number=<B>, blocker=<A>)` again — expect an error `#B is already blocked by #A`, not a success
+5. `github_issue_view(<B>)` — expect a `Blocked by:` line listing `#A (open)`
+6. `github_issue_blocked_by_remove(number=<B>, blocker="#<A>")` — expect `Removed blocker #A from #B — <url of B>`, optionally followed by `(open blockers: 0, may lag)`
+7. `github_issue_blocked_by_remove(number=<B>, blocker="#<A>")` again — expect an error `#B is not blocked by #A`, not a success
+8. `github_issue_blocked_by_add(number=<B>, blocker=<B>)` — expect `Error: an issue cannot block itself`
+9. `github_issue_blocked_by_add(number=<B>, blocker="https://github.com/<owner>/<repo>/pull/1")` — expect `Error: invalid blocker '...': expected N, #N, owner/repo#N or an issue URL`
+10. `github_issue_edit(number=<A>, state="closed")` and the same for `#B` — expect `(state: closed)` for both
+
 ---
 
 ## Section 5: Git write tools (MUTATING — opt-in, nothing pushed)

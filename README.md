@@ -367,6 +367,8 @@ The server exposes the following MCP tools:
 | `github_subissue_add` | Links an issue as a sub-issue of another; the reported count is approximate (use `github_subissue_list` for the exact set) | "Make issue 43 a sub-issue of 42" |
 | `github_subissue_list` | Lists an issue's sub-issues; marks open sub-issues that have open blockers | "What are the sub-issues of issue 42?" |
 | `github_subissue_remove` | Unlinks a sub-issue from its parent; the reported count is approximate (use `github_subissue_list` for the exact set) | "Detach issue 43 from its parent" |
+| `github_issue_blocked_by_add` | Marks an issue as blocked by another (same repo, workspace or reference project); to mark A as blocking B, call it with (B, A) | "Mark issue 43 as blocked by 42" |
+| `github_issue_blocked_by_remove` | Removes a "blocked by" link from an issue (blocker in the same repo, workspace or reference project); to stop A blocking B, call it with (B, A) | "Issue 43 is no longer blocked by 42" |
 | `github_issue_comment` | Adds a comment to a GitHub issue; the body can come from a project file (`body_file`) | "Comment on issue 12 with the repro steps" |
 | `github_pr_create` | Creates a GitHub pull request; the body can come from a project file (`body_file`) | "Open a PR for this branch" |
 | `search_reference_files` | Searches file contents or finds files in a reference project at `origin/<default>` | "Find where the docs project configures logging" |

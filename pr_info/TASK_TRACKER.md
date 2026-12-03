@@ -43,9 +43,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 4: Documentation of the new tools — [step_4.md](./steps/step_4.md)
 
-- [ ] Implementation: `README.md`, `docs/LIBRARY_USE.md`, `.claude/CLAUDE.md`, `SECURITY.md`, `tests/LLM_Test.md`
-- [ ] Quality checks (pytest `-n auto`) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `README.md`, `docs/LIBRARY_USE.md`, `.claude/CLAUDE.md`, `SECURITY.md`, `tests/LLM_Test.md`
+- [x] Quality checks (pytest `-n auto`) — fix all issues
+- [x] Commit message prepared
 
 ### Step 5: Cache re-reads issues that became blocked — [step_5.md](./steps/step_5.md)
 

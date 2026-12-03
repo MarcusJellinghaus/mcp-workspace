@@ -48,7 +48,7 @@ Library consumers have no client allowlist, so filter on `spec.read_only` to exc
 | `workspace.git` | `git` | yes |
 | `workspace.git` | `git_branch`, `git_branch_delete`, `git_commit`, `git_push`, `git_push_force` | no |
 | `workspace.github` | `github_issue_view`, `github_issue_list`, `github_pr_view`, `github_search`, `github_label_list`, `github_subissue_list` | yes |
-| `workspace.github` | `github_issue_create`, `github_issue_edit`, `github_issue_set_status`, `github_subissue_add`, `github_subissue_remove`, `github_issue_comment`, `github_review_comment_reply`, `github_review_thread_resolve`, `github_pr_create` | no |
+| `workspace.github` | `github_issue_create`, `github_issue_edit`, `github_issue_set_status`, `github_subissue_add`, `github_subissue_remove`, `github_issue_blocked_by_add`, `github_issue_blocked_by_remove`, `github_issue_comment`, `github_review_comment_reply`, `github_review_thread_resolve`, `github_pr_create` | no |
 | `workspace.checks` | `check_file_size`, `check_branch_status`, `get_base_branch` | yes |
 | `workspace.reference` | `get_reference_projects`, `read_reference_file`, `list_reference_directory`, `search_reference_files` | yes |
 
