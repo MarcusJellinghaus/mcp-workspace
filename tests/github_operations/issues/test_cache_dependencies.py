@@ -252,7 +252,7 @@ class TestRereadBlockedIssues:
         manager.get_issue.side_effect = IssueIdentityMismatchError("transferred")
         cache_data = self._cache(_issue(5, blocked_by_open=1))
 
-        reread_blocked_issues(manager, cache_data, set(), _NOW)
+        assert reread_blocked_issues(manager, cache_data, set(), _NOW) == set()
 
         assert "5" not in cache_data["issues"]
         assert "5" not in cache_data.get("cached_at", {})
@@ -263,7 +263,7 @@ class TestRereadBlockedIssues:
         cached = _issue(5, blocked_by_open=1)
         cache_data = self._cache(cached)
 
-        reread_blocked_issues(manager, cache_data, set(), _NOW)
+        assert reread_blocked_issues(manager, cache_data, set(), _NOW) == set()
 
         assert cache_data["issues"]["5"] is cached
         assert cache_data.get("cached_at", {})["5"] == _OLD_STAMP
@@ -274,7 +274,7 @@ class TestRereadBlockedIssues:
         cached = _issue(5, blocked_by_open=1)
         cache_data = self._cache(cached)
 
-        reread_blocked_issues(manager, cache_data, set(), _NOW)
+        assert reread_blocked_issues(manager, cache_data, set(), _NOW) == set()
 
         assert cache_data["issues"]["5"] is cached
         assert cache_data.get("cached_at", {})["5"] == _OLD_STAMP
@@ -283,7 +283,7 @@ class TestRereadBlockedIssues:
         manager = Mock()
         cache_data = self._cache(_issue(5, blocked_by_open=1))
 
-        reread_blocked_issues(manager, cache_data, {"5"}, _NOW)
+        assert reread_blocked_issues(manager, cache_data, {"5"}, _NOW) == set()
 
         manager.get_issue.assert_not_called()
 
@@ -293,7 +293,7 @@ class TestRereadBlockedIssues:
         manager.get_issue.return_value = fresh
         cache_data = self._cache(_issue(5, blocked_by_open=1))
 
-        reread_blocked_issues(manager, cache_data, set(), _NOW)
+        assert reread_blocked_issues(manager, cache_data, set(), _NOW) == {"5"}
 
         assert cache_data["issues"]["5"] is fresh
         assert cache_data.get("cached_at", {})["5"] == _NOW_STR

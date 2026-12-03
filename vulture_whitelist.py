@@ -207,6 +207,8 @@ _._traffic_log_off
 _._clear_cache
 # Autouse fixture keeping tests from reading the real read_max_lines config (issue #380, pytest collection only)
 _._no_read_max_lines
+# Autouse fixture keeping cache tests off the is:blocked search (pytest collection only)
+_._no_blocked_search
 # Named fixtures in issues/test_status.py (issue #388, pytest collection only)
 _._cache_write  # name="cache_write"
 _._cached_labels  # name="cached_labels"

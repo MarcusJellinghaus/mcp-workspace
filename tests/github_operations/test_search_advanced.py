@@ -67,6 +67,19 @@ def test_advanced_transport_omits_unset_sort_and_order() -> None:
     assert params["advanced_search"] == "true"
 
 
+def test_advanced_transport_sends_per_page() -> None:
+    """per_page goes out as a string parameter."""
+    requester = MagicMock()
+    requester.requestJsonAndCheck.return_value = ({}, {"total_count": 0, "items": []})
+
+    assert not list(
+        search_issues_advanced(_client(requester), "q", None, None, per_page=100)
+    )
+
+    params = requester.requestJsonAndCheck.call_args.kwargs["parameters"]
+    assert params["per_page"] == "100"
+
+
 @pytest.mark.parametrize(
     "query",
     [

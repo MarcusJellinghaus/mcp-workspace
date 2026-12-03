@@ -5,7 +5,8 @@ and reduce API calls. Its main entry point is get_all_cached_issues().
 
 Cache file I/O (CacheData, load, save, path, metrics) lives in ``_cache_io``;
 label updates to cached issues live in ``cache_labels``; the re-read of issues
-cached as blocked lives in ``cache_dependencies``.
+cached as blocked, or reported as newly blocked by an ``is:blocked`` search,
+lives in ``cache_dependencies``.
 """
 
 import logging
@@ -30,7 +31,7 @@ from ._cache_io import (
     _log_cache_metrics,
     _save_cache_file,
 )
-from .cache_dependencies import reread_blocked_issues
+from .cache_dependencies import reread_blocked_issues, reread_newly_blocked_issues
 from .types import IssueData
 
 if TYPE_CHECKING:
@@ -612,11 +613,15 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
                 now,
             )
 
-        # Step 5b2: Re-read open issues cached as blocked; dependency changes
-        # don't move updated_at, so the incremental list misses them.
+        # Step 5b2: Re-read open issues cached as blocked, then cached issues
+        # the is:blocked search reports as newly blocked; dependency changes
+        # don't move updated_at, so the incremental list misses them. One skip
+        # set keeps any issue from being read twice in this call.
         if not was_full_refresh:
-            reread_blocked_issues(
-                issue_manager, cache_data, set(fresh_dict) | fetched_keys, now
+            skip = set(fresh_dict) | fetched_keys
+            skip |= reread_blocked_issues(issue_manager, cache_data, skip, now)
+            reread_newly_blocked_issues(
+                issue_manager, repo_identifier, cache_data, skip, now
             )
 
         # Step 5c: Stamp the cached_at sidecar for every issue in fresh_dict. On

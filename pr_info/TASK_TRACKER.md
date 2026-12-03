@@ -49,9 +49,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 5: Cache re-reads issues that became blocked — [step_5.md](./steps/step_5.md)
 
-- [ ] Implementation: conftest patch + `test_cache_newly_blocked.py` + `search_issues_advanced(per_page)`, `_reread_keys`, `blocked_search_query`, `search_blocked_numbers`, `reread_newly_blocked_issues`, `cache.py` step 5b2
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, file size ≤ 750 for `cache.py`) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: conftest patch + `test_cache_newly_blocked.py` + `search_issues_advanced(per_page)`, `_reread_keys`, `blocked_search_query`, `search_blocked_numbers`, `reread_newly_blocked_issues`, `cache.py` step 5b2
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, file size ≤ 750 for `cache.py`) — fix all issues
+- [x] Commit message prepared
 
 ### Step 6: Integration test against the test repo — [step_6.md](./steps/step_6.md)
 
