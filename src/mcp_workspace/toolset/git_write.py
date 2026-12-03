@@ -46,16 +46,33 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 )
             ),
         ] = None,
+        update: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Fetch origin (with --prune) first. Without create: switch, "
+                    "then fast-forward the branch to origin/<name>; never merges, "
+                    "rebases or forces. With create: only fetches, then creates "
+                    "as usual."
+                )
+            ),
+        ] = False,
     ) -> str:
         """Switch to a branch, or create one (modifies the repository).
 
         Without create, checks out the local branch `name`, or creates a local
-        branch tracking origin/<name> when only that exists. Never fetches: a
-        branch that exists only on GitHub needs a `git fetch` first. Refused
-        while a rebase or merge is in progress.
+        branch tracking origin/<name> when only that exists. Refused while a
+        rebase or merge is in progress.
+
+        With update=True, fetches origin first, so a branch that exists only
+        on GitHub can be switched to. Without create, the branch is then
+        fast-forwarded to origin/<name>; a diverged branch or local changes in
+        the way leave it switched to but not updated.
 
         Returns:
             "Switched to <name>", "Created <name> from <base|HEAD> (<sha7>)",
+            "<Switched to|Already on> <name>; <update result>",
+            "Error: <switched to|already on> <name>, but not updated: <reason>",
             or "Error: <reason>".
         """
         # Lazy import: keeps GitPython off the server startup import path
@@ -63,7 +80,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
 
         async with ctx.git_write_lock:
             return await asyncio.to_thread(
-                helpers.do_git_branch, ctx, name, create, base
+                helpers.do_git_branch, ctx, name, create, base, update
             )
 
     @log_function_call

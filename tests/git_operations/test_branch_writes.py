@@ -11,6 +11,7 @@ from git import Repo
 from mcp_workspace.git_operations.branches import (
     create_and_switch_branch,
     delete_local_branch_force,
+    fast_forward_current_branch,
     switch_branch,
 )
 
@@ -118,7 +119,7 @@ class TestSwitchBranch:
 
         repo = Repo(origin_clone)
         assert result["success"] is False
-        assert "run git fetch first" in (result["error"] or "")
+        assert "git_branch(update=True) fetches first" in (result["error"] or "")
         assert "no-such-branch" not in [b.name for b in repo.branches]
         assert _current(repo) == "main"
 
@@ -155,6 +156,155 @@ class TestDeleteLocalBranchForce:
         assert result["success"] is False
         assert result["error"] is not None
         assert "main" in [b.name for b in Repo(origin_clone).branches]
+
+
+def _push_from_other_clone(
+    make_clone: Callable[[str], Path], filename: str = "other.txt"
+) -> None:
+    """Commit ``filename`` in a second clone and push it to origin's ``main``."""
+    other = make_clone("other")
+    (other / filename).write_text("from other clone\n")
+    runner = git.Git(other)
+    runner.add(filename)
+    runner.commit("-m", f"other clone changes {filename}")
+    runner.push("origin", "main")
+
+
+def _local_commit(project_dir: Path) -> None:
+    """Commit a new file on the checked-out branch, without pushing."""
+    (project_dir / "local.txt").write_text("local\n")
+    runner = git.Git(project_dir)
+    runner.add("local.txt")
+    runner.commit("-m", "local commit")
+
+
+def _setup_up_to_date_local_only(
+    clone: Path, _make_clone: Callable[[str], Path]
+) -> None:
+    _local_commit(clone)
+
+
+def _setup_diverged(clone: Path, make_clone: Callable[[str], Path]) -> None:
+    _local_commit(clone)
+    _push_from_other_clone(make_clone)
+    git.Git(clone).fetch("origin")
+
+
+def _setup_blocked(clone: Path, make_clone: Callable[[str], Path]) -> None:
+    _push_from_other_clone(make_clone, "README.md")
+    git.Git(clone).fetch("origin")
+    (clone / "README.md").write_text("dirty\n")
+
+
+def _setup_no_origin_branch(clone: Path, _make_clone: Callable[[str], Path]) -> None:
+    git.Git(clone).checkout("-b", "local-only")
+
+
+def _setup_tag_not_used(clone: Path, make_clone: Callable[[str], Path]) -> None:
+    _push_from_other_clone(make_clone)
+    runner = git.Git(clone)
+    runner.fetch("origin")
+    runner.tag("origin/main", "HEAD")
+
+
+@pytest.mark.git_integration
+class TestFastForwardCurrentBranch:
+    """fast_forward_current_branch against a real clone."""
+
+    def test_updated(
+        self, origin_clone: Path, make_clone: Callable[[str], Path]
+    ) -> None:
+        """New commits on origin/<branch> are fast-forwarded into the branch."""
+        repo = Repo(origin_clone)
+        old_head = repo.git.rev_parse("HEAD")
+        _push_from_other_clone(make_clone)
+        repo.git.fetch("origin")
+        origin_tip = repo.git.rev_parse("refs/remotes/origin/main")
+
+        result = fast_forward_current_branch(origin_clone)
+
+        assert result["success"] is True
+        assert result["error"] is None
+        assert result["status"] == "updated"
+        assert result["old_sha"] == old_head
+        assert result["new_sha"] == origin_tip
+        assert result["local_only"] == 0
+        assert result["origin_only"] == 1
+        assert repo.git.rev_parse("HEAD") == origin_tip
+
+    @pytest.mark.parametrize(
+        ("setup", "expected"),
+        [
+            pytest.param(
+                _setup_up_to_date_local_only,
+                ("up_to_date", True, 1, 0),
+                id="up_to_date_local_only",
+            ),
+            pytest.param(_setup_diverged, ("diverged", False, 1, 1), id="diverged"),
+            pytest.param(_setup_blocked, ("blocked", False, 0, 1), id="blocked"),
+            pytest.param(
+                _setup_no_origin_branch,
+                ("no_origin_branch", False, 0, 0),
+                id="no_origin_branch",
+            ),
+            pytest.param(
+                _setup_tag_not_used, ("updated", True, 0, 1), id="tag_not_used"
+            ),
+        ],
+    )
+    def test_outcome(
+        self,
+        request: pytest.FixtureRequest,
+        origin_clone: Path,
+        make_clone: Callable[[str], Path],
+        setup: Callable[[Path, Callable[[str], Path]], None],
+        expected: tuple[str, bool, int, int],
+    ) -> None:
+        """Each repository state maps to its status, success flag and counts."""
+        setup(origin_clone, make_clone)
+        repo = Repo(origin_clone)
+        head_before = repo.git.rev_parse("HEAD")
+        case = request.node.callspec.id
+
+        result = fast_forward_current_branch(origin_clone)
+
+        status, success, local_only, origin_only = expected
+        assert result["status"] == status
+        assert result["success"] is success
+        assert result["local_only"] == local_only
+        assert result["origin_only"] == origin_only
+        assert result["error"] is None
+        assert result["old_sha"] == head_before
+        if case == "tag_not_used":
+            assert result["new_sha"] == repo.git.rev_parse("refs/remotes/origin/main")
+            assert repo.git.rev_parse("HEAD") == result["new_sha"]
+        else:
+            assert result["new_sha"] == result["old_sha"]
+            assert repo.git.rev_parse("HEAD") == head_before
+        if case == "blocked":
+            assert result["stderr"]
+            assert (origin_clone / "README.md").read_text() == "dirty\n"
+
+    def test_detached_head(self, origin_clone: Path) -> None:
+        """A detached HEAD is an error and leaves HEAD where it was."""
+        repo = Repo(origin_clone)
+        repo.git.checkout("--detach")
+        head_before = repo.git.rev_parse("HEAD")
+
+        result = fast_forward_current_branch(origin_clone)
+
+        assert result["success"] is False
+        assert result["status"] == "error"
+        assert "detached" in (result["error"] or "")
+        assert repo.git.rev_parse("HEAD") == head_before
+
+    def test_non_repository(self, tmp_path: Path) -> None:
+        """A directory that is not a repository is an error result."""
+        result = fast_forward_current_branch(tmp_path)
+
+        assert result["success"] is False
+        assert result["status"] == "error"
+        assert "Not a git repository" in (result["error"] or "")
 
 
 @pytest.mark.parametrize(

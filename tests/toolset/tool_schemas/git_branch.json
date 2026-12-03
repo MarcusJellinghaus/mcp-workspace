@@ -17,6 +17,10 @@
     },
     "name": {
       "type": "string"
+    },
+    "update": {
+      "default": false,
+      "type": "boolean"
     }
   },
   "required": [

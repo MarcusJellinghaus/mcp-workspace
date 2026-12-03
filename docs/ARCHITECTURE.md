@@ -239,7 +239,10 @@ toolset/reference._reference_call
   call opens and closes its own `Repo`; nothing is cached.
 - `git_operations/origin_fetch.py` runs the fetch through `run_git_timed`,
   retrying once unless it timed out. It opens the folder itself (no parent
-  search) and skips a repository without `origin`.
+  search) and skips a repository without `origin`. It also provides
+  `fetch_origin_pruned` (one attempt, `--prune`, default timeout) for
+  `git_branch(update=True)`; the fast-forward is
+  `branches.fast_forward_current_branch`.
 - `toolset/_reference_freshness.py` holds the throttle and the notes. The
   interval, clone locks, clone-failure cache, fetch locks and fetch records live
   in `WorkspaceContext` (`reference_fetch_interval_minutes`,

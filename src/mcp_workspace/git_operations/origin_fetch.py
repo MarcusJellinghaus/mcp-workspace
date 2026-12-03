@@ -1,8 +1,13 @@
-"""Fetch a reference project's ``origin``, retrying once.
+"""Fetch ``origin``.
 
-The fetch only updates remote-tracking refs: it never touches the working
-tree, the index or the checked-out branch. Maintenance and auto-gc are
-switched off for the call so it does not rewrite the object store.
+``fetch_origin`` fetches a reference project's ``origin`` and retries once.
+``fetch_origin_pruned`` fetches the workspace's ``origin`` with ``--prune``
+in one attempt, so branches deleted on the remote leave no stale
+remote-tracking ref.
+
+Both fetches only update remote-tracking refs and tags: they never touch the
+working tree, the index or the checked-out branch. Maintenance and auto-gc
+are switched off for the call so it does not rewrite the object store.
 """
 
 from pathlib import Path
@@ -21,6 +26,9 @@ FETCH_ARGS: tuple[str, ...] = (
     "--no-recurse-submodules",
     "--no-prune",
     "origin",
+)
+PRUNE_FETCH_ARGS: tuple[str, ...] = tuple(
+    "--prune" if arg == "--no-prune" else arg for arg in FETCH_ARGS
 )
 _ATTEMPTS = 2
 
@@ -89,3 +97,18 @@ def fetch_origin(path: Path, timeout: float = 10.0) -> FetchOutcome:
         if _timed_out(out):
             break
     return FetchOutcome(attempted=True, failure=reason)
+
+
+def fetch_origin_pruned(path: Path) -> GitOutput:
+    """Fetch ``origin`` in ``path`` once, pruning deleted remote branches.
+
+    Updates only remote-tracking refs and tags. No origin check of its own:
+    a missing ``origin`` remote is git's own failure. Default network timeout.
+
+    Args:
+        path: Folder of the repository
+
+    Returns:
+        The ``run_git_timed`` result; never raises for git failures.
+    """
+    return run_git_timed(path, *PRUNE_FETCH_ARGS)

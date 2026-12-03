@@ -122,6 +122,26 @@ class RemoteBranchesResult(GitResult):
     branches: list[str]
 
 
+FastForwardStatus = Literal[
+    "updated", "up_to_date", "diverged", "blocked", "no_origin_branch", "error"
+]
+
+
+class FastForwardResult(GitResult):
+    """Result of fast-forwarding the current branch to ``origin/<branch>``.
+
+    ``success`` is True only for ``updated`` and ``up_to_date``. ``diverged``,
+    ``blocked`` and ``no_origin_branch`` have ``error`` None; ``blocked`` carries
+    git's refusal in ``stderr``. SHAs are full; counts are 0 when not computed.
+    """
+
+    status: FastForwardStatus
+    old_sha: str | None  # branch tip before; None only for "error"
+    new_sha: str | None  # tip after "updated", else same as old_sha
+    local_only: int  # commits on the branch not on origin/<branch>
+    origin_only: int  # commits on origin/<branch> not on the branch
+
+
 class ConflictBlobEntry(TypedDict):
     """One unmerged path: the index stages present and whether any is binary."""
 

@@ -19,7 +19,7 @@ This MCP server enables AI assistants like Claude (via Claude Desktop) or other 
 - Debug and fix issues in your codebase
 - Generate complete implementations based on your specifications
 
-File tools work inside your specified project directory, and refuse its `.git` directory and gitignored paths (a `.mcp-file-access` rules file can expose some and make others read-only), giving you control while enabling powerful AI collaboration on your local files. [Path Confinement](#path-confinement) gives the rules and limits. The GitHub tools, `git fetch` and the reference tools (which fetch each reference project's `origin`) reach the network, and [SECURITY.md](SECURITY.md) lists what is enforced.
+File tools work inside your specified project directory, and refuse its `.git` directory and gitignored paths (a `.mcp-file-access` rules file can expose some and make others read-only), giving you control while enabling powerful AI collaboration on your local files. [Path Confinement](#path-confinement) gives the rules and limits. The GitHub tools, `git fetch`, `git_branch(update=True)` (which fetches the workspace's `origin`) and the reference tools (which fetch each reference project's `origin`) reach the network, and [SECURITY.md](SECURITY.md) lists what is enforced.
 
 By connecting your AI assistant to your filesystem, you can transform your workflow from manual coding to a more intuitive prompting approach - describe what you need in natural language and let the AI generate, modify, and organize code directly in your project files.
 
@@ -370,7 +370,7 @@ The server exposes the following MCP tools:
 | `github_pr_create` | Creates a GitHub pull request; the body can come from a project file (`body_file`) | "Open a PR for this branch" |
 | `search_reference_files` | Searches file contents or finds files in a reference project at `origin/<default>` | "Find where the docs project configures logging" |
 | `git` | Runs a read-only git command (log, diff, status, show, branch, ...); with `reference_name`, auto-fetches like the reference tools — see [Git](#git) | "Show the last five commits" |
-| `git_branch` | Switches to a branch, or creates one from HEAD or a local/`origin/` base; never fetches (modifies the repository) | "Create branch 42-fix-login from main" |
+| `git_branch` | Switches to a branch, or creates one from HEAD or a local/`origin/` base; `update=True` fetches origin first and fast-forwards the branch (modifies the repository) | "Switch to main and update it from origin" |
 | `git_branch_delete` | Force-deletes a local branch only if its tip is on GitHub; never the current or default branch, never the remote branch (modifies the repository) | "Delete the merged branch 42-fix-login" |
 | `git_commit` | Commits the given paths or all changes; a staged mode change, e.g. `+x`, is kept; no amend, no hook bypass (modifies the repository) | "Commit my changes to src/" |
 | `git_push` | Pushes the current branch to `origin` with `-u`; refused on the default branch (modifies the remote) | "Push this branch" |

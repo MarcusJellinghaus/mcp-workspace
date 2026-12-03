@@ -250,10 +250,10 @@ Only the rejection paths are scripted — creating a real PR needs a real branch
 
 ---
 
-## Section 5: Git write tools (MUTATING — opt-in, local only)
+## Section 5: Git write tools (MUTATING — opt-in, nothing pushed)
 
 **These tools create branches and commits in the local repository.** Start on a clean tree.
-Nothing is pushed: a remote branch created here could not be deleted by any tool.
+`git_branch(update=True)` fetches `origin`; nothing is pushed: a remote branch created here could not be deleted by any tool.
 
 ### Test 5.1: Branch → commit → switch back → delete guards
 
@@ -264,6 +264,7 @@ Nothing is pushed: a remote branch created here could not be deleted by any tool
 5. `save_file(".scratch/llm_git_write.txt", "x")`
 6. `git_commit(message="LLM test commit", paths=[".scratch/llm_git_write.txt"])` — expect `Committed <sha7> on llm-test-git-write (1 file)`, then `  .scratch/llm_git_write.txt`
 7. `git_branch(name="<orig>")` — expect `Switched to <orig>`
-8. `git_branch_delete(name="llm-test-git-write")` — expect `Error: refusing to delete llm-test-git-write: tip <sha7> is not on GitHub`, possibly followed by notes on skipped checks
-9. `git_branch_delete(name="<orig>")` — expect `Error: cannot delete the current branch`
-10. Cleanup (manual, Bash): `git branch -D llm-test-git-write`
+8. `git_branch(name="<orig>", update=True)` — expect `Already on <orig>; ` followed by `updated <sha7>..<sha7> (<n> commits)`, `already up to date` (optionally with local commits) or `no origin/<orig>, not updated`
+9. `git_branch_delete(name="llm-test-git-write")` — expect `Error: refusing to delete llm-test-git-write: tip <sha7> is not on GitHub`, possibly followed by notes on skipped checks
+10. `git_branch_delete(name="<orig>")` — expect `Error: cannot delete the current branch`
+11. Cleanup (manual, Bash): `git branch -D llm-test-git-write`

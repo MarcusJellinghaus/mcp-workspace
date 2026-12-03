@@ -1,4 +1,4 @@
-"""Tests for fetching ``origin`` with one retry."""
+"""Tests for fetching ``origin``: with one retry, and pruned in one attempt."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -11,8 +11,10 @@ from git import Repo
 from mcp_workspace.git_operations._subprocess_git import GitOutput
 from mcp_workspace.git_operations.origin_fetch import (
     FETCH_ARGS,
+    PRUNE_FETCH_ARGS,
     FetchOutcome,
     fetch_origin,
+    fetch_origin_pruned,
     has_origin_remote,
 )
 
@@ -198,3 +200,32 @@ class TestRetry:
             "--no-prune",
             "origin",
         )
+
+
+class TestFetchOriginPruned:
+    """One pruning fetch of ``origin``, with ``run_git_timed`` mocked."""
+
+    def test_prune_args_swap_only_no_prune(self) -> None:
+        assert "--prune" in PRUNE_FETCH_ARGS
+        assert "--no-prune" not in PRUNE_FETCH_ARGS
+        assert PRUNE_FETCH_ARGS[-1] == "origin"
+        expected = tuple(
+            "--prune" if arg == "--no-prune" else arg for arg in FETCH_ARGS
+        )
+        assert expected == PRUNE_FETCH_ARGS
+
+    def test_called_once_with_prune_args_and_default_timeout(
+        self, repo_with_origin: Path
+    ) -> None:
+        result = _ok()
+        run = MagicMock(return_value=result)
+        with patch(_RUN_TARGET, run):
+            assert fetch_origin_pruned(repo_with_origin) is result
+        run.assert_called_once_with(repo_with_origin, *PRUNE_FETCH_ARGS)
+
+    def test_failure_is_returned_without_retry(self, repo_with_origin: Path) -> None:
+        result = _failed("fatal: x")
+        run = MagicMock(return_value=result)
+        with patch(_RUN_TARGET, run):
+            assert fetch_origin_pruned(repo_with_origin) is result
+        run.assert_called_once_with(repo_with_origin, *PRUNE_FETCH_ARGS)
