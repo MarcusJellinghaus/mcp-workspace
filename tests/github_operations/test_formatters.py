@@ -439,7 +439,7 @@ class TestFormatIssueList:
         # One spelling of the notice, and a lower bound the caller proved.
         assert result == (
             "... showing 0 of 3+ results "
-            "— raise max_results or narrow with state/labels/assignee/since."
+            "— raise max_results or narrow with state/labels/assignee/since/blocked."
         )
 
     def test_format_issue_list_empty_distinguished_from_zero_cap(self) -> None:

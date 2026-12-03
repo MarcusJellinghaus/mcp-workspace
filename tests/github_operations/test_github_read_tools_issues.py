@@ -615,7 +615,7 @@ def test_github_issue_list_non_positive_max_results(
     assert "No issues found." not in result
     assert result == (
         "... showing 0 of 1+ results "
-        "— raise max_results or narrow with state/labels/assignee/since."
+        "— raise max_results or narrow with state/labels/assignee/since/blocked."
     )
 
 
