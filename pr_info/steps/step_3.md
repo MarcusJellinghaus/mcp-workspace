@@ -142,8 +142,11 @@ If the snapshot test shows a different generated shape for `int | str`, copy the
 
 ## Tests (write first) — `test_github_dependencies_tools.py`
 
-Patch `mcp_workspace.github_operations.issues.IssueManager`; the mock manager's `repo_identifier` is
-a real `RepoIdentifier("owner", "repo")` and `write_blocked_by` returns a real `BlockedByLink`. Use
+Patch `mcp_workspace.github_operations.issues.IssueManager` with a `side_effect` that returns a new
+mock per construction (not one shared `return_value`), so `blocker_mgr is manager` is only true when
+the toolset reuses the first manager. Each mock's `repo_identifier` is a real `RepoIdentifier` for the
+repo it was built for (`RepoIdentifier("owner", "repo")` for the workspace), and the first manager's
+`write_blocked_by` returns a real `BlockedByLink`. Use
 the `make_tools` fixture with reference projects `sibling` (`https://github.com/owner/sibling`),
 `ghe` (`https://ghe.corp.com/owner/ghe`) and `nourl` (url `None`).
 
@@ -161,6 +164,9 @@ the `make_tools` fixture with reference projects `sibling` (`https://github.com/
   project `ghe` is on `ghe.corp.com`) → "not allowed" error; no write, no second `IssueManager`.
   A map keyed on `owner/repo` alone would wrongly accept it.
 - Self-link: `number=5, blocker="#5"`, `"owner/repo#5"` and the URL form all → "cannot block itself"; no write.
+- Not a self-link: `number=5, blocker="owner/sibling#5"` → `write_blocked_by(5, <second manager>, 5, False)`
+  is called and the reply is not "cannot block itself". This proves the check compares repo and
+  number, not the number alone.
 - Replies: add/remove text, a cross-repo ref renders `owner/sibling#5`, and a count of `None` omits
   the parenthesis.
 - `write_blocked_by` raising `ValueError("blocker owner/sibling#5 not found or not readable")` →
