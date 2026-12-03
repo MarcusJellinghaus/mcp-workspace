@@ -4,7 +4,8 @@ This module provides caching functionality for GitHub issues to improve performa
 and reduce API calls. Its main entry point is get_all_cached_issues().
 
 Cache file I/O (CacheData, load, save, path, metrics) lives in ``_cache_io``;
-label updates to cached issues live in ``cache_labels``.
+label updates to cached issues live in ``cache_labels``; the re-read of issues
+cached as blocked lives in ``cache_dependencies``.
 """
 
 import logging
@@ -29,6 +30,7 @@ from ._cache_io import (
     _log_cache_metrics,
     _save_cache_file,
 )
+from .cache_dependencies import reread_blocked_issues
 from .types import IssueData
 
 if TYPE_CHECKING:
@@ -608,6 +610,13 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
                 cached_at_snapshot,
                 fetched_keys,
                 now,
+            )
+
+        # Step 5b2: Re-read open issues cached as blocked; dependency changes
+        # don't move updated_at, so the incremental list misses them.
+        if not was_full_refresh:
+            reread_blocked_issues(
+                issue_manager, cache_data, set(fresh_dict) | fetched_keys, now
             )
 
         # Step 5c: Stamp the cached_at sidecar for every issue in fresh_dict. On

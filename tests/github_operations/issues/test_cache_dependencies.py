@@ -1,0 +1,299 @@
+"""Tests for the cache re-read of issues cached as blocked."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock, patch
+
+import pytest
+from github.GithubException import GithubException
+
+from mcp_workspace.github_operations import GitHubRateLimitError
+from mcp_workspace.github_operations.base_manager import IssueIdentityMismatchError
+from mcp_workspace.github_operations.issues import CacheData, IssueData
+from mcp_workspace.github_operations.issues._cache_io import _save_cache_file
+from mcp_workspace.github_operations.issues.cache import (
+    CACHE_SCHEMA_VERSION,
+    get_all_cached_issues,
+)
+from mcp_workspace.github_operations.issues.cache_dependencies import (
+    reread_blocked_issues,
+)
+from mcp_workspace.utils.repo_identifier import RepoIdentifier
+
+_NOW = datetime(2025, 12, 31, 12, 0, 0, tzinfo=UTC)
+_NOW_STR = "2025-12-31T12:00:00+00:00"
+_OLD_STAMP = "2025-12-31T11:00:00+00:00"
+_COVERED_THROUGH = "2025-12-31T11:00:00+00:00"
+_UPDATED_AT = "2025-12-31T09:00:00Z"
+
+
+def _issue(
+    number: int,
+    state: str = "open",
+    blocked_by_open: int | None = 0,
+    updated_at: str = _UPDATED_AT,
+) -> IssueData:
+    """Build an IssueData with dependency counts."""
+    return IssueData(
+        number=number,
+        state=state,
+        labels=[],
+        updated_at=updated_at,
+        url=f"https://github.com/owner/repo/issues/{number}",
+        title=f"Issue {number}",
+        body="",
+        assignees=[],
+        user="testuser",
+        created_at="2025-12-31T08:00:00Z",
+        locked=False,
+        author_association="OWNER",
+        blocked_by_open=blocked_by_open,
+        blocked_by_total=blocked_by_open,
+        blocking_total=0,
+    )
+
+
+def _seed(issues: dict[str, IssueData]) -> CacheData:
+    """Cache seed that stays on the incremental path under ``_NOW``."""
+    return {
+        "last_checked": "2025-12-31T11:58:00+00:00",
+        "last_full_refresh": "2025-12-31T10:00:00+00:00",
+        "updates_covered_through": _COVERED_THROUGH,
+        "cached_at": dict.fromkeys(issues, _OLD_STAMP),
+        "version": CACHE_SCHEMA_VERSION,
+        "issues": issues,
+    }
+
+
+def _run(
+    cache_file: Path,
+    manager: Mock,
+    seed: CacheData,
+    *,
+    force_refresh: bool = False,
+    additional_issues: list[int] | None = None,
+) -> tuple[list[IssueData], dict[str, Any]]:
+    """Save the seed, run get_all_cached_issues at ``_NOW``, return result + JSON."""
+    _save_cache_file(cache_file, seed)
+    with (
+        patch(
+            "mcp_workspace.github_operations.issues.cache._get_cache_file_path",
+            return_value=cache_file,
+        ),
+        patch(
+            "mcp_workspace.github_operations.issues.cache.now_utc",
+            return_value=_NOW,
+        ),
+    ):
+        result = get_all_cached_issues(
+            RepoIdentifier.from_full_name("owner/repo"),
+            manager,
+            force_refresh=force_refresh,
+            additional_issues=additional_issues,
+        )
+    with cache_file.open("r") as f:
+        saved: dict[str, Any] = json.load(f)
+    return result, saved
+
+
+def _by_number(issues: list[IssueData]) -> dict[int, IssueData]:
+    return {issue["number"]: issue for issue in issues}
+
+
+class TestRereadThroughCache:
+    """The incremental refresh re-reads open issues cached as blocked."""
+
+    def test_blocker_closed_is_picked_up(
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
+    ) -> None:
+        """Same updated_at, blocked_by_open 1 -> 0: the cache shows 0."""
+        cache_file = tmp_path / "cache.json"
+        mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
+        mock_cache_issue_manager.get_issue.return_value = _issue(5, blocked_by_open=0)
+
+        result, saved = _run(
+            cache_file,
+            mock_cache_issue_manager,
+            _seed({"5": _issue(5, blocked_by_open=1)}),
+        )
+
+        mock_cache_issue_manager.get_issue.assert_called_once_with(5)
+        assert _by_number(result)[5].get("blocked_by_open") == 0
+        assert saved["issues"]["5"]["blocked_by_open"] == 0
+        assert saved["cached_at"]["5"] == _NOW_STR
+        assert saved["updates_covered_through"] == _COVERED_THROUGH
+
+    def test_closed_result_stored_as_closed(
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
+    ) -> None:
+        cache_file = tmp_path / "cache.json"
+        mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
+        mock_cache_issue_manager.get_issue.return_value = _issue(
+            5, state="closed", blocked_by_open=1
+        )
+
+        result, saved = _run(
+            cache_file,
+            mock_cache_issue_manager,
+            _seed({"5": _issue(5, blocked_by_open=1)}),
+        )
+
+        assert _by_number(result)[5]["state"] == "closed"
+        assert saved["issues"]["5"]["state"] == "closed"
+
+    def test_rate_limit_propagates(
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
+    ) -> None:
+        cache_file = tmp_path / "cache.json"
+        mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
+        original = GithubException(
+            403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0"}
+        )
+        mock_cache_issue_manager.get_issue.side_effect = original
+
+        with pytest.raises(GitHubRateLimitError) as info:
+            _run(
+                cache_file,
+                mock_cache_issue_manager,
+                _seed({"5": _issue(5, blocked_by_open=1)}),
+            )
+
+        assert info.value.__cause__ is original
+
+    def test_skips_unblocked_closed_and_unknown(
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
+    ) -> None:
+        cache_file = tmp_path / "cache.json"
+        mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
+
+        _run(
+            cache_file,
+            mock_cache_issue_manager,
+            _seed(
+                {
+                    "1": _issue(1, blocked_by_open=0),
+                    "2": _issue(2, state="closed", blocked_by_open=1),
+                    "3": _issue(3, blocked_by_open=None),
+                }
+            ),
+        )
+
+        mock_cache_issue_manager.get_issue.assert_not_called()
+
+    def test_skips_issue_in_fresh_list(
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
+    ) -> None:
+        cache_file = tmp_path / "cache.json"
+        mock_cache_issue_manager._list_issues_no_error_handling.return_value = [
+            _issue(5, blocked_by_open=1, updated_at="2025-12-31T11:30:00Z")
+        ]
+
+        _run(
+            cache_file,
+            mock_cache_issue_manager,
+            _seed({"5": _issue(5, blocked_by_open=1)}),
+        )
+
+        mock_cache_issue_manager.get_issue.assert_not_called()
+
+    def test_skips_additional_issue_fetched_this_call(
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
+    ) -> None:
+        """An additional issue fetched in step 2 is not read a second time."""
+        cache_file = tmp_path / "cache.json"
+        mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
+        mock_cache_issue_manager.get_issue.return_value = _issue(7, blocked_by_open=1)
+
+        _run(
+            cache_file,
+            mock_cache_issue_manager,
+            _seed({}),
+            additional_issues=[7],
+        )
+
+        mock_cache_issue_manager.get_issue.assert_called_once_with(7)
+
+    def test_no_reread_on_full_refresh(
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
+    ) -> None:
+        cache_file = tmp_path / "cache.json"
+        mock_cache_issue_manager._list_issues_no_error_handling.return_value = [
+            _issue(5, blocked_by_open=1)
+        ]
+
+        _run(
+            cache_file,
+            mock_cache_issue_manager,
+            _seed(
+                {"5": _issue(5, blocked_by_open=1), "6": _issue(6, blocked_by_open=1)}
+            ),
+            force_refresh=True,
+        )
+
+        mock_cache_issue_manager.get_issue.assert_not_called()
+
+
+class TestRereadBlockedIssues:
+    """Direct tests of reread_blocked_issues failure handling."""
+
+    @staticmethod
+    def _cache(issue: IssueData) -> CacheData:
+        key = str(issue["number"])
+        return {
+            "last_checked": None,
+            "issues": {key: issue},
+            "cached_at": {key: _OLD_STAMP},
+        }
+
+    def test_identity_mismatch_drops_entry(self) -> None:
+        manager = Mock()
+        manager.get_issue.side_effect = IssueIdentityMismatchError("transferred")
+        cache_data = self._cache(_issue(5, blocked_by_open=1))
+
+        reread_blocked_issues(manager, cache_data, set(), _NOW)
+
+        assert "5" not in cache_data["issues"]
+        assert "5" not in cache_data.get("cached_at", {})
+
+    def test_number_zero_keeps_entry(self) -> None:
+        manager = Mock()
+        manager.get_issue.return_value = _issue(0)
+        cached = _issue(5, blocked_by_open=1)
+        cache_data = self._cache(cached)
+
+        reread_blocked_issues(manager, cache_data, set(), _NOW)
+
+        assert cache_data["issues"]["5"] is cached
+        assert cache_data.get("cached_at", {})["5"] == _OLD_STAMP
+
+    def test_other_exception_keeps_entry(self) -> None:
+        manager = Mock()
+        manager.get_issue.side_effect = RuntimeError("boom")
+        cached = _issue(5, blocked_by_open=1)
+        cache_data = self._cache(cached)
+
+        reread_blocked_issues(manager, cache_data, set(), _NOW)
+
+        assert cache_data["issues"]["5"] is cached
+        assert cache_data.get("cached_at", {})["5"] == _OLD_STAMP
+
+    def test_skip_keys_respected(self) -> None:
+        manager = Mock()
+        cache_data = self._cache(_issue(5, blocked_by_open=1))
+
+        reread_blocked_issues(manager, cache_data, {"5"}, _NOW)
+
+        manager.get_issue.assert_not_called()
+
+    def test_success_stores_and_stamps(self) -> None:
+        manager = Mock()
+        fresh = _issue(5, blocked_by_open=0)
+        manager.get_issue.return_value = fresh
+        cache_data = self._cache(_issue(5, blocked_by_open=1))
+
+        reread_blocked_issues(manager, cache_data, set(), _NOW)
+
+        assert cache_data["issues"]["5"] is fresh
+        assert cache_data.get("cached_at", {})["5"] == _NOW_STR
