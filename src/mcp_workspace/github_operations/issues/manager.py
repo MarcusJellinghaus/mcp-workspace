@@ -32,7 +32,12 @@ from .comments_mixin import CommentsMixin
 from .events_mixin import EventsMixin
 from .labels_mixin import LabelsMixin
 from .sub_issues_mixin import SubIssuesMixin
-from .types import IssueData, create_empty_issue_data, issue_to_data
+from .types import (
+    IssueData,
+    create_empty_issue_data,
+    dependency_summary,
+    issue_to_data,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -256,10 +261,14 @@ class IssueManager(
         labels: list[str] | None = None,
         assignee: str | None = None,
         max_results: int | None = None,
+        blocked: bool | None = None,
     ) -> list[IssueData]:
         """List issues without error handling. Raises on API failure.
 
         Private method for callers that need to detect failures (e.g., cache).
+        Arguments match ``list_issues``. ``blocked`` filters on native
+        dependency links only (open blockers > 0), never on a ``blocked``
+        label; an issue without a dependency summary counts as unblocked.
 
         Returns:
             List of IssueData dictionaries with issue information.
@@ -289,9 +298,18 @@ class IssueManager(
         allowlist = functools.cache(config.get_trusted_commenters)
 
         for issue in issues_iterator:
-            # Filter out pull requests if not requested
-            if not include_pull_requests and issue.pull_request is not None:
+            # Read from the raw payload: the pull_request attribute triggers a
+            # lazy GET per issue when the key is absent
+            raw_data = issue._rawData  # pylint: disable=protected-access
+            if not include_pull_requests and "pull_request" in raw_data:
                 continue
+
+            # Filter before conversion so dropped issues cost no trust lookup
+            # and do not count towards max_results
+            if blocked is not None:
+                is_blocked = (dependency_summary(issue).blocked_by_open or 0) > 0
+                if is_blocked != blocked:
+                    continue
 
             # Convert to IssueData and parse base_branch from body
             data = issue_to_data(issue)
@@ -315,6 +333,7 @@ class IssueManager(
         labels: list[str] | None = None,
         assignee: str | None = None,
         max_results: int | None = None,
+        blocked: bool | None = None,
     ) -> list[IssueData]:
         """List all issues in the repository with pagination support.
 
@@ -325,6 +344,11 @@ class IssueManager(
             labels: Filter by label names (optional)
             assignee: Filter by assignee username, 'none', or '*' (optional)
             max_results: Maximum number of issues to return (optional)
+            blocked: True keeps only issues with an open native blocker, False
+                only those without; None (default) applies no filter. Native
+                dependency links only, not the ``blocked`` label; an issue
+                without a dependency summary counts as unblocked. Applied
+                before ``max_results``.
 
         Returns:
             List of IssueData dictionaries with issue information, or empty list on error.
@@ -348,6 +372,7 @@ class IssueManager(
             labels=labels,
             assignee=assignee,
             max_results=max_results,
+            blocked=blocked,
         )
 
     @log_function_call
