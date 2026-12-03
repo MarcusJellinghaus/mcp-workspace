@@ -6,7 +6,10 @@ Split from the original test_issue_cache.py by whole test class.
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
+
+import pytest
 
 from mcp_workspace.github_operations import IssueIdentityMismatchError
 from mcp_workspace.github_operations.issues import (
@@ -18,6 +21,7 @@ from mcp_workspace.github_operations.issues._cache_io import (
     _save_cache_file,
 )
 from mcp_workspace.github_operations.issues.cache import (
+    CACHE_SCHEMA_VERSION,
     get_all_cached_issues,
 )
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
@@ -105,6 +109,7 @@ class TestLastFullRefresh:
             "last_checked": recent_time,
             "last_full_refresh": original_full_refresh,
             "updates_covered_through": "2025-12-31T11:00:00+00:00",
+            "version": CACHE_SCHEMA_VERSION,
             "issues": {
                 "1": {
                     "number": 1,
@@ -425,3 +430,72 @@ class TestLastFullRefresh:
         assert loaded["last_full_refresh"] is None
         assert loaded["last_checked"] == "2025-12-31T10:30:00Z"
         assert "1" in loaded["issues"]
+
+
+class TestCacheSchemaVersion:
+    """An outdated cache-schema version forces one full refresh."""
+
+    _MISSING = object()
+
+    def _run(
+        self, tmp_path: Path, manager: Mock, version: Any
+    ) -> tuple[Mock, dict[str, Any]]:
+        """Run get_all_cached_issues on a cache that would refresh incrementally.
+
+        ``last_checked`` is 2 min old, ``last_full_refresh`` 2 h old and the
+        cursor valid, so only the stored ``version`` can force a full refresh.
+        """
+        cache_file = tmp_path / "test.json"
+        raw: dict[str, Any] = {
+            "last_checked": "2025-12-31T11:58:00+00:00",
+            "last_full_refresh": "2025-12-31T10:00:00+00:00",
+            "updates_covered_through": "2025-12-31T11:00:00+00:00",
+            "cached_at": {},
+            "issues": {},
+        }
+        if version is not self._MISSING:
+            raw["version"] = version
+        cache_file.write_text(json.dumps(raw), encoding="utf-8")
+        manager._list_issues_no_error_handling.return_value = []
+        with (
+            patch(
+                "mcp_workspace.github_operations.issues.cache._get_cache_file_path",
+                return_value=cache_file,
+            ),
+            patch(
+                "mcp_workspace.github_operations.issues.cache.now_utc",
+                return_value=datetime(2025, 12, 31, 12, 0, 0, tzinfo=UTC),
+            ),
+        ):
+            get_all_cached_issues(RepoIdentifier.from_full_name("test/repo"), manager)
+        saved: dict[str, Any] = json.loads(cache_file.read_text(encoding="utf-8"))
+        return manager._list_issues_no_error_handling, saved
+
+    def test_schema_version_is_2(self) -> None:
+        """Version 2 marks caches whose entries carry the dependency counts."""
+        assert CACHE_SCHEMA_VERSION == 2
+
+    @pytest.mark.parametrize("version", [1, _MISSING, None, "2", True])
+    def test_outdated_version_forces_full_refresh(
+        self, tmp_path: Path, mock_cache_issue_manager: Mock, version: Any
+    ) -> None:
+        """Lower, missing or non-int version → full refresh; saved as current."""
+        list_mock, saved = self._run(tmp_path, mock_cache_issue_manager, version)
+
+        list_mock.assert_called_once_with(state="open", include_pull_requests=False)
+        assert saved["version"] == CACHE_SCHEMA_VERSION
+        assert saved["last_full_refresh"] == "2025-12-31T12:00:00+00:00"
+
+    def test_current_version_refreshes_incrementally(
+        self, tmp_path: Path, mock_cache_issue_manager: Mock
+    ) -> None:
+        """Current version → incremental refresh with ``since``."""
+        list_mock, saved = self._run(
+            tmp_path, mock_cache_issue_manager, CACHE_SCHEMA_VERSION
+        )
+
+        list_mock.assert_called_once()
+        assert list_mock.call_args.kwargs["state"] == "all"
+        assert "since" in list_mock.call_args.kwargs
+        assert saved["last_full_refresh"] == "2025-12-31T10:00:00+00:00"
+        assert saved["version"] == CACHE_SCHEMA_VERSION

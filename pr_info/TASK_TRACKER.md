@@ -79,9 +79,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 10: Cache schema version 2 forces one full refresh — [step_10.md](./steps/step_10.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks (pylint, pytest, mypy, lint-imports) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks (pylint, pytest, mypy, lint-imports) — fix all issues
+- [x] Commit message prepared
 
 ### Step 11: Cache re-read of issues cached as blocked — [step_11.md](./steps/step_11.md)
 

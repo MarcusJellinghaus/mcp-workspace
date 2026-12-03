@@ -36,9 +36,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Cache-schema version written on every save. Not branched on: the self-healing
-# migration keys off updates_covered_through absence (see _fetch_and_merge_issues).
-CACHE_SCHEMA_VERSION: int = 1
+# Cache-schema version written on every save. A stored version that is lower,
+# missing or not an int gets one full refresh (get_all_cached_issues clears the
+# parsed last_full_refresh), so every entry gains the current IssueData keys.
+# Old installs still writing version 1 to the same cache file trigger another
+# full refresh each time, until all of them are updated.
+CACHE_SCHEMA_VERSION: int = 2
 
 
 def _log_stale_cache_entries(
@@ -484,6 +487,20 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
             logger.debug(
                 f"Invalid last_full_refresh in cache: {last_full_refresh_str}, error: {e}"
             )
+
+    # An outdated schema version forces one full refresh. Clearing the parsed
+    # value makes both _is_full_refresh_due callers below agree on it.
+    version = cache_data.get("version")
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version < CACHE_SCHEMA_VERSION
+    ):
+        logger.debug(
+            f"Outdated cache schema version {version!r} (current "
+            f"{CACHE_SCHEMA_VERSION}) for {repo_name}, forcing full refresh"
+        )
+        last_full_refresh = None
 
     # Parse updates_covered_through data cursor (like last_full_refresh). A
     # missing or malformed value stays None and self-heals via a full refresh.
