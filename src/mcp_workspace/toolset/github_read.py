@@ -14,6 +14,7 @@ from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset._github_common import (
     allowlist_for,
     api_error,
+    dependency_lines,
     issue_manager,
     linked_branches,
     ref_suffix,
@@ -91,6 +92,14 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         failed)" when the lookup fails. No PR line does not prove that no PR
         exists: only PRs with "Closes #N" or a manual link are found.
 
+        Native issue dependencies add a "Blocked by:" and a "Blocking:" line,
+        each omitted when the issue has no such links. Each lists numbers and
+        states only, e.g. "#12 (open), owner/repo#7 (closed)": "#N" for this
+        repository, "owner/repo#N" across repositories. Links the token cannot
+        read show as "(+K not readable)", or "none readable (N total)" when none
+        is readable; a failed lookup shows "unknown (lookup failed)", and a
+        lookup skipped after a rate limit shows "N total".
+
         Returns:
             Formatted issue detail text, or error message string.
         """
@@ -111,6 +120,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                     return repo_access_error(manager)
                 return f"Error: Issue #{number} not found in {full_name}"
             comments = manager.get_comments(number) if include_comments else []
+            blocked_by, blocking = dependency_lines(manager, issue)
             linked = (
                 linked_branches(ctx, number, reference_name)
                 if include_linked_branches
@@ -142,6 +152,8 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 include_linked_branches=include_linked_branches,
                 body_note=body_note,
                 issue_prs=issue_prs,
+                blocked_by=blocked_by,
+                blocking=blocking,
             )
         except Exception as e:
             return tool_error(e)
