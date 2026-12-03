@@ -27,8 +27,8 @@ def dependency_lines(manager: "IssueManager", issue: "IssueData") -> tuple[str |
 
 ## HOW
 
-- Lazy imports inside the functions (keeps PyGithub off the startup path): `format_rate_limit_error` from `mcp_workspace.github_operations`, formatter helpers from `github_operations.formatters`.
-- `dependency_refs`: `try: return manager.list_dependencies(...)`; `except Exception`: re-raise when `format_rate_limit_error(exc) is not None`, else `logger.debug(..., exc_info=True)` and return `None`.
+- Lazy imports inside the functions (keeps PyGithub off the startup path): formatter helpers from `github_operations.formatters`.
+- `dependency_refs`: `try: return manager.list_dependencies(...)`; `except Exception`: re-raise when `_rate_limit_message(exc) is not None` (the existing helper in this module, which also recognises `GitHubRateLimitError`), else `logger.debug(..., exc_info=True)` and return `None`.
 - `github_issue_view`: after `get_issue` succeeded, `blocked_by, blocking = dependency_lines(manager, issue)`; pass both to `format_issue_view`.
 - Docstring of `github_issue_view`: describe the `Blocked by:` / `Blocking:` lines, ref format, `none readable (N total)`, `(+K not readable)`, `unknown (lookup failed)`, numbers and states only, omitted without links.
 

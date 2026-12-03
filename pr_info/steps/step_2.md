@@ -54,7 +54,7 @@ Unchanged return type: `list[IssueData]`.
   `pull_request` key, one with a `pull_request` key); after `list_issues()` the mock requester's
   `requestJsonAndCheck` was never called; the PR is skipped.
 - `blocked=True` returns only issues with `blocked_by > 0`; `blocked=False` returns the rest, including issues
-  with a `null` / missing summary.
+  with a `null` / missing summary and issues whose blockers are all closed (`blocked_by == 0`, `total_blocked_by > 0`).
 - Filter is applied before the cap: with `max_results=2` and blocked issues interleaved, two matching issues return.
 - Filtered-out issues never reach `_parse_base_branch_fields` (patch it and assert the call count).
 - `list_issues(blocked=True)` forwards to `_list_issues_no_error_handling`.
