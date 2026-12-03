@@ -1,6 +1,6 @@
 """Tests for the dependency output of the issue view, list and sub-issue tools."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from github import GithubException
@@ -442,6 +442,29 @@ def test_subissue_rate_limit_stops_lookups(
         "#13  open  [blocked by 1 open]  Other",
     ]
     mock_mgr.list_dependencies.assert_called_once()
+
+
+@patch(_MANAGER)
+def test_subissue_repository_url_error_affects_only_its_row(
+    mock_manager_cls: MagicMock, tools: ToolMap
+) -> None:
+    """A non-rate-limit failure reading repository_url keeps later lookups."""
+    broken = _child(12, blocked_by=2)
+    type(broken).repository_url = PropertyMock(
+        side_effect=GithubException(500, {"message": "Server Error"}, None)
+    )
+    mock_mgr = _sub_manager(
+        mock_manager_cls, [broken, _child(13, title="Other", blocked_by=1)]
+    )
+    mock_mgr.list_dependencies.return_value = [DependencyRef("owner/repo", 4, "open")]
+
+    result = tools["github_subissue_list"](parent_number=3)
+
+    assert result.splitlines() == [
+        "#12  open  [blocked by 2 open]  Title",
+        "#13  open  [blocked by #4]  Other",
+    ]
+    mock_mgr.list_dependencies.assert_called_once_with("owner/repo", 13, "blocked_by")
 
 
 @patch(_MANAGER)

@@ -341,10 +341,14 @@ def blocked_markers(manager: "IssueManager", children: list[Any]) -> list[str]:
                 # repository_url, not .repository: the latter is a lazy GET
                 child_repo = repo_full_name_from_api_url(child.repository_url)
                 refs = dependency_refs(manager, child_repo, child.number, "blocked_by")
-            except Exception:  # pylint: disable=broad-exception-caught
-                # dependency_refs swallows every API error but a rate limit
-                logger.debug("Dependency lookup rate-limited", exc_info=True)
-                stopped = True
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                # Only a rate limit stops later lookups; any other failure
+                # (e.g. reading repository_url) costs this row its refs only
+                if _rate_limit_message(exc) is None:
+                    logger.debug("Dependency lookup failed", exc_info=True)
+                else:
+                    logger.debug("Dependency lookup rate-limited", exc_info=True)
+                    stopped = True
         markers.append(format_blocked_marker(open_count, refs, base))
     return markers
 
