@@ -1,10 +1,12 @@
 """Tests for the dependency output of the issue view, list and sub-issue tools."""
 
+from collections.abc import Generator
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from github import GithubException
 
+from mcp_workspace.github_operations.issues.issue_prs import IssuePRs
 from mcp_workspace.github_operations.issues.types import DependencyRef, IssueData
 from tests.conftest import ToolMap
 
@@ -13,6 +15,14 @@ from .search_helpers import FakeSearchResults, make_search_items
 
 _MANAGER = "mcp_workspace.github_operations.issues.IssueManager"
 _ADVANCED = "mcp_workspace.github_operations.search.search_issues_advanced"
+_ISSUE_PRS_LOOKUP = "mcp_workspace.github_operations.issues.issue_prs.query_issue_prs"
+
+
+@pytest.fixture(autouse=True)
+def issue_prs_lookup() -> Generator[MagicMock, None, None]:
+    """Stub the issue-PR lookup, so request assertions see dependency calls only."""
+    with patch(_ISSUE_PRS_LOOKUP, return_value=IssuePRs()) as lookup:
+        yield lookup
 
 
 def _issue(
