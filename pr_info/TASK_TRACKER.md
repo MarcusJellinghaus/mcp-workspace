@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: GitHub layer `DependenciesMixin.write_blocked_by` — [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: tests in `test_dependencies_mixin.py` + `dependencies_mixin.py` + `IssueManager` base class
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests in `test_dependencies_mixin.py` + `dependencies_mixin.py` + `IssueManager` base class
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports) — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: Toolset `github_issue_blocked_by_add` / `_remove` — [step_3.md](./steps/step_3.md)
 

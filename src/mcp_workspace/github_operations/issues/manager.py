@@ -34,6 +34,7 @@ from .base import (
 from .base_branch_trust import is_body_trusted
 from .body_trust import BodyTrustResult
 from .comments_mixin import CommentsMixin
+from .dependencies_mixin import DependenciesMixin
 from .events_mixin import EventsMixin
 from .labels_mixin import LabelsMixin
 from .sub_issues_mixin import SubIssuesMixin
@@ -105,7 +106,12 @@ def _parse_base_branch_fields(
 
 
 class IssueManager(
-    CommentsMixin, LabelsMixin, EventsMixin, SubIssuesMixin, BaseGitHubManager
+    CommentsMixin,
+    LabelsMixin,
+    EventsMixin,
+    SubIssuesMixin,
+    DependenciesMixin,
+    BaseGitHubManager,
 ):
     """Manages GitHub issue operations using the GitHub API.
 
