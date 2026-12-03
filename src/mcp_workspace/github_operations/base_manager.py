@@ -37,6 +37,7 @@ __all__ = [
     "clear_login_cache",
     "clear_repository_cache",
     "get_authenticated_username",
+    "repo_full_name_from_api_url",
 ]
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,21 @@ def clear_login_cache() -> None:
 def clear_repository_cache() -> None:
     """Forget every cached repository (used by tests)."""
     _repository_cache.clear()
+
+
+def repo_full_name_from_api_url(url: str) -> str:
+    """Return "owner/repo" from an API URL such as .../repos/owner/repo.
+
+    Pure string handling, so reading it never triggers a lazy GET on the
+    object that carried the URL.
+
+    Args:
+        url: Repository API URL, with or without a trailing slash.
+
+    Returns:
+        The last two path segments joined by "/", case preserved.
+    """
+    return "/".join(url.rstrip("/").split("/")[-2:])
 
 
 class IssueIdentityMismatchError(ValueError):
@@ -499,7 +515,7 @@ class BaseGitHubManager:
         """
         issue = repo.get_issue(issue_number)
 
-        actual = "/".join(issue.repository_url.rstrip("/").split("/")[-2:])
+        actual = repo_full_name_from_api_url(issue.repository_url)
         if actual.lower() != repo.full_name.lower():
             raise IssueIdentityMismatchError(
                 f"Issue #{issue_number} was transferred to "

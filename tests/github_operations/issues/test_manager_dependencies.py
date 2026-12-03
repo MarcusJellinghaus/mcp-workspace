@@ -1,11 +1,14 @@
-"""Tests for the IssueManager list loop: PR detection and the ``blocked`` filter."""
+"""Tests for IssueManager dependency support: list loop, ``blocked`` filter, links."""
 
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+from github.GithubException import GithubException
 from github.Issue import Issue
 
 from mcp_workspace.github_operations.issues import IssueManager
+from mcp_workspace.github_operations.issues.types import DependencyRef
 
 _PARSE_PATH = "mcp_workspace.github_operations.issues.manager._parse_base_branch_fields"
 
@@ -188,3 +191,94 @@ class TestBlockedFilter:
             mock_issue_manager.list_issues(blocked=True)
 
         assert private.call_args.kwargs["blocked"] is True
+
+
+def _link_payload(repo: str, number: int, state: str) -> dict[str, Any]:
+    return {
+        "url": f"https://api.github.com/repos/{repo}/issues/{number}",
+        "repository_url": f"https://api.github.com/repos/{repo}",
+        "number": number,
+        "state": state,
+        "title": f"Issue {number}",
+    }
+
+
+def _with_requester(manager: IssueManager, requester: MagicMock) -> IssueManager:
+    client = MagicMock()
+    client.requester = requester
+    manager._cached_github_client = client
+    return manager
+
+
+class TestListDependencies:
+    """``list_dependencies`` reads the dependency endpoint without fetching the issue."""
+
+    def test_returns_refs_from_one_request(
+        self, mock_issue_manager: IssueManager
+    ) -> None:
+        """One GET per page; each ref keeps its own repo, number and state."""
+        requester = _requester()
+        requester.requestJsonAndCheck.return_value = (
+            {},
+            [
+                _link_payload("o/r", 3, "open"),
+                _link_payload("Other/Repo", 7, "closed"),
+            ],
+        )
+        manager = _with_requester(mock_issue_manager, requester)
+
+        result = manager.list_dependencies("o/r", 5, "blocked_by")
+
+        assert result == [
+            DependencyRef("o/r", 3, "open"),
+            DependencyRef("Other/Repo", 7, "closed"),
+        ]
+        requester.requestJsonAndCheck.assert_called_once()
+        call = requester.requestJsonAndCheck.call_args
+        assert call.args[0] == "GET"
+        assert call.args[1].endswith("/repos/o/r/issues/5/dependencies/blocked_by")
+        assert call.kwargs["parameters"]["per_page"] == 50
+        mock_issue_manager._repository.get_issue.assert_not_called()
+
+    def test_blocking_kind_uses_blocking_endpoint(
+        self, mock_issue_manager: IssueManager
+    ) -> None:
+        """kind="blocking" reads the blocking endpoint."""
+        requester = _requester()
+        requester.requestJsonAndCheck.return_value = ({}, [])
+        manager = _with_requester(mock_issue_manager, requester)
+
+        assert not manager.list_dependencies("o/r", 5, "blocking")
+        url = requester.requestJsonAndCheck.call_args.args[1]
+        assert url.endswith("/repos/o/r/issues/5/dependencies/blocking")
+
+    def test_invalid_kind_raises(self, mock_issue_manager: IssueManager) -> None:
+        """An unknown kind is rejected before any request."""
+        requester = _requester()
+        manager = _with_requester(mock_issue_manager, requester)
+
+        with pytest.raises(ValueError):
+            manager.list_dependencies("o/r", 5, "parent")
+        requester.requestJsonAndCheck.assert_not_called()
+
+    def test_invalid_number_raises(self, mock_issue_manager: IssueManager) -> None:
+        """A non-positive issue number is rejected before any request."""
+        requester = _requester()
+        manager = _with_requester(mock_issue_manager, requester)
+
+        with pytest.raises(ValueError):
+            manager.list_dependencies("o/r", 0, "blocked_by")
+        requester.requestJsonAndCheck.assert_not_called()
+
+    def test_github_exception_propagates(
+        self, mock_issue_manager: IssueManager
+    ) -> None:
+        """Errors reach the caller instead of becoming an empty list."""
+        requester = _requester()
+        requester.requestJsonAndCheck.side_effect = GithubException(
+            404, {"message": "Not Found"}, {}
+        )
+        manager = _with_requester(mock_issue_manager, requester)
+
+        with pytest.raises(GithubException):
+            manager.list_dependencies("o/r", 5, "blocked_by")

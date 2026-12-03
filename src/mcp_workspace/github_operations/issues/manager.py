@@ -12,12 +12,17 @@ from pathlib import Path
 from typing import Any
 
 from github.Issue import Issue
+from github.PaginatedList import PaginatedList
 from github.Repository import Repository
 from mcp_coder_utils.log_utils import log_function_call
 
 from mcp_workspace import config
 
-from ..base_manager import BaseGitHubManager, _handle_github_errors
+from ..base_manager import (
+    BaseGitHubManager,
+    _handle_github_errors,
+    repo_full_name_from_api_url,
+)
 from ..trust import normalize_author_association
 from . import body_trust
 from .base import (
@@ -33,6 +38,8 @@ from .events_mixin import EventsMixin
 from .labels_mixin import LabelsMixin
 from .sub_issues_mixin import SubIssuesMixin
 from .types import (
+    DependencyKind,
+    DependencyRef,
     IssueData,
     create_empty_issue_data,
     dependency_summary,
@@ -374,6 +381,48 @@ class IssueManager(
             max_results=max_results,
             blocked=blocked,
         )
+
+    @log_function_call
+    def list_dependencies(
+        self, repo_full_name: str, number: int, kind: DependencyKind
+    ) -> list[DependencyRef]:
+        """List the native dependency links of one issue.
+
+        Reads ``/repos/{repo}/issues/{number}/dependencies/{kind}`` directly,
+        so the issue itself is never fetched and the repo may differ from the
+        manager's. Not wrapped in ``_handle_github_errors``: callers decide how
+        a failed lookup renders.
+
+        Args:
+            repo_full_name: "owner/repo" of the issue whose links are read.
+            number: Issue number.
+            kind: "blocked_by" (issues blocking this one) or "blocking"
+                (issues this one blocks).
+
+        Returns:
+            One DependencyRef per link the token can read, in API order. Each
+            ref carries the linked issue's own repo, so cross-repo links keep it.
+
+        Raises:
+            ValueError: If the number is invalid or kind is unknown.
+        """
+        validate_issue_number(number)
+        if kind not in ("blocked_by", "blocking"):
+            raise ValueError(
+                f"Dependency kind must be 'blocked_by' or 'blocking', got {kind!r}"
+            )
+        url = f"/repos/{repo_full_name}/issues/{number}/dependencies/{kind}"
+        items = PaginatedList(
+            Issue, self._github_client.requester, url, {"per_page": 50}
+        )
+        return [
+            DependencyRef(
+                repo_full_name_from_api_url(item.repository_url),
+                item.number,
+                item.state,
+            )
+            for item in items
+        ]
 
     @log_function_call
     @_handle_github_errors(default_return=create_empty_issue_data())
