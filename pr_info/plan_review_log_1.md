@@ -22,3 +22,20 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-03
+
+**Findings**:
+
+`pr_info/steps/step_3.md:163` — medium — The self-link check (`step_3.md:91`) compares manager identity (`blocker_mgr is manager`), but the tests patch `IssueManager` with one shared `return_value`, so every construction returns the same mock. As a result, the self-link tests pass even if the check is wrong, and the cross-repo tests can't tell the two managers apart. Fix: give the patched class a `side_effect` that returns a distinct mock per construction, and add the negative case `number=5, blocker="owner/sibling#5"` → write proceeds, no "cannot block itself". This proves the check compares repo and number (issue point 5), not the number alone.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_3.md (around line 163), change the IssueManager patch setup so each construction returns its own mock: use a `side_effect` that returns a new mock per call, not one shared `return_value`. The self-link and cross-repo tests then exercise the `blocker_mgr is manager` check at step_3.md:91. Also add the negative case number=5, blocker='owner/sibling#5'. It must go ahead with the write and must not return the 'cannot block itself' error, which proves the check compares repo and number, not the number alone.
+
+**Changes**:
+
+applied
+applied
