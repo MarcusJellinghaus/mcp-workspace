@@ -37,7 +37,8 @@ markers, stopped, base = [], False, None
 for c in children:
     n = dependency_summary(c).blocked_by_open or 0
     if c.state != "open" or n == 0: markers.append(""); continue
-    base = base or repo_full_name(manager); refs = None
+    base = base or repo_full_name(manager) or manager.repo_identifier.full_name   # str; None falls back to the configured repo
+    refs = None
     if not stopped:
         try: refs = dependency_refs(manager, repo_full_name_from_api_url(c.repository_url), c.number, "blocked_by")
         except Exception: stopped = True                # rate limit: stop further lookups

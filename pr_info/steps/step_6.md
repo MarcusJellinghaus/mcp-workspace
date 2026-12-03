@@ -40,5 +40,7 @@ Unchanged `str` output.
 
 - `blocked=True` / `False` forwarded to `list_issues`; default call forwards `blocked=None`.
 - Row with `blocked_by_open=2` shows the marker before the untrusted prefix.
+- Closed blocker only (`blocked_by_open == 0`, `blocked_by_total > 0`) → no marker; the issue is listed under `blocked=False`.
+- PR or `null` dependency summary (all three keys `None`) → no marker; counts as unblocked (listed under `blocked=False`).
 - Empty result with `blocked=True` → `No blocked issues found in o/r.`; `False` → `No unblocked issues found in o/r.`; unset → unchanged text.
 - Existing list tests still pass unchanged.

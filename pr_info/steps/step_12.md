@@ -4,7 +4,8 @@
 
 > Read `pr_info/steps/summary.md` and this file (`pr_info/steps/step_12.md`).
 > Implement step 12 only. Steps 1–11 are done. Documentation only.
-> Run pylint, pytest (`-n auto`) and mypy; all must pass. Produce exactly one commit.
+> Run pylint, pytest (`-n auto`), mypy and `check_file_size(max_lines=750)`; all must pass. Produce exactly one commit.
+> README.md is at 731 lines: the additions must keep it within the 750-line limit (prefer editing existing lines over adding new ones).
 
 ## WHERE
 

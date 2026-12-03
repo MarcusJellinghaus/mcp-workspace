@@ -18,7 +18,7 @@
 
 ```python
 def dependency_refs(manager: "IssueManager", repo: str, number: int,
-                    kind: str) -> list["DependencyRef"] | None:
+                    kind: "DependencyKind") -> list["DependencyRef"] | None:
     """Links of one issue; None on failure. Rate limits are re-raised."""
 
 def dependency_lines(manager: "IssueManager", issue: "IssueData") -> tuple[str | None, str | None]:
@@ -37,7 +37,8 @@ def dependency_lines(manager: "IssueManager", issue: "IssueData") -> tuple[str |
 ```
 totals = [("blocked_by", issue.get("blocked_by_total")), ("blocking", issue.get("blocking_total"))]
 if no total > 0: return (None, None)                 # no request at all
-repo = repo_full_name(manager) ; stopped = False ; texts = []
+repo: str = repo_full_name(manager) or manager.repo_identifier.full_name   # narrowed; None falls back to the configured repo
+stopped = False ; texts = []
 for kind, total in totals:
     if not total: texts.append(None); continue
     if stopped: texts.append(format_dependency_text(None, total, repo, skipped=True)); continue

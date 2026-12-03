@@ -9,7 +9,7 @@
 ## WHERE
 
 - `src/mcp_workspace/github_operations/issues/cache.py`
-- Tests: new cases in `tests/github_operations/issues/test_cache_dependencies.py`; fixture updates in
+- Tests: new schema-version cases in `tests/github_operations/issues/test_cache_full_refresh.py` (they test `cache.py`'s `get_all_cached_issues`); fixture updates in
   `tests/github_operations/conftest.py` (`sample_cache_data`), `tests/github_operations/issues/test_cache_full_refresh.py`,
   `tests/github_operations/issues/test_cache_refresh.py` and any other cache data built for an incremental refresh.
 

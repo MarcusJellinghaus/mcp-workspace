@@ -11,7 +11,7 @@
 
 - New `src/mcp_workspace/github_operations/issues/cache_dependencies.py` (next to `_cache_io.py` / `cache_labels.py`).
 - `src/mcp_workspace/github_operations/issues/cache.py` — one call site.
-- Tests: extend `tests/github_operations/issues/test_cache_dependencies.py`.
+- Tests: new `tests/github_operations/issues/test_cache_dependencies.py`.
 
 ## WHAT
 
