@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Transient push retry with an `attempts` keyword — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests in `test_push_retry.py` first, then `_push_retry.py`, `remotes.py`, `branches.py`
-- [ ] Quality checks: format, `check_file_size(max_lines=750)`, pylint, mypy, ruff, pytest (`-n auto` + serial performance run) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests in `test_push_retry.py` first, then `_push_retry.py`, `remotes.py`, `branches.py`
+- [x] Quality checks: format, `check_file_size(max_lines=750)`, pylint, mypy, ruff, pytest (`-n auto` + serial performance run) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
