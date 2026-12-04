@@ -44,7 +44,7 @@ def retry_push(fn: Callable[..., T], *args: Any, attempts: int = 2) -> T: ...
   - Summary: e.g. "Call a push function, retrying it on a transient GitHub failure."
   - `Returns:` "Whatever ``fn`` returns on the first attempt without a transient failure, or on the last attempt."
   - Keep the `Raises: GitCommandError` entry, reworded to "Re-raised at once unless it shows a transient failure; from the last attempt, raised as is."
-  - Add an `Args:` line saying `attempts` is the total number of calls and that a value below 1 raises `ValueError`. Don't add `ValueError` under `Raises:` (DOC502).
+  - Add an `Args:` section documenting `fn` (the push callable), `*args` (positional arguments passed to `fn` on every attempt) and `attempts` (the total number of calls; a value below 1 raises `ValueError`). All three are required: ruff D417 rejects an `Args:` section that omits a parameter. Don't add `ValueError` under `Raises:` (DOC502).
 - Module docstring:
   - Cover the transient failures: HTTP 500/502/503/504 and a bare `(failed)` rejection.
   - Keep the never-retried list.
@@ -115,7 +115,7 @@ return fn(*args)        # last attempt outside the loop: its result or exception
 All tests patch `f"{MODULE}.time.sleep"` and never sleep for real. Keep everything in this file. If `check_file_size(max_lines=750)` flags it, move only the new tests into `tests/git_operations/test_push_retry_attempts.py`.
 
 **Renames**
-- Imports: `_match_transient, check_attempts, retry_push`.
+- Imports: `_match_transient, retry_push` (no test calls `check_attempts` directly; importing it would fail ruff F401).
 - Classes: `TestMatch500` → `TestMatchTransient`, `TestRetry500GitPython` → `TestRetryPushGitPython`, `TestRetry500Dict` → `TestRetryPushDict`.
 - Change docstrings that say "HTTP 500" to "transient". Update the module docstring too.
 
