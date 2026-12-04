@@ -27,7 +27,7 @@ _TRANSIENT = re.compile(
     r"|RPC failed; HTTP 50[0234]\b"
 )
 
-def _match_transient(stderr: str | None) -> str | None: ...   # renamed _match_500, same body
+def _match_transient(stderr: str | None) -> str | None: ...   # renamed _match_500, same code, new docstring
 
 def check_attempts(attempts: int) -> None:
     """Reject an attempt count below 1.
@@ -39,8 +39,11 @@ def check_attempts(attempts: int) -> None:
 def retry_push(fn: Callable[..., T], *args: Any, attempts: int = 2) -> T: ...
 ```
 
-- `retry_push` docstring:
-  - Keep the `Raises: GitCommandError` entry.
+- `_match_transient` docstring: "Find the stderr line that shows a transient push failure." Keep the note on the unanchored per-line search and the `Returns:` entry.
+- `retry_push` docstring: replace every "HTTP 500" with a transient failure (a transient rejection or HTTP 500/502/503/504):
+  - Summary: e.g. "Call a push function, retrying it on a transient GitHub failure."
+  - `Returns:` "Whatever ``fn`` returns on the first attempt without a transient failure, or on the last attempt."
+  - Keep the `Raises: GitCommandError` entry, reworded to "Re-raised at once unless it shows a transient failure; from the last attempt, raised as is."
   - Add an `Args:` line saying `attempts` is the total number of calls and that a value below 1 raises `ValueError`. Don't add `ValueError` under `Raises:` (DOC502).
 - Module docstring:
   - Cover the transient failures: HTTP 500/502/503/504 and a bare `(failed)` rejection.
