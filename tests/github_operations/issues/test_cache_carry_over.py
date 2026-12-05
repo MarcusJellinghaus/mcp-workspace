@@ -135,14 +135,14 @@ def _run(
 
 
 def _assert_links(entry: dict[str, Any]) -> None:
-    for field in LINK_FIELDS:
-        assert entry[field] == _LINKS[field], field
+    for field, value in _LINKS.items():
+        assert entry[field] == value, field
 
 
 class TestCarryOverLinks:
     """Unit tests of carry_over_links."""
 
-    def test_copies_all_four_fields(self) -> None:
+    def test_copies_the_list_fields(self) -> None:
         result = carry_over_links(_issue(1), _issue(1, links=True))
 
         assert set(LINK_FIELDS) == {
@@ -150,7 +150,17 @@ class TestCarryOverLinks:
             "sub_issues",
             "blocked_by_listed",
             "sub_issues_listed",
+            "sub_issues_relist_pending",
         }
+        _assert_links(dict(result))
+
+    def test_copies_relist_pending_marker(self) -> None:
+        previous = _issue(1, links=True)
+        previous["sub_issues_relist_pending"] = True
+
+        result = carry_over_links(_issue(1), previous)
+
+        assert result.get("sub_issues_relist_pending") is True
         _assert_links(dict(result))
 
     def test_previous_none_returns_new(self) -> None:

@@ -157,6 +157,7 @@ _.sub_issues_completed
 _.sub_issues
 _.blocked_by_listed
 _.sub_issues_listed
+_.sub_issues_relist_pending
 # CIStatusData TypedDict field - accessed via subscript
 _.lookup_failed
 # OpenPullRequest TypedDict field - accessed via subscript / .get()

@@ -287,7 +287,9 @@ class TestApplyLink:
 
     def test_unsupported_kind_raises(self) -> None:
         with pytest.raises(ValueError):
-            apply_link(Mock(), "owner/repo", _issue(5), "sub_issues", "list")
+            apply_link(
+                Mock(), "owner/repo", _issue(5), cast(LinkKind, "blocking"), "list"
+            )
 
     def test_ref_data(self) -> None:
         assert ref_data(_REFS[1]) == _REFS_DATA[1]

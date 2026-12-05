@@ -109,6 +109,9 @@ class IssueData(TypedDict):
     # Payload counts at listing time: {"open", "total"} / {"total", "completed"}
     blocked_by_listed: NotRequired[dict[str, int | None]]
     sub_issues_listed: NotRequired[dict[str, int | None]]
+    # A child-triggered re-list of this parent failed or was skipped; the next
+    # poll lists it
+    sub_issues_relist_pending: NotRequired[bool]
 
 
 DependencyKind = Literal["blocked_by", "blocking"]
