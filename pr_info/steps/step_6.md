@@ -49,7 +49,7 @@ Step 8 adds the `refresh_issue_in_cache` bullet to this section.
 - Field names: the list is `kind`, the stored counts `f"{kind}_listed"`. Work on `dict[str, Any]` copies and `cast(IssueData, ...)` the result, since TypedDicts can't be indexed with a computed key.
 - `apply_link`:
   - `"blocked_by"` calls `manager.list_dependencies(repo_full_name, entry["number"], "blocked_by")`. The `"sub_issues"` branch comes in step 7; until then it raises `ValueError` for any other kind.
-  - Always returns a new dict.
+  - Returns a new dict, except on a non-rate-limit failure, where it returns its input entry itself (step 7 detects a failed listing by `result is entry`).
   - Rate limits: re-raise `GitHubRateLimitError`; convert a raw one via `to_rate_limit_error` (`raise rl from e`).
   - Any other exception: `logger.warning(...)` and return `entry` unchanged (old list and stored counts kept, so the next poll retries).
 - `update_cache_links`:

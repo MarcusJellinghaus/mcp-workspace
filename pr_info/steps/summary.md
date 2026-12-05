@@ -23,6 +23,7 @@ New `NotRequired` fields on `IssueData` (readers use `.get()`):
 | `sub_issues` | `list[IssueRefData] \| None` | new `IssueManager.list_sub_issue_refs` |
 | `blocked_by_listed` | `dict[str, int \| None]` `{open, total}` | payload counts at listing time |
 | `sub_issues_listed` | `dict[str, int \| None]` `{total, completed}` | payload counts at listing time |
+| `sub_issues_relist_pending` | `bool` (step 7) | set when a child-triggered re-list failed or was skipped; cleared by the next successful listing |
 
 - `IssueRefData` TypedDict `{repo_full_name, number, state}`; `DependencyRef` (NamedTuple) is converted at the cache boundary.
 - No `blocking` list (D-17): the hub inverts `blocked_by` across repos.
@@ -59,7 +60,7 @@ New module `issues/cache_links.py`. It imports only `types`, `_cache_io`, `base_
 
 Run in this order; the first that matches wins:
 1. entry not open → `keep` (closed issues and closed parents never list)
-2. `triggered` (sub-issues only: child trigger) → `list` (overrides both count gates)
+2. `triggered` (sub-issues only: child trigger) or the entry's `sub_issues_relist_pending` marker → `list` (overrides both count gates)
 3. payload `total` is `None` (no summary) → `keep` (unknown ≠ zero)
 4. not `force` and current payload counts == stored counts (`f"{kind}_listed"`) → `keep`. This runs before the zero clear, so a list found by a triggered re-list while the payload still says 0 (stored `{0, 0}`) survives later untriggered polls.
 5. `total == 0` → `clear` if the entry holds the list or stored counts, else `keep`
@@ -68,6 +69,8 @@ Run in this order; the first that matches wins:
 ### Child trigger and re-parenting
 
 For each re-read key: the entry's `parent` and its `prev_parents` value (when different) mark their parent for a sub-issue re-list if the parent is in the same repo and cached. Rule 1 skips closed parents. A re-list never changes `cached_at`.
+
+A triggered re-list that fails (non-rate-limit error) or is not reached because a rate limit stopped the link step sets `sub_issues_relist_pending: True` on the parent (a new dict; old list and stored counts kept). The trigger exists only in this poll's re-read keys, so without the marker the retry would wait for the full refresh. Rule 2 lists a marked parent at the next poll; a successful listing (or a clear) drops the marker. The marker is a link field, so `carry_over_links` keeps it.
 
 The duplicate-protection return and the stale-cache fallback skip the link step. They write the step-2 entries with the cached `parent` kept (`cache_links.keep_cached_parents`), so the next poll still sees the change against `prev_parents`.
 
