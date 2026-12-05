@@ -331,6 +331,48 @@ class TestSubIssueLists:
         }
 
     @pytest.mark.parametrize(
+        ("stored", "expected"),
+        [
+            ({"total": 0, "completed": 0}, [_ref_data(2)]),
+            ({"total": 1, "completed": 0}, None),
+        ],
+        ids=["stored-equal-kept", "stored-differ-cleared"],
+    )
+    def test_full_refresh_with_zero_payload(
+        self,
+        stored: dict[str, int],
+        expected: list[dict[str, Any]] | None,
+        mock_cache_issue_manager: Mock,
+        tmp_path: Path,
+    ) -> None:
+        manager = mock_cache_issue_manager
+        manager._list_issues_no_error_handling.return_value = [
+            _issue(1, sub_total=0, sub_completed=0, updated_at=_RECENT)
+        ]
+
+        _, saved = _run(
+            tmp_path / "cache.json",
+            manager,
+            _seed(
+                {
+                    "1": _issue(
+                        1,
+                        sub_total=0,
+                        sub_completed=0,
+                        sub_issues=[_ref_data(2)],
+                        sub_issues_listed=stored,
+                    )
+                }
+            ),
+            force_refresh=True,
+        )
+
+        manager.list_sub_issue_refs.assert_not_called()
+        entry = saved["issues"]["1"]
+        assert entry.get("sub_issues") == expected
+        assert entry.get("sub_issues_listed") == (stored if expected else None)
+
+    @pytest.mark.parametrize(
         ("new_parent", "expected"),
         [(_parent(3), [1, 3]), (None, [1])],
         ids=["re-parented", "unlinked"],

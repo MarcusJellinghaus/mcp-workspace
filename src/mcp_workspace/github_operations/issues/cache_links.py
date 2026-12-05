@@ -128,9 +128,10 @@ def link_action(
     2. ``triggered``, or for sub-issues the ``sub_issues_relist_pending``
        marker → list; overrides both count gates
     3. payload total unknown (None) → keep; unknown is not zero
-    4. not ``force`` and payload counts equal the stored ones → keep. Runs
-       before the zero clear, so a list a triggered re-list found while the
-       payload still said 0 survives later untriggered polls.
+    4. payload counts equal the stored ones, and either not ``force`` or
+       total 0 → keep. Runs before the zero clear, so a list a triggered
+       re-list found while the payload still said 0 survives later polls,
+       forced ones included (full refresh, ``refresh_issue_in_cache``).
     5. total 0 → clear when the entry holds the list or stored counts
     6. otherwise (``force``, or counts differ) → list
 
@@ -152,7 +153,7 @@ def link_action(
         return "keep"
     listed_field = f"{kind}_listed"
     fields: Mapping[str, object] = entry
-    if not force and counts == fields.get(listed_field):
+    if counts == fields.get(listed_field) and (not force or counts["total"] == 0):
         return "keep"
     if counts["total"] == 0:
         return "clear" if (kind in fields or listed_field in fields) else "keep"

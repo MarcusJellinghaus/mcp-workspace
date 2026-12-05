@@ -257,6 +257,41 @@ class TestOwnLinks:
         assert saved["sub_issues"] == [_ref_data(2, "closed"), _ref_data(3)]
         assert saved["sub_issues_listed"] == {"total": 2, "completed": 1}
 
+    @pytest.mark.parametrize(
+        ("stored", "expected"),
+        [
+            ({"total": 0, "completed": 0}, [_ref_data(2)]),
+            ({"total": 1, "completed": 0}, None),
+        ],
+        ids=["stored-equal-kept", "stored-differ-cleared"],
+    )
+    def test_zero_payload_sub_issues(
+        self,
+        stored: dict[str, int],
+        expected: list[dict[str, Any]] | None,
+        cache_file: Path,
+        manager: Mock,
+    ) -> None:
+        _seed(
+            cache_file,
+            {
+                "1": _issue(
+                    1,
+                    sub_total=0,
+                    sub_completed=0,
+                    sub_issues=[_ref_data(2)],
+                    sub_issues_listed=stored,
+                )
+            },
+        )
+
+        _refresh(manager, _issue(1, sub_total=0, sub_completed=0), 1)
+
+        manager.list_sub_issue_refs.assert_not_called()
+        saved = _saved(cache_file)["issues"]["1"]
+        assert saved.get("sub_issues") == expected
+        assert saved.get("sub_issues_listed") == (stored if expected else None)
+
 
 class TestParentRelist:
     """A refreshed child re-lists its old and new parent."""
