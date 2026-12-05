@@ -3,8 +3,9 @@
 This package provides:
 - IssueManager: Main class for issue CRUD operations
 - IssueBranchManager: Branch-issue linking via GraphQL
-- Type definitions: IssueData, CommentData, EventData, IssueEventType
-- Cache functions: get_all_cached_issues, update_issue_labels_in_cache
+- Type definitions: IssueData, IssueRefData, CommentData, EventData, IssueEventType
+- Cache functions: get_all_cached_issues, refresh_issue_in_cache,
+  update_issue_labels_in_cache
 - Utilities: generate_branch_name_from_issue, BranchCreationResult, CacheData
 """
 
@@ -28,6 +29,7 @@ from .branch_manager import BranchLookup, BranchLookupError, IssueBranchManager
 from .branch_naming import BranchCreationResult, generate_branch_name_from_issue
 from .cache import _log_stale_cache_entries, get_all_cached_issues
 from .cache_labels import update_issue_labels_in_cache
+from .cache_links import refresh_issue_in_cache
 from .linked_branches_mixin import ClosingPRRef
 
 # Main managers
@@ -39,6 +41,7 @@ from .types import (
     EventData,
     IssueData,
     IssueEventType,
+    IssueRefData,
     create_empty_issue_data,
 )
 
@@ -46,6 +49,7 @@ __all__ = [
     # Types (LabelData excluded - use labels_manager)
     "IssueEventType",
     "IssueData",
+    "IssueRefData",
     "CommentData",
     "EventData",
     "create_empty_issue_data",
@@ -65,6 +69,7 @@ __all__ = [
     "CacheData",
     "get_all_cached_issues",
     "get_issue_cache_last_checked",
+    "refresh_issue_in_cache",
     "update_issue_labels_in_cache",
     # Utility functions (exported for testing)
     "parse_base_branch",

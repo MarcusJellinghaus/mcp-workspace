@@ -4,6 +4,7 @@
 
 - `get_all_cached_issues` entries carry `blocked_by` refs, `sub_issues` refs, `parent`, and the payload counts `sub_issues_total` / `sub_issues_completed`. Epic progress is counted from the states of the `sub_issues` refs.
 - Cache schema v3: the first poll after the update does a full refresh, with link calls. An install still writing v2 to the same cache file forces a full refresh on every poll, so update mcp-workspace on the hub machine (mcp-coder tool env) and on the Jenkins agents together.
+- New `refresh_issue_in_cache(repo_identifier, issue_manager, number)` (exported from `github_operations.issues`, with `IssueRefData`) re-reads one issue and writes only its entry and the sub-issue refs of its old and new parent. Until MW2's lock lands, a poll running at the same time can overwrite it.
 
 ## Next minor release — github_issue_view shows the issue's PRs (#440)
 

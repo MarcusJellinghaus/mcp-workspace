@@ -11,6 +11,9 @@ previously cached ``parent``) triggers a re-list of the parent. A triggered
 re-list that fails or is cut off by a rate limit leaves the
 ``sub_issues_relist_pending`` marker on the parent; the next poll lists it.
 
+``refresh_issue_in_cache`` re-reads one issue and writes only its entry and
+the sub-issue refs of its old and new parent, through the same gate.
+
 This module must never import ``cache`` or ``cache_dependencies``: both
 import it.
 """
@@ -19,10 +22,24 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from mcp_workspace.utils.repo_identifier import RepoIdentifier
+from github.GithubException import GithubException
 
-from ..caching.errors import GitHubRateLimitError, to_rate_limit_error
-from ._cache_io import CacheData, _log_cache_metrics
+from mcp_workspace.utils.repo_identifier import RepoIdentifier
+from mcp_workspace.utils.timezone_utils import format_for_cache, now_utc
+
+from ..base_manager import IssueIdentityMismatchError
+from ..caching.errors import (
+    GitHubRateLimitError,
+    rate_limit_guard,
+    to_rate_limit_error,
+)
+from ._cache_io import (
+    CacheData,
+    _get_cache_file_path,
+    _load_cache_file,
+    _log_cache_metrics,
+    merge_into_cache_file,
+)
 from .types import DependencyRef, IssueData, IssueParentData, IssueRefData
 
 if TYPE_CHECKING:
@@ -329,3 +346,121 @@ def update_cache_links(
                 issues[key] = cast(IssueData, {**entry, _PENDING: True})
     _log_cache_metrics("links", repo_identifier.repo_name, calls=calls)
     return calls
+
+
+def _refresh_parent_keys(
+    issues: Mapping[str, IssueData],
+    repo_full_name: str,
+    key: str,
+    parents: tuple[IssueParentData | None, ...],
+) -> list[str]:
+    """Return the distinct cached same-repo parent keys, never ``key`` itself."""
+    repo = repo_full_name.lower()
+    keys: list[str] = []
+    for parent in parents:
+        if not parent or parent["repo"].lower() != repo:
+            continue
+        parent_key = str(parent["number"])
+        if parent_key in issues and parent_key != key and parent_key not in keys:
+            keys.append(parent_key)
+    return keys
+
+
+def refresh_issue_in_cache(
+    repo_identifier: RepoIdentifier, issue_manager: "IssueManager", number: int
+) -> IssueData | None:
+    """Re-read one issue; write only its entry and its parents' sub-issue refs.
+
+    The issue's own link lists are re-listed whenever their count is non-zero
+    (``force``). Its current parent, and its previously cached parent when that
+    differs, get a triggered sub-issue re-list (same repo, cached, open);
+    without the old parent's re-list, the new ``parent`` written here would
+    hide the change from the next poll. A parent re-list that fails or is cut
+    off by a rate limit leaves the ``sub_issues_relist_pending`` marker, so the
+    next poll lists it. Parent entries keep their ``cached_at`` stamp.
+
+    Never touches ``last_checked``, ``updates_covered_through``,
+    ``last_full_refresh`` or ``version``. Until MW2's lock lands, a poll
+    running at the same time can overwrite this write.
+
+    Args:
+        repo_identifier: The cached repository
+        issue_manager: IssueManager for the read and the listing calls
+        number: Issue number to refresh
+
+    Returns:
+        The written entry with its link fields, or None when the issue is
+        gone (404 / 410) or was transferred, and its entry was dropped.
+
+    Raises:
+        GitHubRateLimitError: A rate limit on the read (nothing written) or
+            on a listing (the entry is written first).
+        GithubException: Any API error but 404 / 410 on the read, unchanged
+            (network errors propagate unchanged too); nothing written.
+        ValueError: The number is invalid or names a pull request.
+        RuntimeError: The repository cannot be resolved.
+    """  # noqa: DOC502  # ValueError / RuntimeError come from the issue read
+    path = _get_cache_file_path(repo_identifier)
+    cached = _load_cache_file(path)["issues"]
+    key = str(number)
+    repo_full_name = repo_identifier.full_name
+    try:
+        # Rate limits leave as GitHubRateLimitError; everything else unchanged.
+        with rate_limit_guard():
+            # pylint: disable-next=protected-access
+            issue = issue_manager._get_issue_no_error_handling(number)
+    # IssueIdentityMismatchError is a ValueError: caught here, so it is never
+    # mistaken for the PR ValueError, which propagates unchanged.
+    except IssueIdentityMismatchError as e:
+        logger.info(f"Issue #{number} in {repo_full_name} was transferred: {e}")
+        merge_into_cache_file(path, {key: None}, {})
+        return None
+    except GithubException as e:
+        if e.status not in (404, 410):
+            raise
+        logger.info(f"Issue #{number} in {repo_full_name} is gone ({e.status})")
+        merge_into_cache_file(path, {key: None}, {})
+        return None
+
+    previous = cached.get(key)
+    entry = carry_over_links(issue, previous)
+    updates: dict[str, IssueData | None] = {key: entry}
+    new_parent = entry.get("parent")
+    old_parent = previous.get("parent") if previous else None
+    parent_keys = _refresh_parent_keys(
+        cached,
+        repo_full_name,
+        key,
+        (new_parent, old_parent if old_parent != new_parent else None),
+    )
+    done: set[str] = set()
+    rate_limited: GitHubRateLimitError | None = None
+    try:
+        for kind in _KINDS:
+            action = link_action(entry, kind, force=True)
+            if action != "keep":
+                entry = apply_link(issue_manager, repo_full_name, entry, kind, action)
+                updates[key] = entry
+        for parent_key in parent_keys:
+            parent = cached[parent_key]
+            action = link_action(parent, "sub_issues", force=True, triggered=True)
+            if action == "keep":
+                done.add(parent_key)
+                continue
+            result = apply_link(
+                issue_manager, repo_full_name, parent, "sub_issues", action
+            )
+            # apply_link returns the entry itself only on a failed listing
+            if result is not parent:
+                updates[parent_key] = result
+                done.add(parent_key)
+    except GitHubRateLimitError as e:
+        rate_limited = e
+    for parent_key in parent_keys:
+        parent = cached[parent_key]
+        if parent_key not in done and parent.get("state") == "open":
+            updates[parent_key] = cast(IssueData, {**parent, _PENDING: True})
+    merge_into_cache_file(path, updates, {key: format_for_cache(now_utc())})
+    if rate_limited is not None:
+        raise rate_limited
+    return entry
