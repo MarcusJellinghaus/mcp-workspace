@@ -1,0 +1,25 @@
+# review-plan review log 1
+
+## Round 1 — 2026-12-05
+
+**Findings**:
+
+pr_info/steps/step_6.md:68 — high — With the gate in this order, a sub-issue found by a child-triggered re-list is deleted again on the next poll. Rule 4 (payload `total == 0` → `clear`) runs before the comparison with the stored counts. A triggered re-list of a parent whose payload still says 0 stores `sub_issues_listed = {total: 0, completed: 0}` together with the refs it found. On the next poll the parent is not triggered and its cached payload is still 0, so rule 4 clears the list without a call. It stays gone until the next full refresh, which breaks the acceptance criterion "a parent whose payload count is still 0 is listed and its first sub-issue found". Fix: when not forced and the payload counts equal the stored counts, return `keep` before the zero-count clear. Add a test that runs a second incremental poll after the gate-override poll.
+pr_info/steps/summary.md:64 — high — The same gate-order defect sits in the summary's rule list (rules 4 and 5). It must be fixed together with step 6, because steps 7 and 8 reuse `link_action` and inherit the bug: a parent re-listed by `refresh_issue_in_cache` with payload 0 loses its list at the next poll.
+pr_info/steps/step_7.md:63 — medium — The gate-override test covers only the poll that does the listing. Nothing checks that the found refs survive a following incremental poll in which neither the parent nor the child is re-read. That test would have caught the step 6 defect.
+pr_info/steps/step_8.md:46 — medium — `refresh_issue_in_cache` re-lists only the child's new parent. It also writes the new `parent` to the file, so the next poll loads it into `prev_parents` and can no longer see that the parent changed. The old parent then keeps a stale child ref until the next full refresh. The issue requires "a changed `parent` re-lists both the old and the new parent". Fix: compare `cached.get(key, {}).get("parent")` with the new `parent` and also re-list the old parent when it is open, cached and in the same repo. Add a test for it.
+pr_info/steps/summary.md:120 — medium — The issue requires a release note saying that the hub machine and the Jenkins agents must update mcp-workspace together (schema v3). The plan keeps that text only in `pr_info`, which is deleted later. No step adds an entry to `docs/release-notes.md`, where every feature records its note. Add it to a step, for example step 6 (the schema bump) or step 8.
+
+**Decisions**:
+
+tasks
+
+- Fix the gate order in pr_info/steps/step_6.md (around line 68): when not forced and the payload counts equal the stored `sub_issues_listed` counts, return `keep` before the payload `total == 0` → `clear` rule. A list found by a triggered re-list must survive later untriggered polls. Add a planned test that runs a second incremental poll after the gate-override poll and asserts that the found sub-issue refs are still there.
+- Apply the same gate-order fix to rules 4 and 5 in pr_info/steps/summary.md (around line 64) so that it matches step 6. Steps 7 and 8 reuse `link_action`, so they pick up the corrected order.
+- In pr_info/steps/step_7.md (around line 63), extend the gate-override test plan: after the listing poll, run another incremental poll in which neither the parent nor the child is re-read, and assert that the found refs are kept.
+- In pr_info/steps/step_8.md (around line 46), make `refresh_issue_in_cache` compare the cached `parent` (`cached.get(key, {}).get("parent")`) with the new `parent`. When they differ, also re-list the old parent if it is open, cached and in the same repo. Add a planned test for a changed parent that checks both the old and the new parent are re-listed.
+- Add a planned `docs/release-notes.md` entry to a step (step 6, the schema bump, or step 8) saying that the hub machine and the Jenkins agents must update mcp-workspace together (cache schema v3). Update the summary's file list to match.
+
+**Changes**:
+
+applied
