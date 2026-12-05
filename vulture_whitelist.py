@@ -151,6 +151,12 @@ _.sha
 _.path
 # CacheData TypedDict field - accessed via subscript
 _.cached_at
+# IssueData link fields - cache entries, accessed via subscript / .get()
+_.sub_issues_total
+_.sub_issues_completed
+_.sub_issues
+_.blocked_by_listed
+_.sub_issues_listed
 # CIStatusData TypedDict field - accessed via subscript
 _.lookup_failed
 # OpenPullRequest TypedDict field - accessed via subscript / .get()

@@ -35,7 +35,9 @@ def _github_issue(author_association: object = "MEMBER") -> MagicMock:
             "blocking": 0,
             "total_blocked_by": 2,
             "total_blocking": 3,
-        }
+        },
+        "sub_issues_summary": {"total": 4, "completed": 1, "percent_completed": 25},
+        "parent_issue_url": "https://api.github.com/repos/test/epics/issues/2",
     }
     return github_issue
 
@@ -63,7 +65,44 @@ class TestIssueToData:
             "blocked_by_open": 1,
             "blocked_by_total": 2,
             "blocking_total": 3,
+            "sub_issues_total": 4,
+            "sub_issues_completed": 1,
+            "parent": {"repo": "test/epics", "number": 2},
         }
+
+    def test_missing_link_payload_is_none(self) -> None:
+        """Test that the sub-issue counts and parent are None without payload keys."""
+        github_issue = _github_issue()
+        github_issue._rawData = {}
+
+        result = issue_to_data(github_issue)
+
+        assert result["sub_issues_total"] is None
+        assert result["sub_issues_completed"] is None
+        assert result["parent"] is None
+
+    def test_non_dict_payload_link_fields_are_none(self) -> None:
+        """Test that a MagicMock payload gives None link fields."""
+        github_issue = _github_issue()
+        github_issue._rawData = MagicMock()
+
+        result = issue_to_data(github_issue)
+
+        assert result["sub_issues_total"] is None
+        assert result["sub_issues_completed"] is None
+        assert result["parent"] is None
+
+    def test_list_fields_never_set(self) -> None:
+        """Test that the cache-owned list and listed-count fields are absent."""
+        result = issue_to_data(_github_issue())
+
+        for key in (
+            "blocked_by",
+            "sub_issues",
+            "blocked_by_listed",
+            "sub_issues_listed",
+        ):
+            assert key not in result
 
     def test_missing_dependency_summary_is_none(self) -> None:
         """Test that the counts are present and None without a summary."""

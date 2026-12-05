@@ -59,10 +59,26 @@ class IssueEventType(StrEnum):
     READY_FOR_REVIEW = "ready_for_review"
 
 
+class IssueRefData(TypedDict):
+    """One linked issue as stored in the cache: repo, number and state."""
+
+    repo_full_name: str
+    number: int
+    state: str
+
+
+class IssueParentData(TypedDict):
+    """An issue's parent: its ``"owner/repo"`` and number."""
+
+    repo: str
+    number: int
+
+
 class IssueData(TypedDict):
     """TypedDict for issue data structure.
 
     Represents a GitHub issue with all relevant fields returned from the GitHub API.
+    An absent link field and ``None`` both mean "not fetched".
     """
 
     number: int
@@ -82,6 +98,17 @@ class IssueData(TypedDict):
     blocked_by_open: NotRequired[int | None]
     blocked_by_total: NotRequired[int | None]
     blocking_total: NotRequired[int | None]
+    # Raw ``sub_issues_summary`` counts; they lag, so only a re-list trigger
+    sub_issues_total: NotRequired[int | None]
+    sub_issues_completed: NotRequired[int | None]
+    # Parsed from the raw ``parent_issue_url``
+    parent: NotRequired[IssueParentData | None]
+    # Listed refs; set by the cache, never by ``issue_to_data``
+    blocked_by: NotRequired[list[IssueRefData] | None]
+    sub_issues: NotRequired[list[IssueRefData] | None]
+    # Payload counts at listing time: {"open", "total"} / {"total", "completed"}
+    blocked_by_listed: NotRequired[dict[str, int | None]]
+    sub_issues_listed: NotRequired[dict[str, int | None]]
 
 
 DependencyKind = Literal["blocked_by", "blocking"]
@@ -103,11 +130,24 @@ class DependencyRef(NamedTuple):
     state: str
 
 
+class SubIssuesPayloadCounts(NamedTuple):
+    """Sub-issue counts from the raw payload; ``None`` means unknown."""
+
+    total: int | None
+    completed: int | None
+
+
 def _count(summary: dict[str, object], key: str) -> int | None:
     value = summary.get(key)
     if isinstance(value, int) and not isinstance(value, bool):
         return value
     return None
+
+
+def _raw_payload(issue: object) -> dict[str, object] | None:
+    """Return the issue's raw REST payload, or None when it is not a dict."""
+    raw_data = getattr(issue, "_rawData", None)  # pylint: disable=protected-access
+    return raw_data if isinstance(raw_data, dict) else None
 
 
 def dependency_summary(issue: "Issue") -> DependencySummary:
@@ -122,11 +162,9 @@ def dependency_summary(issue: "Issue") -> DependencySummary:
     Returns:
         DependencySummary; each count is ``None`` when missing or not an int
     """
-    raw_data = getattr(issue, "_rawData", None)  # pylint: disable=protected-access
+    raw_data = _raw_payload(issue)
     summary = (
-        raw_data.get("issue_dependencies_summary")
-        if isinstance(raw_data, dict)
-        else None
+        raw_data.get("issue_dependencies_summary") if raw_data is not None else None
     )
     if not isinstance(summary, dict):
         return DependencySummary(None, None, None)
@@ -135,6 +173,57 @@ def dependency_summary(issue: "Issue") -> DependencySummary:
         _count(summary, "total_blocked_by"),
         _count(summary, "total_blocking"),
     )
+
+
+def sub_issues_payload_counts(issue: "Issue") -> SubIssuesPayloadCounts:
+    """Read the sub-issue counts from the issue's raw REST payload.
+
+    Unlike ``sub_issues_mixin.sub_issue_total``, which reads the PyGithub
+    ``sub_issues_summary`` attribute and can trigger a lazy GET when the key
+    is absent, this reads ``_rawData`` only and never makes a request.
+
+    Args:
+        issue: PyGithub Issue (or any object with a ``_rawData`` dict)
+
+    Returns:
+        SubIssuesPayloadCounts; each count is ``None`` when missing or not an int
+    """
+    raw_data = _raw_payload(issue)
+    summary = raw_data.get("sub_issues_summary") if raw_data is not None else None
+    if not isinstance(summary, dict):
+        return SubIssuesPayloadCounts(None, None)
+    return SubIssuesPayloadCounts(
+        _count(summary, "total"), _count(summary, "completed")
+    )
+
+
+def parent_from_issue_api_url(url: object) -> IssueParentData | None:
+    """Parse an issue API URL (``.../repos/{owner}/{repo}/issues/{n}``).
+
+    Works for github.com and GitHub Enterprise (``.../api/v3/repos/...``).
+
+    Args:
+        url: The raw ``parent_issue_url`` value
+
+    Returns:
+        ``{"repo": "owner/repo", "number": n}``, or None when ``url`` is not
+        a string ending in ``{owner}/{repo}/issues/{positive int}``
+    """
+    if not isinstance(url, str):
+        return None
+    parts = url.rstrip("/").split("/")
+    last = parts[-1]
+    # isascii: str.isdigit() also accepts e.g. "²", which int() rejects
+    if (
+        len(parts) < 4
+        or parts[-2] != "issues"
+        or not (last.isascii() and last.isdigit())
+    ):
+        return None
+    number = int(last)
+    if number <= 0:
+        return None
+    return IssueParentData(repo=f"{parts[-4]}/{parts[-3]}", number=number)
 
 
 class BranchLookup(NamedTuple):
@@ -195,7 +284,10 @@ def issue_to_data(github_issue: "Issue") -> IssueData:
 
     Does not populate ``base_branch`` / ``base_branch_error`` — callers that
     need them parse the body themselves. Always sets the three dependency
-    counts (``None`` when the payload carries no summary).
+    counts, ``sub_issues_total`` / ``sub_issues_completed`` and ``parent``
+    from the raw payload (``None`` when the payload lacks them). Never sets
+    the ``blocked_by`` / ``sub_issues`` lists or their ``*_listed`` counts:
+    those belong to the cache.
 
     Args:
         github_issue: PyGithub Issue to convert
@@ -204,6 +296,13 @@ def issue_to_data(github_issue: "Issue") -> IssueData:
         IssueData with the issue's current fields
     """
     deps = dependency_summary(github_issue)
+    sub_counts = sub_issues_payload_counts(github_issue)
+    raw_data = _raw_payload(github_issue)
+    parent = (
+        parent_from_issue_api_url(raw_data.get("parent_issue_url"))
+        if raw_data is not None
+        else None
+    )
     return IssueData(
         number=github_issue.number,
         title=github_issue.title,
@@ -226,18 +325,26 @@ def issue_to_data(github_issue: "Issue") -> IssueData:
         blocked_by_open=deps.blocked_by_open,
         blocked_by_total=deps.blocked_by_total,
         blocking_total=deps.blocking_total,
+        sub_issues_total=sub_counts.total,
+        sub_issues_completed=sub_counts.completed,
+        parent=parent,
     )
 
 
 __all__ = [
     "IssueEventType",
     "IssueData",
+    "IssueRefData",
+    "IssueParentData",
     "CommentData",
     "EventData",
     "DependencyKind",
     "DependencySummary",
     "DependencyRef",
+    "SubIssuesPayloadCounts",
     "dependency_summary",
+    "sub_issues_payload_counts",
+    "parent_from_issue_api_url",
     "create_empty_issue_data",
     "issue_to_data",
 ]
