@@ -11,6 +11,7 @@
 - Modify: `src/mcp_workspace/github_operations/_pr_feedback_sources.py`
 - Modify: `src/mcp_workspace/github_operations/pr_feedback_mixin.py`
 - New: `tests/github_operations/test_pr_feedback_approvals.py` (`test_pr_feedback_mixin.py` is on the large-files allowlist; do not grow it)
+- Modify: `tests/github_operations/caching/test_pull_requests_results.py` (one PR-cache test for an entry without `approvals`)
 - Unchanged: `caching/pull_requests.py` (no `PRS_CACHE_VERSION` bump), `_empty_pr_feedback` (stays without the key)
 
 ## WHAT
@@ -58,7 +59,9 @@ return feedback
 - `_parse_approvals`: keeps only `APPROVED` nodes (ignores `CHANGES_REQUESTED`, `COMMENTED`, `None` nodes); bot author → `<slug>[bot]`; null author → `""`; association normalized; `submittedAt` → isoformat, bad value → `None`; missing `latestOpinionatedReviews` → `[]`.
 - `fetch_review_data` with a mocked requester (build a `PullRequestManager(repo_url="https://github.com/test/repo.git", github_token="dummy-token")` and mock `_repository` and `_github_client._Github__requester.requestJsonAndCheck`, as `TestGetPRFeedback` in `test_pr_feedback_mixin.py` does): approvals come from page 1 only when a second page also carries reviews; null `pullRequest` on page 1 → approvals element is `None`.
 - `get_pr_feedback` / `_collect_pr_feedback`: success → `approvals` present; `fetch_review_data` raising (patch `_pr_feedback_sources.fetch_review_data` with `side_effect`) → key absent; null `pullRequest` → key absent; invalid PR number → key absent.
-- PR cache: a `prs.json` `feedback` slot written without `approvals` (use the `_Env` / `_one_run` helpers from `caching/_pr_cache_test_helpers.py`, whose `_feedback()` has no `approvals`) is returned on a cache hit and `.get("approvals")` is `None`.
+
+PR cache (`tests/github_operations/caching/test_pull_requests_results.py`, next to the existing `feedback` slot tests):
+- A `prs.json` `feedback` slot written without `approvals` (use the `_Env` / `_one_run` helpers from `caching/_pr_cache_test_helpers.py`, whose `_feedback()` has no `approvals`) is returned on a cache hit and `.get("approvals")` is `None`.
 
 ## Checks
 pylint, pytest (`-n auto`), mypy. Existing `test_pr_feedback_mixin.py` tests do not mock `fetch_review_data`'s tuple, so they need no change; if any fails on the new key or tuple length, adjust only that assertion.

@@ -67,7 +67,10 @@ PR cache tests:
 - `test_pull_requests_results.py`: add a module-level autouse fixture `list_events(monkeypatch) -> Mock` that patches `events_mixin._list_issue_events` with `Mock(return_value=[_event()])` (import `_event` from the helpers). Replace `env.issue.get_events.call_count` / `.assert_not_called()` with the same on `list_events` (request the fixture in those tests), and in `TestSteadyState` replace `env.issue.reset_mock()` with `list_events.reset_mock()`. Assertions otherwise unchanged — this shows `_label_events` behaves as before.
 
 Integration (`test_events_integration.py`, `pytestmark = pytest.mark.github_integration`, `issue_manager` fixture built like `issues/test_manager_integration.py` via `tests.conftest.create_github_manager`):
-- Create an issue with label `"test"`, remove the label, close, reopen; `get_issue_events(n, event_types=[LABELED, UNLABELED, CLOSED, REOPENED])` → event names `["labeled", "unlabeled", "closed", "reopened"]` and `created_at` non-decreasing (oldest first). Close the issue in `finally`.
+- Label: in test setup, make sure the label `"test"` exists in the integration repo (create it if missing), so the test does not depend on the repo's label set.
+- Create an issue with label `"test"`, remove the label, close, reopen.
+- The events endpoint can lag behind these writes, so poll `get_issue_events(n, event_types=[LABELED, UNLABELED, CLOSED, REOPENED])` with a bounded loop (e.g. up to 10 tries, `time.sleep(1)` between them, about 10 s in total) until all four event names are present; fail with the last result if the timeout runs out.
+- Only then assert: event names `["labeled", "unlabeled", "closed", "reopened"]` and `created_at` non-decreasing (oldest first). Close the issue in `finally`.
 
 ## Checks
 pylint, pytest (`-n auto`), mypy.
