@@ -11,7 +11,7 @@ from git.exc import GitCommandError, InvalidGitRepositoryError, NoSuchPathError
 
 from mcp_workspace.utils.url_credentials import scrub_credentials
 
-from ._push_retry import retry_500
+from ._push_retry import check_attempts, retry_push
 from ._subprocess_git import run_git_timed
 from .branch_queries import branch_exists, get_current_branch_name
 from .core import (
@@ -95,20 +95,24 @@ def clone_repo(url: str, target_path: Path) -> None:
         raise ValueError(error_msg)
 
 
-def git_push(project_dir: Path, force_with_lease: bool = False) -> dict[str, Any]:
+def git_push(
+    project_dir: Path, force_with_lease: bool = False, *, attempts: int = 2
+) -> dict[str, Any]:
     """Push current branch to origin remote.
 
-    A push that GitHub answers with HTTP 500 is retried (3 attempts).
+    A push that fails with a transient GitHub error is retried.
 
     Args:
         project_dir: Path to the project directory containing git repository
         force_with_lease: If True, use --force-with-lease for safe force push (default: False)
+        attempts: Push attempts, at least 1 (ValueError otherwise)
 
     Returns:
         Dictionary containing:
         - success: True if push succeeded, False otherwise
         - error: Error message if failed, None if successful
     """
+    check_attempts(attempts)
     logger.debug("Pushing current branch to origin for %s", project_dir)
 
     if not is_git_repository(project_dir):
@@ -119,19 +123,11 @@ def git_push(project_dir: Path, force_with_lease: bool = False) -> dict[str, Any
     try:
         with safe_repo_context(project_dir) as repo:
             current_branch = repo.active_branch.name
-            logger.debug("Current branch: %s", current_branch)
-
-            if force_with_lease:
-                retry_500(repo.git.push, "--force-with-lease", "origin", current_branch)
-                logger.debug(
-                    "Successfully force-pushed branch '%s' to origin with lease",
-                    current_branch,
-                )
-            else:
-                retry_500(repo.git.push, "origin", current_branch)
-                logger.debug(
-                    "Successfully pushed branch '%s' to origin", current_branch
-                )
+            lease = ["--force-with-lease"] if force_with_lease else []
+            retry_push(
+                repo.git.push, *lease, "origin", current_branch, attempts=attempts
+            )
+            logger.debug("Pushed %s, lease=%s", current_branch, force_with_lease)
             return {"success": True, "error": None}
 
     except (InvalidGitRepositoryError, GitCommandError) as e:
@@ -144,52 +140,53 @@ def git_push(project_dir: Path, force_with_lease: bool = False) -> dict[str, Any
         return {"success": False, "error": error_msg}
 
 
-def push_branch(branch_name: str, project_dir: Path, set_upstream: bool = True) -> bool:
+def push_branch(
+    branch_name: str, project_dir: Path, set_upstream: bool = True, *, attempts: int = 2
+) -> bool:
     """Push a git branch to origin remote.
 
-    A push that GitHub answers with HTTP 500 is retried (3 attempts).
+    A push that fails with a transient GitHub error is retried.
 
     Args:
         branch_name: Name of the branch to push
         project_dir: Path to the project directory containing git repository
         set_upstream: Whether to set upstream tracking branch (default: True)
+        attempts: Push attempts, at least 1 (ValueError otherwise)
 
     Returns:
         True if branch was pushed successfully, False otherwise
     """
+    check_attempts(attempts)
     logger.debug("Pushing branch '%s' to origin in %s", branch_name, project_dir)
 
     if not is_git_repository(project_dir):
         logger.debug("Not a git repository: %s", project_dir)
         return False
 
-    # Validate branch name
     if not branch_name or not branch_name.strip():
         logger.error("Branch name cannot be empty")
         return False
 
     try:
         with safe_repo_context(project_dir) as repo:
-            # Check if branch exists locally
             if not branch_exists(project_dir, branch_name):
                 logger.error("Branch '%s' does not exist locally", branch_name)
                 return False
 
-            # Check if origin remote exists
             if "origin" not in [remote.name for remote in repo.remotes]:
                 logger.error("No origin remote found")
                 return False
 
             try:
-                if set_upstream:
-                    retry_500(repo.git.push, "--set-upstream", "origin", branch_name)
-                    logger.debug(
-                        "Successfully pushed branch '%s' with upstream tracking",
-                        branch_name,
-                    )
-                else:
-                    retry_500(repo.git.push, "origin", branch_name)
-                    logger.debug("Successfully pushed branch '%s'", branch_name)
+                upstream = ["--set-upstream"] if set_upstream else []
+                retry_push(
+                    repo.git.push, *upstream, "origin", branch_name, attempts=attempts
+                )
+                logger.debug(
+                    "Successfully pushed branch '%s'%s",
+                    branch_name,
+                    " with upstream tracking" if set_upstream else "",
+                )
 
                 return True
 
@@ -266,7 +263,9 @@ def _force_push_precondition(repo: Repo, branch: str) -> str | None:
     return None
 
 
-def push_current_branch(project_dir: Path, force: bool = False) -> GitResult:
+def push_current_branch(
+    project_dir: Path, force: bool = False, *, attempts: int = 2
+) -> GitResult:
     """Push the current branch to origin with -u and a full refspec.
 
     The refspec ``refs/heads/<b>:refs/heads/<b>`` cannot be mistaken for a tag
@@ -274,17 +273,19 @@ def push_current_branch(project_dir: Path, force: bool = False) -> GitResult:
     (never plain ``--force``) and is refused on git older than 2.30, when
     ``refs/remotes/origin/<b>`` does not exist (never pushed), and when it
     has no reflog (a fresh clone), where ``--force-if-includes`` would refuse
-    falsely. A push that GitHub answers with HTTP 500 is retried (3 attempts).
+    falsely. A push that fails with a transient GitHub error is retried.
 
     Args:
         project_dir: Path to the project directory containing git repository
         force: Force-push with lease instead of a fast-forward push
+        attempts: Push attempts, at least 1 (ValueError otherwise)
 
     Returns:
         GitResult; ``stderr`` holds git's scrubbed push output on success too.
         A non-repository, detached HEAD or failed force precondition is an
         error result with ``returncode`` and ``stderr`` None.
     """
+    check_attempts(attempts)
     logger.debug("Pushing current branch in %s (force=%s)", project_dir, force)
 
     if not is_git_repository(project_dir):
@@ -317,7 +318,8 @@ def push_current_branch(project_dir: Path, force: bool = False) -> GitResult:
 
     refspec = f"refs/heads/{branch}:refs/heads/{branch}"
     flags = ["-u", "--force-with-lease", "--force-if-includes"] if force else ["-u"]
-    result = retry_500(run_git_timed, project_dir, "push", *flags, "origin", refspec)
+    args = ("push", *flags, "origin", refspec)
+    result = retry_push(run_git_timed, project_dir, *args, attempts=attempts)
     return {
         "success": result["success"],
         "error": result["error"],
