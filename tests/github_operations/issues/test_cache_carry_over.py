@@ -26,6 +26,7 @@ from mcp_workspace.github_operations.issues.cache_links import (
     LINK_FIELDS,
     carry_over_links,
 )
+from mcp_workspace.github_operations.issues.types import DependencyRef
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 
 _REPO = RepoIdentifier("owner", "repo")
@@ -193,15 +194,16 @@ class TestCarryOverThroughCache:
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = [
-            _issue(1, updated_at=_NEW_UPDATED_AT)
+            _issue(1, blocked_by_open=1, updated_at=_NEW_UPDATED_AT)
         ]
 
         saved = _run(
             tmp_path / "cache.json",
             mock_cache_issue_manager,
-            _seed({"1": _issue(1, links=True)}),
+            _seed({"1": _issue(1, blocked_by_open=1, links=True)}),
         )
 
+        mock_cache_issue_manager.list_dependencies.assert_not_called()
         assert saved["issues"]["1"]["updated_at"] == _NEW_UPDATED_AT
         _assert_links(saved["issues"]["1"])
 
@@ -228,13 +230,17 @@ class TestCarryOverThroughCache:
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = [
-            _issue(1, updated_at=_NEW_UPDATED_AT)
+            _issue(1, blocked_by_open=1, updated_at=_NEW_UPDATED_AT)
+        ]
+        # A full refresh re-lists every open blocked issue; same refs as cached.
+        mock_cache_issue_manager.list_dependencies.return_value = [
+            DependencyRef("owner/repo", 90, "open")
         ]
 
         saved = _run(
             tmp_path / "cache.json",
             mock_cache_issue_manager,
-            _seed({"1": _issue(1, links=True)}),
+            _seed({"1": _issue(1, blocked_by_open=1, links=True)}),
             force_refresh=True,
         )
 

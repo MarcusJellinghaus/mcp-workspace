@@ -326,7 +326,7 @@ class TestMergeIntoCacheFile:
         "last_checked": "2026-01-01T10:00:00Z",
         "last_full_refresh": "2026-01-01T09:00:00Z",
         "updates_covered_through": "2026-01-01T09:30:00Z",
-        "version": 2,
+        "version": 3,
     }
 
     def _write_on_disk(self, path: Path) -> None:

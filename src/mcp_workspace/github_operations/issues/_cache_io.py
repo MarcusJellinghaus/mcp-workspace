@@ -149,7 +149,7 @@ def _log_cache_metrics(action: str, repo_name: str, **kwargs: Any) -> None:
     """Log detailed cache performance metrics at DEBUG level.
 
     Args:
-        action: Cache action ('hit', 'miss', 'refresh', 'save')
+        action: Cache action ('hit', 'miss', 'refresh', 'save', 'links')
         repo_name: Repository name for logging context
         **kwargs: Additional metrics (age_minutes, issue_count, reason, etc.)
     """
@@ -171,6 +171,9 @@ def _log_cache_metrics(action: str, repo_name: str, **kwargs: Any) -> None:
     elif action == "save":
         total_issues = kwargs.get("total_issues", 0)
         logger.debug(f"Cache save for {repo_name}: total_issues={total_issues}")
+    elif action == "links":
+        calls = kwargs.get("calls", 0)
+        logger.debug(f"Cache links for {repo_name}: calls={calls}")
 
 
 def _get_cache_file_path(repo_identifier: RepoIdentifier) -> Path:

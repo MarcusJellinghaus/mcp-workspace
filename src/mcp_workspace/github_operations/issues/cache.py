@@ -33,7 +33,7 @@ from ._cache_io import (
     merge_into_cache_file,
 )
 from .cache_dependencies import reread_blocked_issues, reread_newly_blocked_issues
-from .cache_links import carry_over_links
+from .cache_links import carry_over_links, update_cache_links
 from .types import IssueData
 
 if TYPE_CHECKING:
@@ -44,9 +44,10 @@ logger = logging.getLogger(__name__)
 # Cache-schema version written on every save. A stored version that is lower,
 # missing or not an int gets one full refresh (get_all_cached_issues clears the
 # parsed last_full_refresh), so every entry gains the current IssueData keys.
-# Old installs still writing version 1 to the same cache file trigger another
-# full refresh each time, until all of them are updated.
-CACHE_SCHEMA_VERSION: int = 2
+# Version 3 adds the link fields (blocked_by, sub_issues, parent and counts).
+# Old installs still writing version 2 to the same cache file force a full
+# refresh, with link calls, on every poll, so hub and agents update together.
+CACHE_SCHEMA_VERSION: int = 3
 
 
 def _log_stale_cache_entries(
@@ -609,6 +610,13 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
             reread_newly_blocked_issues(
                 issue_manager, repo_identifier, cache_data, skip, now
             )
+
+        # Step 5b3: Link lists. Runs on full and incremental refresh and never
+        # changes cached_at. A full refresh re-lists every open issue with a
+        # non-zero count, which catches a link swapped for another.
+        update_cache_links(
+            issue_manager, repo_identifier, cache_data, force=was_full_refresh
+        )
 
         # Step 5c: Stamp the cached_at sidecar for every issue in fresh_dict. On
         # full refresh cached_at was reset to {} in _fetch_and_merge_issues, so

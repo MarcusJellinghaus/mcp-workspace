@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — issue cache links (#450)
+
+- `get_all_cached_issues` entries carry `blocked_by` refs, `sub_issues` refs, `parent`, and the payload counts `sub_issues_total` / `sub_issues_completed`. Epic progress is counted from the states of the `sub_issues` refs.
+- Cache schema v3: the first poll after the update does a full refresh, with link calls. An install still writing v2 to the same cache file forces a full refresh on every poll, so update mcp-workspace on the hub machine (mcp-coder tool env) and on the Jenkins agents together.
+
 ## Next minor release — github_issue_view shows the issue's PRs (#440)
 
 - `github_issue_view` always adds lines after the header (`State:`, untrusted summary, `Linked branches:`): one per PR, `PR: #N open|open (draft)|merged|closed → <base>` (`owner/repo#N` for other repositories), then for a closed issue `Closed: completed by PR #N` / `completed by commit <sha7>` (`owner/repo#N`, `owner/repo@<sha7>` for other repositories) / `completed` / `not planned` / `duplicate` (bare `Closed` for old issues without a reason). Costs one extra GraphQL request.
