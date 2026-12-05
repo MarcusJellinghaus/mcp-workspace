@@ -69,6 +69,8 @@ Run in this order; the first that matches wins:
 
 For each re-read key: the entry's `parent` and its `prev_parents` value (when different) mark their parent for a sub-issue re-list if the parent is in the same repo and cached. Rule 1 skips closed parents. A re-list never changes `cached_at`.
 
+The duplicate-protection return and the stale-cache fallback skip the link step. They write the step-2 entries with the cached `parent` kept (`cache_links.keep_cached_parents`), so the next poll still sees the change against `prev_parents`.
+
 `refresh_issue_in_cache` does the same for its one issue: it compares the cached `parent` with the new one and, when they differ, re-lists the old parent too. Otherwise its write of the new `parent` would hide the change from the next poll's `prev_parents`.
 
 ## Decisions taken in planning

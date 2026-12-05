@@ -21,6 +21,10 @@ def _parents_to_relist(cache_data: CacheData, repo_full_name: str, reread_keys: 
 def update_cache_links(manager: "IssueManager", repo_identifier: RepoIdentifier,
                        cache_data: CacheData, reread_keys: set[str],
                        prev_parents: Mapping[str, IssueParentData | None], *, force: bool) -> int: ...
+
+def keep_cached_parents(entries: Mapping[str, IssueData],
+                        prev_parents: Mapping[str, IssueParentData | None]) -> dict[str, IssueData]:
+    """Return entries with each previously cached key's parent reset to its cached value; never mutates."""
 ```
 
 `cache._put_back_session_issues(...) -> set[str]`: the keys it re-fetched and stored. It previously returned `None`.
@@ -34,6 +38,8 @@ def update_cache_links(manager: "IssueManager", repo_identifier: RepoIdentifier,
   - capture `put_back_keys` from `_put_back_session_issues` (empty set when not called);
   - capture `blocked_keys` and `newly_blocked_keys` from `reread_blocked_issues` and `reread_newly_blocked_issues` (empty sets on full refresh);
   - pass `reread_keys = set(fresh_dict) | fetched_keys | put_back_keys | blocked_keys | newly_blocked_keys`.
+  - The two save paths that skip the link step, the duplicate-protection return and the stale-cache fallback, write the step-2 entries via `merge_into_cache_file(path, keep_cached_parents({k: cache_data["issues"][k] for k in fetched_keys}, prev_parents), stamps)`. A key in `prev_parents` gets its cached `parent` back (`None` included). A key not cached before keeps the fetched `parent`. The in-memory `cache_data` and the returned list keep the fetched `parent`. Comment: the link step didn't run, so the file keeps the old `parent`. The next poll that re-reads the child then still sees the change against `prev_parents` and re-lists the old and the new parent.
+- `keep_cached_parents` lives in `cache_links.py` (keeps `cache.py` small) and builds new dicts (`{**entry, "parent": prev}`). It never writes into an entry.
 - Re-lists never touch `cached_at` (`apply_link` never stamps).
 
 ## ALGORITHM
@@ -68,6 +74,12 @@ Same helpers as `test_cache_links.py`. The `Mock` manager's `list_sub_issue_refs
   - a closed parent → no call.
 - **Re-read keys:** a child re-read by `reread_blocked_issues`, and one re-read by `reread_newly_blocked_issues`, each trigger their parent. On a full refresh with `additional_issues`, a child put back by `_put_back_session_issues` triggers its parent.
 - **Re-parenting of an additional issue:** an `additional_issues` child refetched in step 2 with a new parent → the old parent is re-listed too (proves `prev_parents` is taken before step 2).
+- **Re-parenting on a path that skips the link step:**
+  - Seed: child #2 cached with parent #1, both parents #1 and #3 open and cached, #1's `sub_issues` holding #2, and a recent `last_checked`.
+  - Poll A, duplicate-protected: pass #2 as an additional issue with a stale `cached_at`, re-fetched with parent #3. `list_sub_issue_refs` is not called, and the saved file still has #2's `parent` == #1.
+  - Poll B, an incremental poll past the window: #2 is in the incremental list (parent #3), and `list_sub_issue_refs` returns `[]` for #1 and `[#2]` for #3. Both #1 and #3 are re-listed, #1's `sub_issues` no longer holds #2, #3's holds it, and #2's saved `parent` is #3.
+  - Unit tests for `keep_cached_parents`: a cached key gets its old `parent` (also `None`), an uncached key keeps the fetched one, and the input dicts are not mutated.
+  - The stale-fallback path: step 4 raises a non-rate-limit error after step 2 re-fetched #2 with a new parent, and the saved file keeps #2's cached `parent`.
 - **Independence:** blocked-by listing fails and sub-issue listing succeeds on the same issue → `sub_issues_listed` updated and `blocked_by_listed` unchanged. Also the reverse.
 - **No mutation:** call `update_cache_links` directly with `snapshot = dict(cache_data["issues"])` and `before = copy.deepcopy(snapshot)` taken first (entries to list, clear and trigger). Afterwards `snapshot == before`, and the re-listed keys hold new dict objects (`is not`).
 
