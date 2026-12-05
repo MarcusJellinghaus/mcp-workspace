@@ -10,6 +10,8 @@
 - `src/mcp_workspace/github_operations/issues/cache.py`
 - `src/mcp_workspace/github_operations/issues/types.py` (pending re-list marker)
 - New `tests/github_operations/issues/test_cache_links_sub_issues.py`
+- New `tests/github_operations/issues/test_cache_links_sub_issues_relist.py` (re-parenting, pending re-list, direct `update_cache_links`)
+- New `tests/github_operations/issues/_sub_issue_cache_helpers.py` (helpers shared by both)
 
 ## WHAT
 

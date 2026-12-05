@@ -95,6 +95,8 @@ Created:
 - `tests/github_operations/issues/test_cache_carry_over.py`
 - `tests/github_operations/issues/test_cache_links.py`
 - `tests/github_operations/issues/test_cache_links_sub_issues.py`
+- `tests/github_operations/issues/test_cache_links_sub_issues_relist.py`
+- `tests/github_operations/issues/_sub_issue_cache_helpers.py`
 - `tests/github_operations/issues/test_cache_refresh_issue.py`
 - `tests/github_operations/test_github_issue_links_integration.py`
 

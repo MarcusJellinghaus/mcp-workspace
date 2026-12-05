@@ -12,7 +12,6 @@
 
 # GitHub operations test files - comprehensive test coverage for GitHub API integration
 tests/github_operations/test_base_manager.py
-tests/github_operations/test_github_utils.py
 tests/github_operations/test_verification.py
 tests/github_operations/test_pr_feedback_mixin.py
 
