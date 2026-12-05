@@ -23,3 +23,20 @@ tasks
 **Changes**:
 
 applied
+
+## Round 2 — 2026-12-05
+
+**Findings**:
+
+pr_info/steps/step_7.md:33 — medium — Two save paths in `get_all_cached_issues` skip the link step: the duplicate-protection return and the stale-cache fallback. Both still write the issues re-fetched in step 2 through `merge_into_cache_file`, including their new `parent`. On the next poll, `prev_parents` already holds that new parent, so the change is missed. If a child was re-parented or unlinked, its old parent keeps a stale child ref until the next full refresh. This is the gap round 1 fixed for `refresh_issue_in_cache` (step 8), and it breaks the requirement that "a changed `parent` re-lists both the old and the new parent". Fix: either run the parent re-list for `fetched_keys` before `merge_into_cache_file` on these two paths, or keep the cached `parent` when the link step doesn't run. Add a test for the duplicate-protection path.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_7.md (around line 33), fix the two `get_all_cached_issues` save paths that skip the link step: the duplicate-protection return and the stale-cache fallback. On both paths, keep each issue's cached `parent` value when writing through `merge_into_cache_file` instead of the newly fetched one. The next poll then still finds the parent change in `prev_parents` and re-lists both the old and the new parent. Add a planned test: a child is re-parented, the next poll takes the duplicate-protection path, and the following poll re-lists the old parent and drops its stale child ref.
+
+**Changes**:
+
+applied
+applied
