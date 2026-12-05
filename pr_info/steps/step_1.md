@@ -45,8 +45,10 @@ record_rate_limit(host, headers):
     resource = h.get("x-ratelimit-resource"); if not resource: return
     limit, remaining, reset = int(float(h[...])) for limit/remaining/reset   # KeyError/ValueError -> caught
     used = int(float(h["x-ratelimit-used"])) if present else limit - remaining
-    new = RateLimitStatus(limit, remaining, used, datetime.fromtimestamp(reset, UTC), _now())
-    with _lock: _records[(host, str(resource))] = _merge(_records.get(key), new)
+    reset_at = datetime.fromtimestamp(reset, UTC)
+    with _lock:   # _now() inside the lock: observed_at never goes backwards across threads
+      new = RateLimitStatus(limit, remaining, used, reset_at, _now())
+      _records[(host, str(resource))] = _merge(_records.get(key), new)
   except Exception: logger.debug("Ignoring malformed rate-limit headers", exc_info=True)
 
 _merge(old, new):

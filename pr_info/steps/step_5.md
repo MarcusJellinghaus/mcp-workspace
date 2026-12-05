@@ -27,7 +27,7 @@ class PRFeedback(TypedDict):
     approvals: NotRequired[list[ApprovalData]]
 
 # _pr_feedback_sources.py
-def _parse_approvals(pr_data: dict[str, Any]) -> list[ApprovalData]: ...
+def _parse_approvals(pr_data: dict[str, Any]) -> list[ApprovalData] | None: ...
 def fetch_review_data(manager, pr_number) -> tuple[
     list[ReviewThreadData], int, list[ChangesRequestedData],
     list[ApprovalData] | None, GithubException | None]: ...
@@ -35,7 +35,7 @@ def fetch_review_data(manager, pr_number) -> tuple[
 
 ## HOW
 - `pr_types.py`: import `NotRequired` from `typing`. `PRFeedback` docstring: `approvals` is absent when the review data could not be read, and in cache entries written before the field existed; read it with `.get("approvals")` — `None` means unknown, not "not approved". Only latest opinionated reviews (one per reviewer), page 1.
-- `_pr_feedback_sources.py`: add `ApprovalData` to the `TYPE_CHECKING` import. `_parse_approvals` mirrors `_parse_changes_requested` (same node loop, `_author_login`, `_parse_submitted_at`, `normalize_author_association`), keeping `state == "APPROVED"`, no `body`. In `fetch_review_data`: early return becomes `([], 0, [], None, error)`; after `changes_requested = _parse_changes_requested(pr_data)` add `approvals = _parse_approvals(pr_data)`; final return `(unresolved_threads, resolved_count, changes_requested, approvals, error)`. Update the docstring (5-tuple, `None` = unknown).
+- `_pr_feedback_sources.py`: add `ApprovalData` to the `TYPE_CHECKING` import. `_parse_approvals` mirrors `_parse_changes_requested` (same node loop, `_author_login`, `_parse_submitted_at`, `normalize_author_association`), keeping `state == "APPROVED"`, no `body`. Unlike `_parse_changes_requested`, it returns `None` (not `[]`) when `latestOpinionatedReviews` is null or missing — e.g. page 1 came back with both data and an error that nulled that field — so `_collect_pr_feedback` leaves the `approvals` key out and the missing key reads as unknown, not "not approved". In `fetch_review_data`: early return becomes `([], 0, [], None, error)`; after `changes_requested = _parse_changes_requested(pr_data)` add `approvals = _parse_approvals(pr_data)`; final return `(unresolved_threads, resolved_count, changes_requested, approvals, error)`. Update the docstring (5-tuple, `None` = unknown).
 - `pr_feedback_mixin._collect_pr_feedback`: see ALGORITHM. No `reviewDecision` anywhere.
 
 ## ALGORITHM
@@ -52,13 +52,13 @@ return feedback
 
 ## DATA
 - Success: `feedback["approvals"] == [{"author": "alice", "submitted_at": "2026-01-02T03:04:05+00:00", "author_association": "MEMBER"}]`.
-- Review data unreadable (exception, or `pullRequest` null): no `"approvals"` key.
+- Review data unreadable (exception, `pullRequest` null, or `latestOpinionatedReviews` null/missing): no `"approvals"` key.
 - `_empty_pr_feedback()`: no `"approvals"` key.
 
 ## Tests (`test_pr_feedback_approvals.py`, unit only — one token cannot approve its own PR)
-- `_parse_approvals`: keeps only `APPROVED` nodes (ignores `CHANGES_REQUESTED`, `COMMENTED`, `None` nodes); bot author → `<slug>[bot]`; null author → `""`; association normalized; `submittedAt` → isoformat, bad value → `None`; missing `latestOpinionatedReviews` → `[]`.
+- `_parse_approvals`: keeps only `APPROVED` nodes (ignores `CHANGES_REQUESTED`, `COMMENTED`, `None` nodes); bot author → `<slug>[bot]`; null author → `""`; association normalized; `submittedAt` → isoformat, bad value → `None`; missing or null `latestOpinionatedReviews` → `None`; present with no `APPROVED` nodes → `[]`.
 - `fetch_review_data` with a mocked requester (build a `PullRequestManager(repo_url="https://github.com/test/repo.git", github_token="dummy-token")` and mock `_repository` and `_github_client._Github__requester.requestJsonAndCheck`, as `TestGetPRFeedback` in `test_pr_feedback_mixin.py` does): approvals come from page 1 only when a second page also carries reviews; null `pullRequest` on page 1 → approvals element is `None`.
-- `get_pr_feedback` / `_collect_pr_feedback`: success → `approvals` present; `fetch_review_data` raising (patch `_pr_feedback_sources.fetch_review_data` with `side_effect`) → key absent; null `pullRequest` → key absent; invalid PR number → key absent.
+- `get_pr_feedback` / `_collect_pr_feedback`: success → `approvals` present; `fetch_review_data` raising (patch `_pr_feedback_sources.fetch_review_data` with `side_effect`) → key absent; null `pullRequest` → key absent; page 1 with data plus an error and `latestOpinionatedReviews: null` → key absent; invalid PR number → key absent.
 
 PR cache (`tests/github_operations/caching/test_pull_requests_results.py`, next to the existing `feedback` slot tests):
 - A `prs.json` `feedback` slot written without `approvals` (use the `_Env` / `_one_run` helpers from `caching/_pr_cache_test_helpers.py`, whose `_feedback()` has no `approvals`) is returned on a cache hit and `.get("approvals")` is `None`.

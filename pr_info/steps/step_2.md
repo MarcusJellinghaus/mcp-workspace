@@ -63,7 +63,9 @@ No new return values. Records land in `rate_limit_status` under `(api_host, reso
 
 `test_client_rate_limit.py` (fake `Requester.__requestRaw` the same way `test_client_traffic_log.py` does; log off by default):
 - Success: a REST call records `core` for `api.github.com` with all fields.
-- GraphQL (`POST /graphql`, `x-ratelimit-resource: graphql`) and search (`GET /search/issues`, `search`) go through the same wrapper and record their own resource; `core` is unchanged.
+- GraphQL and search go through the same wrapper and record their own resource; `core` is unchanged. Drive both through the client, not by calling the faked `__requestRaw` directly, so the test shows PyGithub's own call path reaches the wrapper:
+  - GraphQL: `client.requester.graphql_query(query, variables)` (or `client.requester.requestJsonAndCheck("POST", client.requester.graphql_url, input=...)`, as `fetch_review_data` does); the fake answers `POST …/graphql` with `x-ratelimit-resource: graphql` and a valid JSON body (`'{"data": {}}'`).
+  - Search: iterate `client.search_issues("is:issue")` (e.g. `list(...)`); the fake answers `GET /search/issues…` with `x-ratelimit-resource: search` and a valid JSON body (`'{"total_count": 0, "incomplete_results": false, "items": []}'`).
 - A response without `x-ratelimit-resource` records nothing.
 - Failure: the fake raises `GithubException(403, ..., headers)` → recorded; it raises `RateLimitExceededExceedsMaxWait(403, ..., headers)` → recorded; the exception still propagates.
 - Blob hop: a 302 follow with `cnx is not None` carrying rate-limit headers for a different resource name records nothing for that hop.

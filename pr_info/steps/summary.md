@@ -38,7 +38,7 @@ specification; this file condenses it and records the design decisions taken in 
 
 ### W-6: `PRFeedback.approvals`
 - New `ApprovalData` TypedDict (`author`, `submitted_at`, `author_association`) in `pr_types.py`; `PRFeedback.approvals: NotRequired[list[ApprovalData]]`.
-- New sibling parser `_parse_approvals(pr_data)` in `_pr_feedback_sources.py` (`APPROVED` nodes of `latestOpinionatedReviews`, page 1 only).
+- New sibling parser `_parse_approvals(pr_data)` in `_pr_feedback_sources.py` (`APPROVED` nodes of `latestOpinionatedReviews`, page 1 only); returns `None` (unknown) when `latestOpinionatedReviews` is null or missing, e.g. a partial page-1 reply.
 - `fetch_review_data` returns a 5-tuple `(threads, resolved_count, changes_requested, approvals, error)`; `approvals` is `None` at the early return (`pr_data is None`), which is how "unknown" reaches the caller.
 - `_collect_pr_feedback` adds the `approvals` key only when it is not `None`; the `except` fallback and `_empty_pr_feedback` leave it out.
 - PR cache: no code change and no `PRS_CACHE_VERSION` bump; an entry stored before this change has no `approvals` key, and callers read it with `.get("approvals")` → `None` (unknown).
