@@ -20,6 +20,7 @@ from ..base_manager import IssueIdentityMismatchError, repo_full_name_from_api_u
 from ..caching.errors import to_rate_limit_error
 from ..search import SearchSpec, search_issues_advanced
 from ._cache_io import CacheData
+from .cache_links import carry_over_links
 
 if TYPE_CHECKING:
     from .manager import IssueManager
@@ -80,7 +81,7 @@ def _reread_keys(
                 f"Re-read of issue #{key} returned no issue, using cached version"
             )
             continue
-        issues[key] = issue
+        issues[key] = carry_over_links(issue, issues.get(key))
         cached_at[key] = now_str
         stored.add(key)
     return stored

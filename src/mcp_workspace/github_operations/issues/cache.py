@@ -33,6 +33,7 @@ from ._cache_io import (
     merge_into_cache_file,
 )
 from .cache_dependencies import reread_blocked_issues, reread_newly_blocked_issues
+from .cache_links import carry_over_links
 from .types import IssueData
 
 if TYPE_CHECKING:
@@ -173,7 +174,9 @@ def _fetch_additional_issues(  # pylint: disable=too-many-arguments,too-many-pos
                 logger.debug(f"Refreshed issue #{issue_num} in cache for {repo_name}")
             else:
                 logger.debug(f"Fetched additional issue #{issue_num} for {repo_name}")
-            cache_data["issues"][issue_key] = issue
+            cache_data["issues"][issue_key] = carry_over_links(
+                issue, cache_data["issues"].get(issue_key)
+            )
             cached_at[issue_key] = now_str
             fetched.add(issue_key)
 
@@ -231,7 +234,9 @@ def _put_back_session_issues(  # pylint: disable=too-many-arguments,too-many-pos
                 if issue["number"] == 0:
                     logger.info(f"Issue #{issue_num}: no longer exists in repository")
                     continue
-                cache_data["issues"][issue_key] = issue
+                cache_data["issues"][issue_key] = carry_over_links(
+                    issue, issues_snapshot[issue_key]
+                )
                 cached_at[issue_key] = now_str
                 continue
         cache_data["issues"][issue_key] = issues_snapshot[issue_key]
@@ -569,9 +574,13 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
             updates_covered_through,
         )
 
-        # Step 5: Update cache with fresh data
+        # Step 5: Update cache with fresh data. The previous entry comes from
+        # the snapshot: a full refresh has already cleared cache_data["issues"].
         fresh_dict = {str(issue["number"]): issue for issue in fresh_issues}
-        cache_data["issues"].update(fresh_dict)
+        for issue_key, issue in fresh_dict.items():
+            cache_data["issues"][issue_key] = carry_over_links(
+                issue, issues_snapshot.get(issue_key)
+            )
 
         # Step 5b: Put back session issues the full refresh cleared (closed
         # session issues are never in the state=open list), dropping deleted or
