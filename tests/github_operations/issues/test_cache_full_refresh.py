@@ -471,11 +471,11 @@ class TestCacheSchemaVersion:
         saved: dict[str, Any] = json.loads(cache_file.read_text(encoding="utf-8"))
         return manager._list_issues_no_error_handling, saved
 
-    def test_schema_version_is_2(self) -> None:
-        """Version 2 marks caches whose entries carry the dependency counts."""
-        assert CACHE_SCHEMA_VERSION == 2
+    def test_schema_version_is_3(self) -> None:
+        """Version 3 marks caches whose entries carry the link fields."""
+        assert CACHE_SCHEMA_VERSION == 3
 
-    @pytest.mark.parametrize("version", [1, _MISSING, None, "2", True])
+    @pytest.mark.parametrize("version", [1, 2, _MISSING, None, "3", True])
     def test_outdated_version_forces_full_refresh(
         self, tmp_path: Path, mock_cache_issue_manager: Mock, version: Any
     ) -> None:

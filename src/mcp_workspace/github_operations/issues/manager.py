@@ -12,17 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from github.Issue import Issue
-from github.PaginatedList import PaginatedList
 from github.Repository import Repository
 from mcp_coder_utils.log_utils import log_function_call
 
 from mcp_workspace import config
 
-from ..base_manager import (
-    BaseGitHubManager,
-    _handle_github_errors,
-    repo_full_name_from_api_url,
-)
+from ..base_manager import BaseGitHubManager, _handle_github_errors
 from ..trust import normalize_author_association
 from . import body_trust
 from .base import (
@@ -36,6 +31,7 @@ from .body_trust import BodyTrustResult
 from .comments_mixin import CommentsMixin
 from .dependencies_mixin import DependenciesMixin
 from .events_mixin import EventsMixin
+from .issue_reads_mixin import IssueReadsMixin, _issue_refs
 from .labels_mixin import LabelsMixin
 from .sub_issues_mixin import SubIssuesMixin
 from .types import (
@@ -111,6 +107,7 @@ class IssueManager(
     EventsMixin,
     SubIssuesMixin,
     DependenciesMixin,
+    IssueReadsMixin,
     BaseGitHubManager,
 ):
     """Manages GitHub issue operations using the GitHub API.
@@ -418,17 +415,7 @@ class IssueManager(
                 f"Dependency kind must be 'blocked_by' or 'blocking', got {kind!r}"
             )
         url = f"/repos/{repo_full_name}/issues/{number}/dependencies/{kind}"
-        items = PaginatedList(
-            Issue, self._github_client.requester, url, {"per_page": 50}
-        )
-        return [
-            DependencyRef(
-                repo_full_name_from_api_url(item.repository_url),
-                item.number,
-                item.state,
-            )
-            for item in items
-        ]
+        return _issue_refs(self, url, 50)
 
     @log_function_call
     @_handle_github_errors(default_return=create_empty_issue_data())

@@ -518,6 +518,39 @@ class TestCacheBookkeeping:
 
     @patch("mcp_workspace.github_operations.issues.cache._get_cache_file_path")
     @patch("mcp_workspace.github_operations.issues.cache.now_utc")
+    def test_version_2_file_gets_one_full_refresh(
+        self,
+        mock_now: Mock,
+        mock_path: Mock,
+        tmp_path: Path,
+        mock_cache_issue_manager: Mock,
+    ) -> None:
+        """A v2 file without link fields loads, refreshes fully, saves as v3."""
+        mock_now.return_value = self.NOW
+        cache_file = tmp_path / "test.json"
+        mock_path.return_value = cache_file
+        seed = self._incremental_seed()
+        seed["version"] = 2
+        fresh: dict[str, Any] = {
+            **_make_cursor_issue(1, "2025-12-31T09:00:00Z"),
+            "blocked_by_open": 1,
+            "blocked_by_total": 1,
+        }
+        mock_cache_issue_manager._list_issues_no_error_handling.return_value = [fresh]
+        mock_cache_issue_manager.list_dependencies.return_value = []
+
+        saved = self._run(mock_cache_issue_manager, cache_file, seed)
+
+        mock_cache_issue_manager._list_issues_no_error_handling.assert_called_once_with(
+            state="open", include_pull_requests=False
+        )
+        assert saved["version"] == 3
+        assert saved["last_full_refresh"] == self.NOW_STR
+        assert saved["issues"]["1"]["blocked_by"] == []
+        assert saved["issues"]["1"]["blocked_by_listed"] == {"open": 1, "total": 1}
+
+    @patch("mcp_workspace.github_operations.issues.cache._get_cache_file_path")
+    @patch("mcp_workspace.github_operations.issues.cache.now_utc")
     def test_cached_at_stamped_for_merged_issues(
         self,
         mock_now: Mock,

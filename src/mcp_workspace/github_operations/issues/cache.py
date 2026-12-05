@@ -10,6 +10,7 @@ lives in ``cache_dependencies``.
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -30,9 +31,11 @@ from ._cache_io import (
     _load_cache_file,
     _log_cache_metrics,
     _save_cache_file,
+    merge_into_cache_file,
 )
 from .cache_dependencies import reread_blocked_issues, reread_newly_blocked_issues
-from .types import IssueData
+from .cache_links import carry_over_links, keep_cached_parents, update_cache_links
+from .types import IssueData, IssueParentData
 
 if TYPE_CHECKING:
     from .manager import IssueManager
@@ -42,9 +45,10 @@ logger = logging.getLogger(__name__)
 # Cache-schema version written on every save. A stored version that is lower,
 # missing or not an int gets one full refresh (get_all_cached_issues clears the
 # parsed last_full_refresh), so every entry gains the current IssueData keys.
-# Old installs still writing version 1 to the same cache file trigger another
-# full refresh each time, until all of them are updated.
-CACHE_SCHEMA_VERSION: int = 2
+# Version 3 adds the link fields (blocked_by, sub_issues, parent and counts).
+# Old installs still writing version 2 to the same cache file force a full
+# refresh, with link calls, on every poll, so hub and agents update together.
+CACHE_SCHEMA_VERSION: int = 3
 
 
 def _log_stale_cache_entries(
@@ -172,39 +176,13 @@ def _fetch_additional_issues(  # pylint: disable=too-many-arguments,too-many-pos
                 logger.debug(f"Refreshed issue #{issue_num} in cache for {repo_name}")
             else:
                 logger.debug(f"Fetched additional issue #{issue_num} for {repo_name}")
-            cache_data["issues"][issue_key] = issue
+            cache_data["issues"][issue_key] = carry_over_links(
+                issue, cache_data["issues"].get(issue_key)
+            )
             cached_at[issue_key] = now_str
             fetched.add(issue_key)
 
     return fetched
-
-
-def _save_fetched_issues(
-    repo_identifier: RepoIdentifier, cache_data: CacheData, fetched_keys: set[str]
-) -> None:
-    """Persist individually fetched issues on paths that skip the main save.
-
-    Reloads the cache file first (another process may have refreshed it) and
-    merges only the fetched entries and their ``cached_at`` stamps. Never
-    touches ``last_checked``, ``updates_covered_through`` or
-    ``last_full_refresh``: bumping ``last_checked`` would extend the duplicate
-    protection window forever. ``version`` is left as loaded.
-
-    Args:
-        repo_identifier: Repository identifier with owner and repo name
-        cache_data: In-memory cache data holding the fetched entries
-        fetched_keys: Issue keys returned by ``_fetch_additional_issues``
-    """
-    if not fetched_keys:
-        return
-    cache_file_path = _get_cache_file_path(repo_identifier)
-    on_disk = _load_cache_file(cache_file_path)
-    on_disk_cached_at = on_disk.setdefault("cached_at", {})
-    cached_at = cache_data.get("cached_at", {})
-    for key in fetched_keys:
-        on_disk["issues"][key] = cache_data["issues"][key]
-        on_disk_cached_at[key] = cached_at[key]
-    _save_cache_file(cache_file_path, on_disk)
 
 
 def _put_back_session_issues(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -216,7 +194,7 @@ def _put_back_session_issues(  # pylint: disable=too-many-arguments,too-many-pos
     cached_at_snapshot: dict[str, str],
     fetched_keys: set[str],
     now: datetime,
-) -> None:
+) -> set[str]:
     """Put back cached session issues a full refresh cleared, if they still exist.
 
     Session issues missing from the ``state=open`` list are closed, deleted or
@@ -235,7 +213,11 @@ def _put_back_session_issues(  # pylint: disable=too-many-arguments,too-many-pos
         cached_at_snapshot: ``cached_at`` stamps from before the full refresh
         fetched_keys: Keys fetched individually in step 2 of this call
         now: Current UTC timestamp
+
+    Returns:
+        The keys re-fetched and stored by this call.
     """
+    stored: set[str] = set()
     now_str = format_for_cache(now)
     cached_at = cache_data.setdefault("cached_at", {})
     for issue_num in additional_issue_numbers:
@@ -258,12 +240,16 @@ def _put_back_session_issues(  # pylint: disable=too-many-arguments,too-many-pos
                 if issue["number"] == 0:
                     logger.info(f"Issue #{issue_num}: no longer exists in repository")
                     continue
-                cache_data["issues"][issue_key] = issue
+                cache_data["issues"][issue_key] = carry_over_links(
+                    issue, issues_snapshot[issue_key]
+                )
                 cached_at[issue_key] = now_str
+                stored.add(issue_key)
                 continue
         cache_data["issues"][issue_key] = issues_snapshot[issue_key]
         if issue_key in cached_at_snapshot:
             cached_at[issue_key] = cached_at_snapshot[issue_key]
+    return stored
 
 
 def _is_full_refresh_due(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -416,6 +402,34 @@ def _fetch_and_merge_issues(  # pylint: disable=too-many-arguments,too-many-posi
     return fresh_issues, is_full_refresh, new_cursor
 
 
+def _save_fetched_keeping_parents(
+    repo_identifier: RepoIdentifier,
+    cache_data: CacheData,
+    fetched_keys: set[str],
+    prev_parents: Mapping[str, IssueParentData | None],
+) -> None:
+    """Write the step-2 entries for a save that skips the link step.
+
+    The link step didn't run, so the file keeps each cached entry's old
+    ``parent``; the next poll that re-reads the child still sees the change
+    against ``prev_parents`` and re-lists the old and the new parent.
+    ``cache_data`` itself keeps the fetched ``parent``.
+
+    Args:
+        repo_identifier: The cached repository
+        cache_data: Cache data holding the fetched entries and stamps
+        fetched_keys: Keys fetched individually in step 2
+        prev_parents: Each key's ``parent`` as cached before this call
+    """
+    merge_into_cache_file(
+        _get_cache_file_path(repo_identifier),
+        keep_cached_parents(
+            {k: cache_data["issues"][k] for k in fetched_keys}, prev_parents
+        ),
+        {k: cache_data["cached_at"][k] for k in fetched_keys},
+    )
+
+
 def get_all_cached_issues(  # pylint: disable=too-many-locals
     repo_identifier: RepoIdentifier,
     issue_manager: "IssueManager",
@@ -462,6 +476,9 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
     # Step 1: Load cache
     cache_data = _load_cache_file(_get_cache_file_path(repo_identifier))
     repo_name = repo_identifier.repo_name
+    # Taken before step 2 overwrites fetched entries; issues_snapshot is too
+    # late for them. A changed parent re-lists the old parent too.
+    prev_parents = {k: v.get("parent") for k, v in cache_data["issues"].items()}
 
     # Log cache metrics
     _log_cache_metrics(
@@ -570,7 +587,9 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
             reason=f"duplicate_protection_{age_seconds}s",
         )
         logger.debug(f"Skipping {repo_name} - checked {age_seconds}s ago")
-        _save_fetched_issues(repo_identifier, cache_data, fetched_keys)
+        _save_fetched_keeping_parents(
+            repo_identifier, cache_data, fetched_keys, prev_parents
+        )
         return list(cache_data["issues"].values())
 
     # Save snapshots BEFORE fetch (in case full refresh clears cache_data["issues"]
@@ -592,17 +611,22 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
             updates_covered_through,
         )
 
-        # Step 5: Update cache with fresh data
+        # Step 5: Update cache with fresh data. The previous entry comes from
+        # the snapshot: a full refresh has already cleared cache_data["issues"].
         fresh_dict = {str(issue["number"]): issue for issue in fresh_issues}
-        cache_data["issues"].update(fresh_dict)
+        for issue_key, issue in fresh_dict.items():
+            cache_data["issues"][issue_key] = carry_over_links(
+                issue, issues_snapshot.get(issue_key)
+            )
 
         # Step 5b: Put back session issues the full refresh cleared (closed
         # session issues are never in the state=open list), dropping deleted or
         # transferred ones. Issues in fresh_dict keep the fresh version.
         # Note: additional issues are fetched by number, bypassing `since`, so
         # they must never feed the data cursor (new_cursor already excludes them).
+        put_back_keys: set[str] = set()
         if was_full_refresh and additional_issues:
-            _put_back_session_issues(
+            put_back_keys = _put_back_session_issues(
                 issue_manager,
                 additional_issues,
                 cache_data,
@@ -617,12 +641,35 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
         # the is:blocked search reports as newly blocked; dependency changes
         # don't move updated_at, so the incremental list misses them. One skip
         # set keeps any issue from being read twice in this call.
+        blocked_keys: set[str] = set()
+        newly_blocked_keys: set[str] = set()
         if not was_full_refresh:
             skip = set(fresh_dict) | fetched_keys
-            skip |= reread_blocked_issues(issue_manager, cache_data, skip, now)
-            reread_newly_blocked_issues(
+            blocked_keys = reread_blocked_issues(issue_manager, cache_data, skip, now)
+            skip |= blocked_keys
+            newly_blocked_keys = reread_newly_blocked_issues(
                 issue_manager, repo_identifier, cache_data, skip, now
             )
+
+        # Step 5b3: Link lists. Runs on full and incremental refresh and never
+        # changes cached_at. A full refresh re-lists every open issue with a
+        # non-zero count, which catches a link swapped for another. Every
+        # issue read in this call triggers a sub-issue re-list of its parent.
+        reread_keys = (
+            set(fresh_dict)
+            | fetched_keys
+            | put_back_keys
+            | blocked_keys
+            | newly_blocked_keys
+        )
+        update_cache_links(
+            issue_manager,
+            repo_identifier,
+            cache_data,
+            reread_keys,
+            prev_parents,
+            force=was_full_refresh,
+        )
 
         # Step 5c: Stamp the cached_at sidecar for every issue in fresh_dict. On
         # full refresh cached_at was reset to {} in _fetch_and_merge_issues, so
@@ -653,7 +700,9 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
         logger.warning("API fetch failed for %s, returning stale cache", repo_name)
         cache_data["issues"] = issues_snapshot
         cache_data["cached_at"] = cached_at_snapshot
-        _save_fetched_issues(repo_identifier, cache_data, fetched_keys)
+        _save_fetched_keeping_parents(
+            repo_identifier, cache_data, fetched_keys, prev_parents
+        )
         return list(cache_data["issues"].values())
 
     # Step 7: Return ALL cached issues (unfiltered)

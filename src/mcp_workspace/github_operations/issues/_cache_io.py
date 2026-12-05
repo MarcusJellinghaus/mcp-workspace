@@ -9,6 +9,7 @@ Generic JSON load/save and paths live in ``caching._store``.
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
@@ -27,6 +28,7 @@ __all__ = [
     "_log_cache_metrics",
     "_save_cache_file",
     "get_issue_cache_last_checked",
+    "merge_into_cache_file",
 ]
 
 logger = logging.getLogger(__name__)
@@ -105,11 +107,49 @@ def _load_cache_file(cache_file_path: Path) -> CacheData:
     }
 
 
+def merge_into_cache_file(
+    cache_file_path: Path,
+    issues: Mapping[str, IssueData | None],
+    cached_at: Mapping[str, str],
+) -> bool:
+    """Reload the cache file, merge entries and stamps, save.
+
+    The single write point for partial cache updates (MW2 adds its lock here).
+    Reloads first because another process may have rewritten the file since it
+    was read. Never touches ``last_checked``, ``updates_covered_through``,
+    ``last_full_refresh`` or ``version``: bumping ``last_checked`` would extend
+    the duplicate protection window forever.
+
+    Args:
+        cache_file_path: Path to the cache file
+        issues: Entries to write, keyed by issue number as string. ``None``
+            drops the entry and its ``cached_at`` stamp.
+        cached_at: Stamps to write. An entry given without a stamp keeps the
+            stamp already on disk.
+
+    Returns:
+        The result of ``_save_cache_file``; False when both mappings are empty
+        (no file I/O at all).
+    """
+    if not issues and not cached_at:
+        return False
+    on_disk = _load_cache_file(cache_file_path)
+    stamps = on_disk.setdefault("cached_at", {})
+    for key, issue in issues.items():
+        if issue is None:
+            on_disk["issues"].pop(key, None)
+            stamps.pop(key, None)
+        else:
+            on_disk["issues"][key] = issue
+    stamps.update(cached_at)
+    return _save_cache_file(cache_file_path, on_disk)
+
+
 def _log_cache_metrics(action: str, repo_name: str, **kwargs: Any) -> None:
     """Log detailed cache performance metrics at DEBUG level.
 
     Args:
-        action: Cache action ('hit', 'miss', 'refresh', 'save')
+        action: Cache action ('hit', 'miss', 'refresh', 'save', 'links')
         repo_name: Repository name for logging context
         **kwargs: Additional metrics (age_minutes, issue_count, reason, etc.)
     """
@@ -131,6 +171,9 @@ def _log_cache_metrics(action: str, repo_name: str, **kwargs: Any) -> None:
     elif action == "save":
         total_issues = kwargs.get("total_issues", 0)
         logger.debug(f"Cache save for {repo_name}: total_issues={total_issues}")
+    elif action == "links":
+        calls = kwargs.get("calls", 0)
+        logger.debug(f"Cache links for {repo_name}: calls={calls}")
 
 
 def _get_cache_file_path(repo_identifier: RepoIdentifier) -> Path:
