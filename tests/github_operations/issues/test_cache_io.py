@@ -22,6 +22,7 @@ from mcp_workspace.github_operations.issues._cache_io import (
     _load_cache_file,
     _log_cache_metrics,
     _save_cache_file,
+    merge_into_cache_file,
 )
 from mcp_workspace.github_operations.issues.cache import (
     _log_stale_cache_entries,
@@ -298,6 +299,134 @@ class TestSaveCacheFileAtomicity:
         assert "Cache save error" in caplog.text
         assert list(tmp_path.glob("*.tmp")) == []
         assert not cache_path.exists()
+
+
+def _issue(number: int, title: str = "Test") -> IssueData:
+    """Build a minimal IssueData entry."""
+    return {
+        "number": number,
+        "state": "open",
+        "labels": [],
+        "assignees": [],
+        "user": "testuser",
+        "created_at": "2025-12-31T08:00:00Z",
+        "locked": False,
+        "author_association": "OWNER",
+        "title": title,
+        "body": "",
+        "url": f"http://test.com/{number}",
+        "updated_at": "2025-12-31T08:00:00Z",
+    }
+
+
+class TestMergeIntoCacheFile:
+    """Tests for merge_into_cache_file."""
+
+    _METADATA: dict[str, Any] = {
+        "last_checked": "2026-01-01T10:00:00Z",
+        "last_full_refresh": "2026-01-01T09:00:00Z",
+        "updates_covered_through": "2026-01-01T09:30:00Z",
+        "version": 2,
+    }
+
+    def _write_on_disk(self, path: Path) -> None:
+        """Write a cache file as another process would have left it."""
+        data: dict[str, Any] = {
+            **self._METADATA,
+            "cached_at": {
+                "1": "2026-01-01T08:00:00Z",
+                "2": "2026-01-01T08:00:00Z",
+                "3": "2026-01-01T08:00:00Z",
+            },
+            "issues": {
+                "1": _issue(1, "on disk 1"),
+                "2": _issue(2, "on disk 2"),
+                "3": _issue(3, "on disk 3"),
+            },
+        }
+        path.write_text(json.dumps(data))
+
+    def test_unnamed_entries_and_metadata_survive(self, tmp_path: Path) -> None:
+        """Entries not named survive; metadata is left as on disk."""
+        path = tmp_path / "x.issues.json"
+        self._write_on_disk(path)
+
+        result = merge_into_cache_file(
+            path, {"1": _issue(1, "new 1")}, {"1": "2026-01-02T00:00:00Z"}
+        )
+
+        assert result is True
+        saved = json.loads(path.read_text())
+        for key, value in self._METADATA.items():
+            assert saved[key] == value
+        assert saved["issues"]["2"]["title"] == "on disk 2"
+        assert saved["issues"]["3"]["title"] == "on disk 3"
+        assert saved["cached_at"]["2"] == "2026-01-01T08:00:00Z"
+        assert saved["cached_at"]["3"] == "2026-01-01T08:00:00Z"
+
+    def test_entry_with_stamp_is_written_and_stamped(self, tmp_path: Path) -> None:
+        """An entry given with a stamp replaces the on-disk one and its stamp."""
+        path = tmp_path / "x.issues.json"
+        self._write_on_disk(path)
+
+        merge_into_cache_file(
+            path,
+            {"1": _issue(1, "new 1"), "9": _issue(9, "new 9")},
+            {"1": "2026-01-02T00:00:00Z", "9": "2026-01-02T00:00:00Z"},
+        )
+
+        saved = json.loads(path.read_text())
+        assert saved["issues"]["1"]["title"] == "new 1"
+        assert saved["issues"]["9"]["title"] == "new 9"
+        assert saved["cached_at"]["1"] == "2026-01-02T00:00:00Z"
+        assert saved["cached_at"]["9"] == "2026-01-02T00:00:00Z"
+
+    def test_entry_without_stamp_keeps_on_disk_stamp(self, tmp_path: Path) -> None:
+        """An entry given without a stamp keeps the stamp already on disk."""
+        path = tmp_path / "x.issues.json"
+        self._write_on_disk(path)
+
+        merge_into_cache_file(path, {"2": _issue(2, "new 2")}, {})
+
+        saved = json.loads(path.read_text())
+        assert saved["issues"]["2"]["title"] == "new 2"
+        assert saved["cached_at"]["2"] == "2026-01-01T08:00:00Z"
+
+    def test_none_drops_entry_and_stamp(self, tmp_path: Path) -> None:
+        """None drops the entry and its stamp."""
+        path = tmp_path / "x.issues.json"
+        self._write_on_disk(path)
+
+        merge_into_cache_file(path, {"3": None}, {})
+
+        saved = json.loads(path.read_text())
+        assert "3" not in saved["issues"]
+        assert "3" not in saved["cached_at"]
+        assert set(saved["issues"]) == {"1", "2"}
+
+    def test_empty_mappings_leave_file_unchanged(self, tmp_path: Path) -> None:
+        """Empty mappings write nothing and return False."""
+        path = tmp_path / "x.issues.json"
+        self._write_on_disk(path)
+        before = path.read_text()
+        mtime = path.stat().st_mtime_ns
+
+        with patch(
+            "mcp_workspace.github_operations.issues._cache_io._save_cache_file"
+        ) as mock_save:
+            result = merge_into_cache_file(path, {}, {})
+
+        assert result is False
+        mock_save.assert_not_called()
+        assert path.read_text() == before
+        assert path.stat().st_mtime_ns == mtime
+
+    def test_empty_mappings_do_not_create_missing_file(self, tmp_path: Path) -> None:
+        """A missing file is not created for empty mappings."""
+        path = tmp_path / "missing.issues.json"
+
+        assert merge_into_cache_file(path, {}, {}) is False
+        assert not path.exists()
 
 
 class TestStalenessLogging:

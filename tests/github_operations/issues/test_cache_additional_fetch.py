@@ -285,10 +285,6 @@ class TestSaveFetchedIssuesOnEarlyReturn:
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         """Duplicate protection: uncached issue fetched once, saved, timestamps kept."""
-        snapshots = [
-            self._cache(_PROTECTED_LAST_CHECKED),
-            self._cache(_PROTECTED_LAST_CHECKED),
-        ]
         mock_cache_issue_manager.get_issue.return_value = _issue(123, "closed")
 
         with (
@@ -298,10 +294,14 @@ class TestSaveFetchedIssuesOnEarlyReturn:
             ),
             patch(
                 "mcp_workspace.github_operations.issues.cache._load_cache_file",
-                side_effect=snapshots,
+                return_value=self._cache(_PROTECTED_LAST_CHECKED),
             ),
             patch(
-                "mcp_workspace.github_operations.issues.cache._save_cache_file",
+                "mcp_workspace.github_operations.issues._cache_io._load_cache_file",
+                return_value=self._cache(_PROTECTED_LAST_CHECKED),
+            ),
+            patch(
+                "mcp_workspace.github_operations.issues._cache_io._save_cache_file",
                 return_value=True,
             ) as mock_save,
             patch(
@@ -346,10 +346,14 @@ class TestSaveFetchedIssuesOnEarlyReturn:
             ),
             patch(
                 "mcp_workspace.github_operations.issues.cache._load_cache_file",
-                side_effect=[first, second],
+                return_value=first,
             ),
             patch(
-                "mcp_workspace.github_operations.issues.cache._save_cache_file",
+                "mcp_workspace.github_operations.issues._cache_io._load_cache_file",
+                return_value=second,
+            ),
+            patch(
+                "mcp_workspace.github_operations.issues._cache_io._save_cache_file",
                 return_value=True,
             ) as mock_save,
             patch(
@@ -391,7 +395,7 @@ class TestSaveFetchedIssuesOnEarlyReturn:
                 return_value=cached,
             ),
             patch(
-                "mcp_workspace.github_operations.issues.cache._save_cache_file",
+                "mcp_workspace.github_operations.issues._cache_io._save_cache_file",
                 return_value=True,
             ) as mock_save,
             patch(
