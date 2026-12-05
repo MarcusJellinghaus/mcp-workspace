@@ -57,3 +57,26 @@ tasks
 
 applied
 applied
+
+## Round 4 — 2026-12-05
+
+**Findings**:
+
+Review finished: one high finding. The other gaps I found are low, so I left them out under the round-4 rule.
+
+pr_info/steps/step_8.md:54 — high — `refresh_issue_in_cache` never sets `sub_issues_relist_pending` when a parent re-list fails (non-rate-limit error: `apply_link` returns `cached[pkey]` unchanged) or is skipped by a rate limit (`except GitHubRateLimitError` before the parent loop). For the old parent of a re-parented or unlinked child, nothing retries it: this call has already written the child's new `parent` to the file. The next poll's `prev_parents` therefore matches the new parent and the old parent is not triggered. The old parent's cached payload counts still equal `sub_issues_listed`, so it keeps a stale child ref until the next full refresh. This breaks "a changed `parent` re-lists both the old and the new parent" and "a failed listing is retried at the next poll". Fix: write `{**cached[pkey], "sub_issues_relist_pending": True}` into `updates` for every parent key whose listing failed or was not reached, then add a test (re-parented child, old parent's listing raises `GithubException(500)` → saved old parent has the marker → the next poll lists it).
+
+pr_info/steps/step_7.md:44 — high — This line claims "`refresh_issue_in_cache` (step 8) needs no change". That is only true when the listing succeeds; a failed or skipped parent re-list there must set the pending marker too (the step_8.md:54 finding). Correct the statement so steps 7 and 8 agree.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_8.md (around line 54), make `refresh_issue_in_cache` set the retry marker on parents it fails to list. For every parent key whose triggered listing fails (a non-rate-limit error, where `apply_link` returns `cached[pkey]` unchanged) or is never reached (a `GitHubRateLimitError` before or during the parent loop), write `{**cached[pkey], "sub_issues_relist_pending": True}` into `updates`. Add a planned test: a child is re-parented, the old parent's listing raises `GithubException(500)`, the saved old parent carries the marker, and the next poll lists it and clears the marker.
+- In pr_info/steps/step_7.md (around line 44), correct the claim that `refresh_issue_in_cache` (step 8) needs no change. State that step 8 must also set `sub_issues_relist_pending` when a parent re-list fails or is skipped, so that steps 7 and 8 agree.
+
+**Changes**:
+
+applied
+applied
+applied
