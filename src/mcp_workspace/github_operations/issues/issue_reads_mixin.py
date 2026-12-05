@@ -5,13 +5,21 @@ the issue cache needs. None of them is wrapped in ``_handle_github_errors``:
 errors propagate and the cache decides how a failure is handled.
 """
 
+import functools
+from typing import TYPE_CHECKING
+
 from github.Issue import Issue
 from github.PaginatedList import PaginatedList
 from mcp_coder_utils.log_utils import log_function_call
 
+from mcp_workspace import config
+
 from ..base_manager import BaseGitHubManager, repo_full_name_from_api_url
 from .base import validate_issue_number
-from .types import DependencyRef
+from .types import DependencyRef, IssueData, issue_to_data
+
+if TYPE_CHECKING:
+    from .manager import IssueManager
 
 __all__ = ["IssueReadsMixin"]
 
@@ -72,3 +80,49 @@ class IssueReadsMixin:
         # page size of 100 makes this one request.
         url = f"/repos/{repo_full_name}/issues/{number}/sub_issues"
         return _issue_refs(self, url, 100)
+
+    def _get_issue_no_error_handling(  # type: ignore[misc]  # mixin self-type; decorated siblings hide the same check
+        self: "IssueManager", issue_number: int
+    ) -> IssueData:
+        """Read one issue; raises instead of returning an empty IssueData.
+
+        Not ``get_issue``: its error decorator turns 404, 410, 5xx and network
+        errors alike into an empty IssueData, which the cache cannot tell apart.
+
+        Args:
+            issue_number: Issue number to read.
+
+        Returns:
+            IssueData with the payload fields, ``base_branch`` and
+            ``base_branch_error``.
+
+        Raises:
+            RuntimeError: If the repository cannot be resolved.
+            IssueIdentityMismatchError: If GitHub returns an issue from another
+                repository (the issue was transferred) or with a different number.
+            ValueError: If the number is invalid or names a pull request.
+        """  # noqa: DOC502  # IssueIdentityMismatchError comes from _get_issue_checked
+        # Import cycle: manager imports this mixin. Tests patch
+        # manager._parse_base_branch_fields, so it must be looked up there.
+        # pylint: disable-next=import-outside-toplevel,cyclic-import
+        from .manager import _parse_base_branch_fields
+
+        validate_issue_number(issue_number)
+        repo = self._get_repository()
+        if repo is None:
+            raise RuntimeError("Failed to get repository")
+
+        github_issue = self._get_issue_checked(repo, issue_number)
+        # Read from the raw payload: issue_to_data drops pull_request, and the
+        # attribute triggers a lazy GET when the key is absent
+        raw_data = github_issue._rawData  # pylint: disable=protected-access
+        if raw_data.get("pull_request"):
+            raise ValueError(f"#{issue_number} is a pull request, not an issue")
+
+        # Looked up via the module so one test patch on mcp_workspace.config applies.
+        allowlist = functools.cache(config.get_trusted_commenters)
+        data = issue_to_data(github_issue)
+        data["base_branch"], data["base_branch_error"] = _parse_base_branch_fields(
+            self, repo, github_issue, allowlist
+        )
+        return data
