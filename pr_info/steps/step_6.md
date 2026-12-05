@@ -12,6 +12,7 @@
 - New `tests/github_operations/issues/test_cache_links.py`
 - `tests/github_operations/issues/test_cache_full_refresh.py` (schema pin)
 - `tests/github_operations/issues/test_cache_refresh.py` / `test_cache_io.py` (v2 → v3)
+- `docs/release-notes.md`
 
 ## WHAT
 
@@ -32,6 +33,12 @@ def update_cache_links(manager: "IssueManager", repo_identifier: RepoIdentifier,
 `_cache_io._log_cache_metrics`: new branch `action == "links"`, which logs `Cache links for {repo}: calls={calls}` at debug level. Update the docstring's action list.
 
 `cache.py`: `CACHE_SCHEMA_VERSION: int = 3`. Update the comment above it: v2 installs writing the same file force a full refresh, with link calls, on every poll, so hub and agents update together.
+
+`docs/release-notes.md`: add a `## Next minor release — issue cache links (#450)` section at the top (same style as the existing entries):
+- `get_all_cached_issues` entries carry `blocked_by` refs, `sub_issues` refs, `parent`, and the payload counts `sub_issues_total` / `sub_issues_completed`. Epic progress is counted from the states of the `sub_issues` refs.
+- Cache schema v3: the first poll after the update does a full refresh, with link calls. An install still writing v2 to the same cache file forces a full refresh on every poll, so update mcp-workspace on the hub machine (mcp-coder tool env) and on the Jenkins agents together.
+
+Step 8 adds the `refresh_issue_in_cache` bullet to this section.
 
 ## HOW
 
@@ -65,8 +72,9 @@ link_action(entry, kind, force, triggered):
     if triggered: return "list"
     counts = _payload_counts(entry, kind)
     if counts["total"] is None: return "keep"
+    if not force and counts == entry.get(f"{kind}_listed"): return "keep"   # before the zero clear
     if counts["total"] == 0: return "clear" if (kind in entry or f"{kind}_listed" in entry) else "keep"
-    return "list" if force or counts != entry.get(f"{kind}_listed") else "keep"
+    return "list"                                   # force, or counts differ from stored
 
 apply_link(..., "clear"): return new dict without kind and f"{kind}_listed"   # no call
 apply_link(..., "list"):  refs = lister(...); return {**entry, kind: [ref_data(r) for r in refs], f"{kind}_listed": _payload_counts(entry, kind)}
@@ -81,7 +89,7 @@ apply_link(..., "list"):  refs = lister(...); return {**entry, kind: [ref_data(r
 ## Tests (write first) — `test_cache_links.py`
 
 Model on `test_cache_dependencies.py` / `test_cache_newly_blocked.py` (`_issue`, `_seed`, `_run`). The `Mock` manager's `list_dependencies` returns `DependencyRef`s.
-- `link_action` table test covering every rule: closed; `None` total; zero with and without stored fields; counts equal / different; force; `triggered`.
+- `link_action` table test covering every rule: closed; `None` total; zero with and without stored fields; counts equal / different; force; `triggered`. Include the state a triggered re-list leaves behind: `sub_issues` refs present, `sub_issues_listed == {"total": 0, "completed": 0}`, payload counts still 0/0, not forced, not triggered → `keep` (not `clear`). The equal-counts check runs before the zero-count clear, so a list found by a triggered re-list survives later untriggered polls. The two-poll test through `get_all_cached_issues` is in step 7, where the child trigger is wired.
 - Incremental: a blocked issue in the incremental list with counts ≠ stored → listed. The entry carries `IssueRefData` dicts (one cross-repo ref) and `blocked_by_listed` equal to its counts. `cached_at` is the step-5c stamp only.
 - **Freshness:**
   - (a) an issue cached unblocked that the `is:blocked` search reports (patch `search_blocked_numbers` as the existing tests do), re-read with counts 1/1 → listed after this refresh;

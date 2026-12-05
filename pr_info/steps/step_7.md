@@ -60,7 +60,7 @@ Same helpers as `test_cache_links.py`. The `Mock` manager's `list_sub_issue_refs
 - A parent with `sub_issues_total > 0` and counts ≠ stored → listed (one cross-repo child ref kept); `sub_issues_listed` equals its payload counts.
 - A parent whose counts equal its stored counts and no child re-read → no call.
 - **Progress:** child #2 (parent #1) closed and returned by the incremental list, parent #1 not in the list and with unchanged payload counts → #1 re-listed; its refs show #2 `closed` (count `completed` from the refs). The parent's `cached_at` is unchanged.
-- **Gate override:** a parent with payload `sub_issues_total == 0` (lag), child re-read with `parent` = that parent → listed and the first sub-issue found.
+- **Gate override:** a parent with payload `sub_issues_total == 0` (lag), child re-read with `parent` = that parent → listed and the first sub-issue found. Then run a second incremental poll, with `now` past the duplicate-protection window, in which neither the parent nor the child is re-read. Neither is in the incremental list and neither is blocked, and the parent's cached payload still says 0. Assert that the found `sub_issues` refs and `sub_issues_listed` are kept and that `list_sub_issue_refs` is not called again.
 - **Re-parenting:** a child cached with parent #1, re-read with parent #3 → both #1 and #3 re-listed. **Unlinking:** re-read with `parent=None` → #1 re-listed.
 - **Skips:**
   - a parent in another repo;

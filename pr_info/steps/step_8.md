@@ -8,6 +8,7 @@
 
 - `src/mcp_workspace/github_operations/issues/cache_links.py`
 - `src/mcp_workspace/github_operations/issues/__init__.py`
+- `docs/release-notes.md` (the #450 section from step 6)
 - New `tests/github_operations/issues/test_cache_refresh_issue.py`
 - An exports test: extend the existing test that checks `mcp_workspace.github_operations.issues.__all__`, if there is one (search `tests/` for `__all__`), else create `tests/github_operations/issues/test_issues_exports.py`.
 
@@ -17,10 +18,12 @@
 def refresh_issue_in_cache(
     repo_identifier: RepoIdentifier, issue_manager: "IssueManager", number: int
 ) -> IssueData | None:
-    """Re-read one issue and write only its cache entry (and its parent's sub-issue refs)."""
+    """Re-read one issue and write only its cache entry (and its old and new parent's sub-issue refs)."""
 ```
 
 `issues/__init__.py`: import and add `refresh_issue_in_cache` and `IssueRefData` to `__all__`. Not `github_operations/__init__.py`, which deliberately exports no issue symbols.
+
+`docs/release-notes.md`: add one bullet to the #450 section: new `refresh_issue_in_cache(repo_identifier, issue_manager, number)` (exported from `github_operations.issues`, with `IssueRefData`) re-reads one issue and writes only its entry and the sub-issue refs of its old and new parent. Until MW2's lock lands, a poll running at the same time can overwrite it.
 
 ## HOW
 
@@ -29,6 +32,7 @@ def refresh_issue_in_cache(
 - Never touches `last_checked`, `updates_covered_through`, `last_full_refresh` or `version` (`merge_into_cache_file` guarantees it).
 - Own links listed with `force=True` (any non-zero count lists). A closed issue lists nothing (`link_action` rule 1).
 - Parent re-list: same repo, cached, not the issue itself; `link_action(parent, "sub_issues", force=True, triggered=True)`, so a closed parent is skipped. Written without a stamp, so the parent's `cached_at` is unchanged.
+- Re-parenting / unlinking: compare the cached `parent` (`cached.get(key, {}).get("parent")`) with the new entry's `parent`. When they differ, the old parent is re-listed too, under the same rules (same repo, cached, not the issue itself, open via `link_action`). Without this, the new `parent` written here would hide the change from the next poll's `prev_parents`, and the old parent would keep a stale child ref until the next full refresh.
 - Order of `except` clauses matters: `IssueIdentityMismatchError` (a `ValueError`) before anything that could treat a `ValueError` as "PR". The PR `ValueError` from `_get_issue_no_error_handling` propagates unchanged.
 - Docstring notes: until MW2's lock lands, a poll running at the same time can overwrite this write.
 
@@ -43,7 +47,11 @@ except Exception as e: if rl := to_rate_limit_error(e): raise rl from e; raise  
 entry = carry_over_links(issue, cached.get(key)); updates = {key: entry}; rate_limited = None
 try:
     for kind in _KINDS: action = link_action(entry, kind, force=True); if action != "keep": entry = updates[key] = apply_link(...)
-    pkey = same-repo cached parent key of entry (≠ key); if pkey: action = link_action(cached[pkey], "sub_issues", force=True, triggered=True); if action != "keep": updates[pkey] = apply_link(...)
+    new_p, old_p = entry.get("parent"), cached.get(key, {}).get("parent")
+    pkeys = distinct str(p["number"]) for p in (new_p, old_p if old_p != new_p else None)
+            if p and same repo and str(p["number"]) in cached and str(p["number"]) != key   # parent dicts aren't hashable: dedupe keys
+    for pkey in pkeys:
+        action = link_action(cached[pkey], "sub_issues", force=True, triggered=True); if action != "keep": updates[pkey] = apply_link(...)
 except GitHubRateLimitError as e: rate_limited = e
 merge_into_cache_file(path, updates, {key: format_for_cache(now_utc())})
 if rate_limited: raise rate_limited
@@ -70,6 +78,7 @@ Seed the file via `_save_cache_file`. Patch `_get_cache_file_path` and `now_utc`
   - the parent is re-listed even with payload `sub_issues_total == 0`;
   - the parent's stamp is unchanged.
 - Child whose parent is closed / not cached / in another repo → no parent call.
+- **Changed parent:** a child cached with parent #1, refreshed with parent #3 (both open, cached, same repo) → `list_sub_issue_refs` is called for both #1 and #3, both entries are updated, and neither parent's stamp changes. **Unlinked:** a child cached with parent #1, refreshed with `parent=None` → #1 re-listed. An unchanged parent is listed once.
 - `GithubException(404)`, `GithubException(410)` and `IssueIdentityMismatchError` each drop the entry and its stamp, and return `None`.
 - `GithubException(500)`, `ConnectionError` and `RuntimeError` each re-raise; the entry and the file are unchanged.
 - A rate limit on the read (`GitHubRateLimitError` and a raw `make_retry_error(429)`) → `GitHubRateLimitError`; the file is unchanged.

@@ -61,13 +61,15 @@ Run in this order; the first that matches wins:
 1. entry not open → `keep` (closed issues and closed parents never list)
 2. `triggered` (sub-issues only: child trigger) → `list` (overrides both count gates)
 3. payload `total` is `None` (no summary) → `keep` (unknown ≠ zero)
-4. `total == 0` → `clear` if the entry holds the list or stored counts, else `keep`
-5. `force` or current payload counts ≠ stored counts → `list`
-6. otherwise → `keep`
+4. not `force` and current payload counts == stored counts (`f"{kind}_listed"`) → `keep`. This runs before the zero clear, so a list found by a triggered re-list while the payload still says 0 (stored `{0, 0}`) survives later untriggered polls.
+5. `total == 0` → `clear` if the entry holds the list or stored counts, else `keep`
+6. otherwise (`force`, or counts ≠ stored) → `list`
 
 ### Child trigger and re-parenting
 
 For each re-read key: the entry's `parent` and its `prev_parents` value (when different) mark their parent for a sub-issue re-list if the parent is in the same repo and cached. Rule 1 skips closed parents. A re-list never changes `cached_at`.
+
+`refresh_issue_in_cache` does the same for its one issue: it compares the cached `parent` with the new one and, when they differ, re-lists the old parent too. Otherwise its write of the new `parent` would hide the change from the next poll's `prev_parents`.
 
 ## Decisions taken in planning
 
@@ -98,6 +100,7 @@ Modified:
 - `src/mcp_workspace/github_operations/issues/cache.py`
 - `src/mcp_workspace/github_operations/issues/cache_dependencies.py`
 - `src/mcp_workspace/github_operations/issues/__init__.py`
+- `docs/release-notes.md` (steps 6 and 8)
 - `tests/github_operations/issues/test_types.py`
 - `tests/github_operations/issues/test_dependency_summary.py`
 - `tests/github_operations/issues/test_cache_io.py`
@@ -119,4 +122,4 @@ Modified:
 
 ## Release note
 
-The schema goes to v3. Update the hub machine (mcp-coder tool env) and the Jenkins agents together. An install still on v2 forces a full refresh, with link calls, on every poll.
+Written to `docs/release-notes.md` in step 6 (step 8 adds the `refresh_issue_in_cache` bullet). The schema goes to v3. Update the hub machine (mcp-coder tool env) and the Jenkins agents together. An install still on v2 forces a full refresh, with link calls, on every poll.
