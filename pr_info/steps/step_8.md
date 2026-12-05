@@ -33,6 +33,7 @@ def refresh_issue_in_cache(
 - Own links listed with `force=True` (any non-zero count lists). A closed issue lists nothing (`link_action` rule 1).
 - Parent re-list: same repo, cached, not the issue itself; `link_action(parent, "sub_issues", force=True, triggered=True)`, so a closed parent is skipped. Written without a stamp, so the parent's `cached_at` is unchanged.
 - Re-parenting / unlinking: compare the cached `parent` (`cached.get(key, {}).get("parent")`) with the new entry's `parent`. When they differ, the old parent is re-listed too, under the same rules (same repo, cached, not the issue itself, open via `link_action`). Without this, the new `parent` written here would hide the change from the next poll's `prev_parents`, and the old parent would keep a stale child ref until the next full refresh.
+- Retry marker: a parent whose triggered listing fails (non-rate-limit error; `apply_link` returns `cached[pkey]` itself) or is never reached (a `GitHubRateLimitError` before or during the parent loop) is written as `{**cached[pkey], "sub_issues_relist_pending": True}`: a new dict, old list and `sub_issues_listed` kept, no stamp. The next poll lists it (step 7, `link_action` rule 2). Without the marker, the old parent of a re-parented child would never be retried, because this write hides the change from the next poll's `prev_parents`. A closed parent (`link_action` → `keep`) gets no marker.
 - Order of `except` clauses matters: `IssueIdentityMismatchError` (a `ValueError`) before anything that could treat a `ValueError` as "PR". The PR `ValueError` from `_get_issue_no_error_handling` propagates unchanged.
 - Docstring notes: until MW2's lock lands, a poll running at the same time can overwrite this write.
 
@@ -45,14 +46,20 @@ except IssueIdentityMismatchError: merge(path, {key: None}, {}); return None
 except GithubException as e (status 404/410, not a rate limit): merge(path, {key: None}, {}); return None
 except Exception as e: if rl := to_rate_limit_error(e): raise rl from e; raise      # entry kept
 entry = carry_over_links(issue, cached.get(key)); updates = {key: entry}; rate_limited = None
+new_p, old_p = entry.get("parent"), cached.get(key, {}).get("parent")
+pkeys = distinct str(p["number"]) for p in (new_p, old_p if old_p != new_p else None)
+        if p and same repo and str(p["number"]) in cached and str(p["number"]) != key   # parent dicts aren't hashable: dedupe keys
+done = set()                                        # parents listed, or skipped as closed
 try:
     for kind in _KINDS: action = link_action(entry, kind, force=True); if action != "keep": entry = updates[key] = apply_link(...)
-    new_p, old_p = entry.get("parent"), cached.get(key, {}).get("parent")
-    pkeys = distinct str(p["number"]) for p in (new_p, old_p if old_p != new_p else None)
-            if p and same repo and str(p["number"]) in cached and str(p["number"]) != key   # parent dicts aren't hashable: dedupe keys
     for pkey in pkeys:
-        action = link_action(cached[pkey], "sub_issues", force=True, triggered=True); if action != "keep": updates[pkey] = apply_link(...)
+        action = link_action(cached[pkey], "sub_issues", force=True, triggered=True)
+        if action == "keep": done.add(pkey); continue                       # closed parent
+        result = apply_link(manager, repo, cached[pkey], "sub_issues", action)
+        if result is not cached[pkey]: updates[pkey] = result; done.add(pkey)  # same object = failed listing
 except GitHubRateLimitError as e: rate_limited = e
+for pkey in pkeys - done:                           # failed or never reached
+    updates[pkey] = {**cached[pkey], "sub_issues_relist_pending": True}   # next poll lists it (step 7 rule 2)
 merge_into_cache_file(path, updates, {key: format_for_cache(now_utc())})
 if rate_limited: raise rate_limited
 return entry
@@ -84,7 +91,8 @@ Seed the file via `_save_cache_file`. Patch `_get_cache_file_path` and `now_utc`
 - A rate limit on the read (`GitHubRateLimitError` and a raw `make_retry_error(429)`) → `GitHubRateLimitError`; the file is unchanged.
 - A PR number (`ValueError("... pull request ...")`) → `ValueError` re-raised, entry kept. Assert that the `IssueIdentityMismatchError` case returned `None` rather than raising, i.e. it is not reported as a PR.
 - A listing failure (`GithubException(500)`) after the read: the issue is written with its old lists and stored counts kept.
-- A listing rate limit after the read: the issue is saved first (file holds the new issue fields, old lists), then `GitHubRateLimitError` is raised.
+- A listing rate limit after the read: the issue is saved first (file holds the new issue fields, old lists), then `GitHubRateLimitError` is raised. An open, cached, same-repo parent not reached is saved with `sub_issues_relist_pending is True`.
+- **Retry of a failed parent re-list:** a child cached with parent #1 is refreshed with parent #3 (both open, cached, same repo). `list_sub_issue_refs` raises `GithubException(500)` for #1 and succeeds for #3. The saved #1 keeps its old `sub_issues` and `sub_issues_listed`, has `sub_issues_relist_pending is True` and an unchanged stamp; #3 has no marker. Then run an incremental poll (`get_all_cached_issues`, past the duplicate-protection window) in which neither #1 nor the child is re-read: #1 is listed, its refs no longer hold the child, and the marker is gone.
 - Exports: `from mcp_workspace.github_operations.issues import refresh_issue_in_cache, IssueRefData` works and both are in `__all__`.
 
 Suggested commit message: `feat(issues): add refresh_issue_in_cache for one cached issue`

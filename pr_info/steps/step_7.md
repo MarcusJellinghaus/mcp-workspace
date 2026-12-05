@@ -41,7 +41,7 @@ def keep_cached_parents(entries: Mapping[str, IssueData],
   - `apply_link`'s `"list"` result drops `sub_issues_relist_pending` (a successful listing clears it). The `"clear"` result drops it too.
   - Non-rate-limit failure: `apply_link` returns its input entry unchanged (the same object) only on such a failure. When that happens for a `sub_issues` listing that was triggered or pending, `update_cache_links` stores `{**entry, "sub_issues_relist_pending": True}` (a new dict; old list and `sub_issues_listed` kept).
   - Rate-limit stop: before returning, `update_cache_links` sets the marker (new dict) on every open key in `triggered` whose sub-issue listing did not succeed in this poll, so parents not yet reached are retried at the next poll.
-  - `refresh_issue_in_cache` (step 8) needs no change: its parent re-list goes through `apply_link`, so a successful listing clears the marker.
+  - `refresh_issue_in_cache` (step 8) uses the same marker: its parent re-list goes through `apply_link`, so a successful listing clears the marker, and step 8 sets `sub_issues_relist_pending` on every parent whose re-list fails or is skipped by a rate limit.
 - `get_all_cached_issues`:
   - right after `_load_cache_file`, take `prev_parents = {k: v.get("parent") for k, v in cache_data["issues"].items()}` (comment: taken before step 2 overwrites fetched entries; `issues_snapshot` is too late for them);
   - capture `put_back_keys` from `_put_back_session_issues` (empty set when not called);
