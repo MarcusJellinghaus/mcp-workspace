@@ -40,3 +40,20 @@ tasks
 
 applied
 applied
+
+## Round 3 — 2026-12-05
+
+**Findings**:
+
+pr_info/steps/step_7.md:35 — high — A child-triggered parent re-list that fails is never retried, but the issue requires "a failed listing is retried at the next poll" and "closing a child updates the parent's progress". Two cases lose it: `apply_link` hits a non-rate-limit error and keeps the entry, or `update_cache_links` stops on a rate limit before it reaches the parent. The trigger lives only in this poll's `reread_keys`. The parent's cached payload counts still equal its `sub_issues_listed`, because the parent is not re-read when its `updated_at` doesn't move. So the next poll's gate rule 4 returns `keep`, and progress stays stale until the next full refresh (24 h). The step 6 retry test covers only the count-gated `blocked_by` case. Fix: persist a pending re-list on the parent when its triggered listing fails or is skipped, so the next poll's `link_action` lists it, and add a test with two polls (first listing fails, second lists it). Or, if that is out of scope, record this as a known limitation in summary.md "Decisions taken in planning" and narrow the retry claim to count-gated listings.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_7.md (around line 35), make a failed or skipped child-triggered parent re-list retry at the next poll. When `apply_link` hits a non-rate-limit error on a triggered parent, or `update_cache_links` stops on a rate limit before it reaches a triggered parent, persist a pending re-list marker on that parent's cache entry. The next poll's `link_action` must treat a parent with this marker as forced and list it, even when the payload counts equal `sub_issues_listed`. Clear the marker after a successful listing. Update the rule list in pr_info/steps/summary.md to match. Add a planned two-poll test: the first poll's triggered listing fails and sets the marker, the second poll lists the parent and clears the marker.
+
+**Changes**:
+
+applied
+applied
