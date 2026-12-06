@@ -43,6 +43,7 @@ from ._store import (
     is_expired,
     load_json,
     new_expiry,
+    run_locked,
 )
 from .errors import GitHubRateLimitError, rate_limit_guard, to_rate_limit_error
 
@@ -276,31 +277,40 @@ class PullRequestCache:
         return self._guarded(self._label_events, pr, issue)
 
     def save(self) -> None:
-        """Merge this run's snapshot and fetched results into the file on disk.
+        """Under the cache lock, merge this run's snapshot and results into the file.
 
-        No-op after a rate limit or when nothing was fetched.
+        No-op after a rate limit or when nothing was fetched; a lock failure
+        skips the save with a warning.
         """
         if self._rate_limited or not (self._snapshot_dirty or self._fetched_results):
             return
-        now = utc_now()
-        disk = load_json(self._path, PRS_CACHE_VERSION)
-        snapshot = self._merged_snapshot(_valid_snapshot(disk.get("snapshot")))
-        if snapshot is None:
-            return
 
-        results: dict[str, dict[str, Any]] = {}
-        for key, slots in _valid_results(disk.get("results", {})).items():
-            kept = {s: e for s, e in slots.items() if not is_expired(e, now)}
-            if kept:
-                results[key] = kept
-        for key, slots in self._fetched_results.items():
-            results.setdefault(key, {}).update(slots)
-        results = {k: v for k, v in results.items() if k in snapshot["prs"]}
+        def _merge_and_save() -> bool:
+            now = utc_now()
+            disk = load_json(self._path, PRS_CACHE_VERSION)
+            snapshot = self._merged_snapshot(_valid_snapshot(disk.get("snapshot")))
+            if snapshot is None:
+                return False
 
-        _save_cache_file(
-            self._path,
-            {"version": PRS_CACHE_VERSION, "snapshot": snapshot, "results": results},
-        )
+            results: dict[str, dict[str, Any]] = {}
+            for key, slots in _valid_results(disk.get("results", {})).items():
+                kept = {s: e for s, e in slots.items() if not is_expired(e, now)}
+                if kept:
+                    results[key] = kept
+            for key, slots in self._fetched_results.items():
+                results.setdefault(key, {}).update(slots)
+            results = {k: v for k, v in results.items() if k in snapshot["prs"]}
+
+            return _save_cache_file(
+                self._path,
+                {
+                    "version": PRS_CACHE_VERSION,
+                    "snapshot": snapshot,
+                    "results": results,
+                },
+            )
+
+        run_locked(self._path, _merge_and_save)
 
     def _guarded(self, fn: Callable[..., _T], *args: Any) -> _T:
         """Call fn under rate_limit_guard; a rate limit disables ``save()``.

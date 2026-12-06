@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -28,6 +31,7 @@ from mcp_workspace.github_operations.issues import (
     IssueBranchManager,
     IssueData,
 )
+from mcp_workspace.utils.file_lock import FileLockTimeout
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from mcp_workspace.utils.timezone_utils import format_for_cache, utc_now
 
@@ -36,6 +40,8 @@ from .._issue_test_helpers import make_mock_issue
 _REPO = RepoIdentifier("o", "r")
 _OTHER_REPO = RepoIdentifier("o", "other")
 _UPDATED = "2026-10-27T10:00:00Z"
+_CACHE_LOCK_TARGET = "mcp_workspace.github_operations.caching._store.cache_lock"
+_SAVE_TARGET = "mcp_workspace.github_operations.caching.branches._save_cache_file"
 
 
 def _issue(number: int, updated_at: str | None = _UPDATED) -> IssueData:
@@ -378,6 +384,63 @@ class TestInvalidation:
             side_effect=RuntimeError("boom"),
         ):
             invalidate_branch_entry(_REPO, 5)
+
+
+class TestCacheLock:
+    """save() and invalidate_branch_entry write under the cache lock."""
+
+    def test_writes_run_inside_lock(self) -> None:
+        _write_entries({"5": _entry()})
+        cache = BranchLookupCache.load(_manager())
+        cache.lookup(_issue(6))
+        held = {"now": False}
+        seen: list[bool] = []
+
+        @contextlib.contextmanager
+        def recording_lock(_path: Path) -> Iterator[None]:
+            held["now"] = True
+            try:
+                yield
+            finally:
+                held["now"] = False
+
+        def recording_save(_path: Path, _data: Any) -> bool:
+            seen.append(held["now"])
+            return True
+
+        with (
+            patch(_CACHE_LOCK_TARGET, side_effect=recording_lock),
+            patch(_SAVE_TARGET, side_effect=recording_save),
+        ):
+            cache.save()
+            invalidate_branch_entry(_REPO, 5)
+
+        assert seen == [True, True]
+        assert held["now"] is False
+
+    def test_lock_failure_skips_save_without_raising(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level(logging.WARNING)
+        _write_entries({"5": _entry(status="not_found", branch=None)})
+        before = _path().read_bytes()
+        manager = _manager()
+        cache = BranchLookupCache.load(manager)
+        cache.lookup(_issue(6))
+        manager.resolve_branch_for_issue.assert_called_once()
+
+        with patch(_CACHE_LOCK_TARGET, side_effect=FileLockTimeout("held")):
+            cache.save()
+            invalidate_branch_entry(_REPO, 5)
+
+        assert _path().read_bytes() == before
+        warnings = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+        ]
+        assert sum("save skipped" in msg for msg in warnings) == 2
+        # The in-memory entry is forgotten even though the file kept it.
+        assert cache.lookup(_issue(5)) == BranchLookup("found", "5-x")
+        assert manager.resolve_branch_for_issue.call_count == 2
 
 
 class TestCreateBranchHook:

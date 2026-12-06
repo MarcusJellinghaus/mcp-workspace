@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
-from unittest.mock import Mock, PropertyMock
+from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 from github.GithubException import GithubException
@@ -21,11 +24,14 @@ from mcp_workspace.github_operations.caching.pull_requests import (
     _parse_pr,
 )
 from mcp_workspace.github_operations.pr_manager import PullRequestManager
+from mcp_workspace.utils.file_lock import FileLockTimeout
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from mcp_workspace.utils.timezone_utils import format_for_cache, utc_now
 
 _REPO = RepoIdentifier("o", "r")
 _UPDATED = datetime(2026, 10, 27, 10, 0, tzinfo=UTC)
+_CACHE_LOCK_TARGET = "mcp_workspace.github_operations.caching._store.cache_lock"
+_SAVE_TARGET = "mcp_workspace.github_operations.caching.pull_requests._save_cache_file"
 
 
 def _mock_pr(
@@ -446,3 +452,52 @@ class TestSave:
 
         assert set(_read()["results"]) == {"1"}
         assert set(_read()["results"]["1"]) == {"feedback"}
+
+
+class TestSaveLock:
+    """save() writes under the cache lock."""
+
+    def test_save_runs_inside_lock(self) -> None:
+        cache = PullRequestCache.load(_manager(_repo([_mock_pr(5, "5-x")])))
+        cache.find_pr("5-x")
+        held = {"now": False}
+        seen: list[bool] = []
+
+        @contextlib.contextmanager
+        def recording_lock(_path: Path) -> Iterator[None]:
+            held["now"] = True
+            try:
+                yield
+            finally:
+                held["now"] = False
+
+        def recording_save(_path: Path, _data: Any) -> bool:
+            seen.append(held["now"])
+            return True
+
+        with (
+            patch(_CACHE_LOCK_TARGET, side_effect=recording_lock),
+            patch(_SAVE_TARGET, side_effect=recording_save),
+        ):
+            cache.save()
+
+        assert seen == [True]
+        assert held["now"] is False
+
+    def test_lock_failure_skips_save_without_raising(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level(logging.WARNING)
+        _write(_snapshot(timedelta(seconds=120)))
+        before = _path().read_bytes()
+        cache = PullRequestCache.load(_manager(_repo([_mock_pr(5, "5-x")])))
+        cache.find_pr("5-x")
+
+        with patch(_CACHE_LOCK_TARGET, side_effect=FileLockTimeout("held")):
+            cache.save()
+
+        assert _path().read_bytes() == before
+        warnings = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+        ]
+        assert any("save skipped" in msg for msg in warnings)

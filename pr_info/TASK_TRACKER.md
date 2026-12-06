@@ -49,9 +49,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 5: PR and branch caches under the cache lock — [step_5.md](./steps/step_5.md)
 
-- [ ] Implementation: lock-held / lock-failure tests + `pull_requests.py` and `branches.py` via `run_locked`
-- [ ] Quality checks: pylint, pytest, mypy — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: lock-held / lock-failure tests + `pull_requests.py` and `branches.py` via `run_locked`
+- [x] Quality checks: pylint, pytest, mypy — fix all issues
+- [x] Commit message prepared
 
 ### Step 6: Locked merge in `merge_into_cache_file` — [step_6.md](./steps/step_6.md)
 

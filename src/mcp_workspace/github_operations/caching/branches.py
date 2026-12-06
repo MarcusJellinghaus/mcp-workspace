@@ -15,7 +15,14 @@ from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from mcp_workspace.utils.timezone_utils import utc_now
 
 from ..issues.types import BranchLookup, IssueData
-from ._store import _save_cache_file, cache_file_path, is_expired, load_json, new_expiry
+from ._store import (
+    _save_cache_file,
+    cache_file_path,
+    is_expired,
+    load_json,
+    new_expiry,
+    run_locked,
+)
 from .errors import GitHubRateLimitError, rate_limit_guard
 
 if TYPE_CHECKING:
@@ -54,10 +61,16 @@ def _load_entries(repo_identifier: RepoIdentifier) -> dict[str, dict[str, Any]]:
 
 def _write_entries(
     repo_identifier: RepoIdentifier, entries: dict[str, dict[str, Any]]
-) -> None:
-    """Write entries to a repo's branches cache file."""
+) -> bool:
+    """Write entries to a repo's branches cache file.
+
+    Returns:
+        True if the file was saved.
+    """
     path = cache_file_path(repo_identifier, _SUFFIX)
-    _save_cache_file(path, {"version": BRANCHES_CACHE_VERSION, "entries": entries})
+    return _save_cache_file(
+        path, {"version": BRANCHES_CACHE_VERSION, "entries": entries}
+    )
 
 
 class BranchLookupCache:
@@ -121,20 +134,25 @@ class BranchLookupCache:
         return result
 
     def save(self) -> None:
-        """Merge this run's fetched entries into the file on disk.
+        """Under the cache lock, merge this run's fetched entries into the file on disk.
 
-        No-op after a rate limit or when nothing was fetched.
+        No-op after a rate limit or when nothing was fetched; a lock failure
+        skips the save with a warning.
         """
         if self._rate_limited or not self._fetched:
             return
-        now = utc_now()
-        entries = {
-            k: v
-            for k, v in _load_entries(self.repo_identifier).items()
-            if not is_expired(v, now)
-        }
-        entries.update(self._fetched)
-        _write_entries(self.repo_identifier, entries)
+
+        def _merge_and_write() -> bool:
+            now = utc_now()
+            entries = {
+                k: v
+                for k, v in _load_entries(self.repo_identifier).items()
+                if not is_expired(v, now)
+            }
+            entries.update(self._fetched)
+            return _write_entries(self.repo_identifier, entries)
+
+        run_locked(cache_file_path(self.repo_identifier, _SUFFIX), _merge_and_write)
 
     def _forget(self, key: str) -> None:
         """Drop an entry from memory so it is neither served nor written back."""
@@ -143,15 +161,24 @@ class BranchLookupCache:
 
 
 def invalidate_branch_entry(repo_identifier: RepoIdentifier, issue_number: int) -> None:
-    """Load the file, delete the issue's entry, save. Never raises."""
+    """Forget the issue's entry in memory, then delete it from the file. Never raises.
+
+    The file update (load, delete, save) runs under the cache lock; a lock
+    failure skips it with a warning.
+    """
     key = str(issue_number)
+
+    def _remove_entry() -> bool:
+        entries = _load_entries(repo_identifier)
+        if entries.pop(key, None) is None:
+            return False
+        return _write_entries(repo_identifier, entries)
+
     try:
         for cache in list(_live):
             if cache.repo_identifier == repo_identifier:
                 cache._forget(key)  # pylint: disable=protected-access
-        entries = _load_entries(repo_identifier)
-        if entries.pop(key, None) is not None:
-            _write_entries(repo_identifier, entries)
+        run_locked(cache_file_path(repo_identifier, _SUFFIX), _remove_entry)
     except Exception as e:  # pylint: disable=broad-exception-caught
         logger.warning(
             f"Failed to invalidate branch cache entry for issue #{issue_number}: {e}"
