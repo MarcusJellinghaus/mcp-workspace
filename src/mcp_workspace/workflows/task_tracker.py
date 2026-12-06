@@ -1,48 +1,34 @@
-"""Task tracker module for parsing TASK_TRACKER.md files.
+"""Task tracker parsing functionality for TASK_TRACKER.md files.
 
-Provides functions to read, validate, and query task status from
-markdown-based task tracker files used in PR workflows.
+This module provides utilities to parse markdown task tracker files with GitHub-style
+checkboxes and extract incomplete implementation tasks for automated workflow management.
 """
 
 from __future__ import annotations
 
-import os
+import bisect
+import logging
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
+logger = logging.getLogger(__name__)
 
-class TaskTrackerError(Exception):
-    """Base exception for task tracker errors."""
+# Compiled regex patterns for better performance
+# Handles both "- [ ]" and "[ ]" formats
+CHECKBOX_PATTERN = re.compile(r"^(-\s*)?\[([\s]|[xX])\]")
+BOLD_PATTERN = re.compile(r"\*\*([^*]+)\*\*")
+ITALIC_PATTERN = re.compile(r"\*([^*]+)\*")
+LINK_REFERENCE_PATTERN = re.compile(r"\s*-\s*\[[^\]]+\]\([^\)]+\)\s*$")
+MARKDOWN_LINK_PATTERN = re.compile(r"\[([^\]]+)\]\([^\)]+\)")
+CHECKBOX_REMOVE_PATTERN = re.compile(r"^\s*(-\s*)?\[[\s\w]\]\s*")
+WHITESPACE_PATTERN = re.compile(r"\s+")
+# Group 1 is the step number, group 2 the raw title; callers rely on .match
+# accepting exactly the headers with a non-blank title
+STEP_HEADER_PATTERN = re.compile(r"^### Step (\d+): (\S.*)")
 
-
-class TaskTrackerFileNotFoundError(TaskTrackerError):
-    """Raised when the TASK_TRACKER.md file is not found."""
-
-
-class TaskTrackerSectionNotFoundError(TaskTrackerError):
-    """Raised when the Tasks section is not found in the tracker."""
-
-
-class TaskTrackerStatus(StrEnum):
-    """Status of the task tracker: COMPLETE, INCOMPLETE, N_A, ERROR."""
-
-    COMPLETE = "COMPLETE"
-    INCOMPLETE = "INCOMPLETE"
-    N_A = "N_A"
-    ERROR = "ERROR"
-
-
-@dataclass
-class TaskInfo:
-    """Simple data model for task information."""
-
-    name: str
-    is_complete: bool
-    line_number: int
-    indentation_level: int
-
-
+# Template for creating new TASK_TRACKER.md files
 TASK_TRACKER_TEMPLATE = """# Task Status Tracker
 
 ## Instructions for LLM
@@ -70,146 +56,403 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 ## Pull Request
 """
 
-# Regex patterns for task matching
-_TASK_PATTERN = re.compile(r"^(\s*)- \[([ xX])\] (.+)$")
-_TASKS_SECTION_PATTERN = re.compile(r"^##\s+Tasks\s*$")
-_SECTION_PATTERN = re.compile(r"^##\s+")
+
+class TaskTrackerStatus(StrEnum):
+    """Status of the task tracker: COMPLETE, INCOMPLETE, N_A, ERROR."""
+
+    COMPLETE = "COMPLETE"
+    INCOMPLETE = "INCOMPLETE"
+    N_A = "N_A"
+    ERROR = "ERROR"
 
 
-def _read_tracker_file(folder_path: str = "pr_info") -> list[str]:
-    """Read TASK_TRACKER.md and return its lines.
+@dataclass
+class TaskInfo:
+    """Simple data model for task information.
+
+    Attributes:
+        name: Clean task name without markdown formatting
+        is_complete: True if task is marked as complete ([x] or [X])
+        line_number: Line number, 1-based, counted from the line after the
+            section header
+        indentation_level: Indentation depth (0 for top-level, 1 for first indent, etc.)
+    """
+
+    name: str
+    is_complete: bool
+    line_number: int
+    indentation_level: int
+
+
+class TaskTrackerError(Exception):
+    """Base exception for task tracker issues."""
+
+
+class TaskTrackerFileNotFoundError(TaskTrackerError):
+    """TASK_TRACKER.md file not found."""
+
+
+class TaskTrackerSectionNotFoundError(TaskTrackerError):
+    """Implementation Steps section not found."""
+
+
+def _read_task_tracker(folder_path: str) -> str:
+    """Read TASK_TRACKER.md file content, raise exception if missing.
 
     Args:
-        folder_path: Path to the folder containing TASK_TRACKER.md.
+        folder_path: Path to folder containing TASK_TRACKER.md
 
     Returns:
-        List of lines from the file.
+        Content of TASK_TRACKER.md file
 
     Raises:
-        TaskTrackerFileNotFoundError: If the file doesn't exist.
+        TaskTrackerFileNotFoundError: If TASK_TRACKER.md file doesn't exist
     """
-    tracker_path = os.path.join(folder_path, "TASK_TRACKER.md")
-    if not os.path.isfile(tracker_path):
+    tracker_path = Path(folder_path) / "TASK_TRACKER.md"
+
+    if not tracker_path.exists():
         raise TaskTrackerFileNotFoundError(
-            f"Task tracker file not found: {tracker_path}"
+            f"TASK_TRACKER.md not found at {tracker_path}"
         )
-    with open(tracker_path, encoding="utf-8") as f:
-        return f.readlines()
+
+    return tracker_path.read_text(encoding="utf-8")
 
 
-def _find_tasks_section(lines: list[str]) -> int:
-    """Find the line index where the Tasks section starts.
+def _find_implementation_section(content: str) -> str:
+    """Find and extract Implementation Steps or Tasks section, raise exception if missing.
+
+    Uses boundary-based extraction: finds content between the Tasks/Implementation Steps
+    header and the Pull Request header (or end of file if no Pull Request section).
 
     Args:
-        lines: Lines from the tracker file.
+        content: Full TASK_TRACKER.md content
 
     Returns:
-        Index of the Tasks section header line.
+        Content of Implementation Steps or Tasks section (without header)
 
     Raises:
-        TaskTrackerSectionNotFoundError: If no Tasks section is found.
+        TaskTrackerSectionNotFoundError: If Implementation Steps or Tasks section not found
     """
+    lines = content.split("\n")
+    start_line: int | None = None
+    start_header: str | None = None
+    end_line: int | None = None
+    end_header: str = "end of file"
+
     for i, line in enumerate(lines):
-        if _TASKS_SECTION_PATTERN.match(line.strip()):
-            return i
-    raise TaskTrackerSectionNotFoundError(
-        "No '## Tasks' section found in TASK_TRACKER.md"
+        # Check for section headers (## or ###)
+        if line.strip().startswith("##"):
+            header_text = line.strip().lstrip("#").strip().lower()
+
+            # Look for start marker: "implementation steps" or "tasks"
+            if start_line is None:
+                if "implementation steps" in header_text or header_text == "tasks":
+                    start_line = i + 1  # Start after the header line
+                    start_header = line.strip()
+            else:
+                # Look for end marker: a header whose whole text is "pull request"
+                if header_text == "pull request":
+                    end_line = i
+                    end_header = line.strip()
+                    break
+
+    # Check if we found the start marker
+    if start_line is None or start_header is None:
+        raise TaskTrackerSectionNotFoundError(
+            "Implementation Steps or Tasks section not found in TASK_TRACKER.md"
+        )
+
+    # If no end marker found, use end of file
+    if end_line is None:
+        end_line = len(lines)
+
+    # Extract lines between boundaries
+    impl_lines = lines[start_line:end_line]
+    line_count = len(impl_lines)
+
+    logger.debug(
+        "Found Tasks section between '%s' and '%s', lines %d to %d (%d lines)",
+        start_header,
+        end_header,
+        start_line + 1,  # 1-based for human readability
+        end_line,
+        line_count,
     )
 
+    return "\n".join(impl_lines)
 
-def _parse_tasks(lines: list[str], start_index: int) -> list[TaskInfo]:
-    """Parse tasks from lines starting after the Tasks section header.
+
+def is_task_line(line: str) -> tuple[bool, bool]:
+    """Detect if line is a task and whether it's complete.
 
     Args:
-        lines: Lines from the tracker file.
-        start_index: Index of the Tasks section header.
+        line: Line of text to check
 
     Returns:
-        List of TaskInfo objects.
+        Tuple of (is_task_line, is_complete)
     """
-    tasks: list[TaskInfo] = []
-    for i in range(start_index + 1, len(lines)):
-        line = lines[i]
-        # Stop at next section
-        if _SECTION_PATTERN.match(line.strip()):
-            break
-        match = _TASK_PATTERN.match(line.rstrip("\n"))
-        if match:
-            indent = match.group(1)
-            status = match.group(2)
-            name = match.group(3).strip()
-            # Strip markdown link syntax: [text](url) -> text
-            link_match = re.match(r"^\[(.+?)\]\(.+?\)(.*)$", name)
-            if link_match:
-                name = link_match.group(1) + link_match.group(2)
-            tasks.append(
-                TaskInfo(
-                    name=name.strip(),
-                    is_complete=status.lower() == "x",
-                    line_number=i + 1,  # 1-based
-                    indentation_level=len(indent) // 2,
+    stripped = line.strip()
+
+    # Match task lines: "- [ ]" or "- [x]" or "[ ]" or "[x]" or "[X]"
+    match = CHECKBOX_PATTERN.match(stripped)
+    if not match:
+        return False, False
+
+    checkbox_content = match.group(2).strip().lower()
+    is_complete = checkbox_content == "x"
+
+    return True, is_complete
+
+
+def clean_task_name(raw_line: str) -> str:
+    """Clean task name by removing markdown formatting and extra whitespace.
+
+    Args:
+        raw_line: Raw line containing task checkbox and name
+
+    Returns:
+        Cleaned task name
+    """
+    # Remove checkbox pattern at start
+    cleaned = CHECKBOX_REMOVE_PATTERN.sub("", raw_line)
+
+    # Remove markdown bold/italic formatting
+    cleaned = BOLD_PATTERN.sub(r"\1", cleaned)  # **bold**
+    cleaned = ITALIC_PATTERN.sub(r"\1", cleaned)  # *italic*
+
+    # Remove link references like "- [file.md](path)" at the end
+    cleaned = LINK_REFERENCE_PATTERN.sub("", cleaned)
+
+    # Remove markdown links: [text](url)
+    cleaned = MARKDOWN_LINK_PATTERN.sub(r"\1", cleaned)
+
+    # Clean up multiple spaces and strip
+    cleaned = WHITESPACE_PATTERN.sub(" ", cleaned).strip()
+
+    return cleaned
+
+
+def _parse_task_lines(section_content: str) -> list[TaskInfo]:
+    """Parse individual task lines and extract TaskInfo objects with indentation levels.
+
+    Args:
+        section_content: Content of Implementation Steps section
+
+    Returns:
+        List of TaskInfo objects with line numbers and indentation levels
+    """
+    if not section_content.strip():
+        return []
+
+    lines = section_content.split("\n")
+    tasks = []
+
+    for line_number, line in enumerate(lines, start=1):
+        is_task, is_complete = is_task_line(line)
+
+        if is_task:
+            # Calculate indentation level (count spaces before checkbox)
+            leading_spaces = len(line) - len(line.lstrip())
+            # Assume 2 spaces per indentation level
+            indentation_level = leading_spaces // 2
+
+            # Clean the task name
+            task_name = clean_task_name(line)
+
+            if task_name:  # Only add if we have a valid task name
+                task_info = TaskInfo(
+                    name=task_name,
+                    is_complete=is_complete,
+                    line_number=line_number,
+                    indentation_level=indentation_level,
                 )
-            )
+                tasks.append(task_info)
+
     return tasks
 
 
-def _is_meta_task(task_name: str) -> bool:
-    """Check if a task name is a meta-task (step-level, not a sub-task).
+def normalize_task_name(name: str) -> str:
+    """Normalize task name for case-insensitive exact matching.
 
-    Meta tasks are top-level step entries like 'Step 1: ...'
-    that contain sub-tasks.
+    Args:
+        name: Task name to normalize
 
     Returns:
-        True if the task name is a step-level meta-task.
+        Normalized task name (lowercase, normalized whitespace)
     """
-    return bool(re.match(r"^Step\s+\d+", task_name))
+    return WHITESPACE_PATTERN.sub(" ", name.strip().lower())
+
+
+def _get_incomplete_tasks(content: str, exclude_meta_tasks: bool = False) -> list[str]:
+    """Get list of incomplete task names from TASK_TRACKER.md content.
+
+    Args:
+        content: Full TASK_TRACKER.md content
+        exclude_meta_tasks: If True, exclude meta-tasks like "Prepare git commit message"
+                           and "All Step X tasks completed" (default: False)
+
+    Returns:
+        List of incomplete task names
+    """
+    # Find the Implementation Steps section
+    section_content = _find_implementation_section(content)
+
+    # Parse all tasks
+    all_tasks = _parse_task_lines(section_content)
+
+    # Filter for incomplete tasks
+    incomplete_tasks = [task.name for task in all_tasks if not task.is_complete]
+
+    # Optionally filter out meta-tasks
+    if exclude_meta_tasks:
+        meta_patterns = [
+            r"prepare git commit message",
+            r"all step \d+ tasks completed",
+            r"all .* tasks completed",
+        ]
+        filtered = []
+        for task in incomplete_tasks:
+            task_lower = task.lower()
+            is_meta = any(re.search(pattern, task_lower) for pattern in meta_patterns)
+            if not is_meta:
+                filtered.append(task)
+        incomplete_tasks = filtered
+
+    return incomplete_tasks
 
 
 def get_incomplete_tasks(
     folder_path: str = "pr_info", exclude_meta_tasks: bool = False
 ) -> list[str]:
-    """Get list of incomplete task names from Tasks section.
+    """Get list of incomplete task names from Implementation Steps section.
 
     Args:
-        folder_path: Path to the folder containing TASK_TRACKER.md.
-        exclude_meta_tasks: If True, exclude top-level step entries.
+        folder_path: Path to folder containing TASK_TRACKER.md (default: "pr_info")
+        exclude_meta_tasks: If True, exclude meta-tasks like "Prepare git commit message"
+                           and "All Step X tasks completed" (default: False)
 
     Returns:
-        List of incomplete task names.
+        List of incomplete task names
     """
-    lines = _read_tracker_file(folder_path)
-    start = _find_tasks_section(lines)
-    tasks = _parse_tasks(lines, start)
-    incomplete = [t for t in tasks if not t.is_complete]
-    if exclude_meta_tasks:
-        incomplete = [t for t in incomplete if not _is_meta_task(t.name)]
-    return [t.name for t in incomplete]
+    # Read the tracker file
+    content = _read_task_tracker(folder_path)
+
+    # Delegate to internal function
+    return _get_incomplete_tasks(content, exclude_meta_tasks)
+
+
+def _scan_steps(content: str) -> list[tuple[int, str, bool]]:
+    """Return (number, cleaned title, done) per ``### Step N:`` header in ## Tasks.
+
+    A step is done when no unchecked box follows its header before the next
+    header. Meta tasks count as boxes, matching the implement prompt's rule of
+    picking the first step with unchecked sub-tasks. A header without boxes
+    is done. TaskTrackerSectionNotFoundError from the section lookup
+    propagates unchanged.
+
+    Args:
+        content: Full TASK_TRACKER.md content
+
+    Returns:
+        One tuple per step header, in tracker order
+    """
+    section_content = _find_implementation_section(content)
+    steps: list[tuple[int, str, bool]] = []
+
+    for line in section_content.split("\n"):
+        match = STEP_HEADER_PATTERN.match(line.strip())
+        if match:
+            steps.append((int(match.group(1)), clean_task_name(match.group(2)), True))
+            continue
+        is_task, is_complete = is_task_line(line)
+        if is_task and not is_complete and steps:
+            number, title, _ = steps[-1]
+            steps[-1] = (number, title, False)
+
+    return steps
+
+
+def _current_step(content: str) -> tuple[int, int, str] | None:
+    """Return (N, total, title) of the first step in ## Tasks with an unchecked box.
+
+    Args:
+        content: Full TASK_TRACKER.md content
+
+    Returns:
+        Tuple of (step number, number of step headers, cleaned step title),
+        or None when no ``### Step N:`` section has an unchecked box
+    """
+    steps = _scan_steps(content)
+    for number, title, done in steps:
+        if not done:
+            return number, len(steps), title
+    return None
+
+
+def get_incomplete_tasks_and_step(
+    folder_path: str = "pr_info", exclude_meta_tasks: bool = False
+) -> tuple[list[str], tuple[int, int, str] | None]:
+    """Return the incomplete tasks and the current step from one tracker read.
+
+    TaskTrackerFileNotFoundError and TaskTrackerSectionNotFoundError from the
+    read and section lookup propagate unchanged.
+
+    Args:
+        folder_path: Path to folder containing TASK_TRACKER.md (default: "pr_info")
+        exclude_meta_tasks: If True, exclude meta-tasks from the task list; the
+            step lookup always counts them as unchecked boxes
+
+    Returns:
+        Tuple of (incomplete task names, (step number, total steps, step
+        title) or None)
+    """
+    content = _read_task_tracker(folder_path)
+    tasks = _get_incomplete_tasks(content, exclude_meta_tasks)
+    return tasks, _current_step(content)
+
+
+def get_step_states(folder_path: str = "pr_info") -> list[tuple[int, str, bool]]:
+    """Read the tracker once and return (number, title, done) per step.
+
+    Callers treat this as best-effort: TaskTrackerFileNotFoundError and
+    TaskTrackerSectionNotFoundError propagate unchanged.
+
+    Args:
+        folder_path: Path to folder containing TASK_TRACKER.md (default: "pr_info")
+
+    Returns:
+        One (step number, cleaned title, done) tuple per ``### Step N:`` header
+    """
+    return _scan_steps(_read_task_tracker(folder_path))
 
 
 def has_incomplete_work(folder_path: str = "pr_info") -> bool:
     """Check if there is any incomplete work in the task tracker.
 
+    This is a simple yes/no check across all steps and tasks.
+
     Args:
-        folder_path: Path to the folder containing TASK_TRACKER.md.
+        folder_path: Path to folder containing TASK_TRACKER.md (default: "pr_info")
 
     Returns:
-        True if there are incomplete tasks.
+        True if there are any incomplete tasks, False otherwise
     """
-    return len(get_incomplete_tasks(folder_path)) > 0
+    incomplete_tasks = get_incomplete_tasks(folder_path)
+    return len(incomplete_tasks) > 0
 
 
 def get_task_counts(folder_path: str = "pr_info") -> tuple[int, int]:
-    """Get total and completed task counts.
+    """Get total and completed task counts from TASK_TRACKER.md.
 
     Args:
-        folder_path: Path to the folder containing TASK_TRACKER.md.
+        folder_path: Path to folder containing TASK_TRACKER.md
 
     Returns:
-        Tuple of (total_tasks, completed_tasks).
+        Tuple of (total_tasks, completed_tasks)
     """
-    lines = _read_tracker_file(folder_path)
-    start = _find_tasks_section(lines)
-    tasks = _parse_tasks(lines, start)
+    content = _read_task_tracker(folder_path)
+    section = _find_implementation_section(content)
+    tasks = _parse_task_lines(section)
     total = len(tasks)
     completed = sum(1 for t in tasks if t.is_complete)
     return (total, completed)
@@ -218,66 +461,95 @@ def get_task_counts(folder_path: str = "pr_info") -> tuple[int, int]:
 def get_step_progress(
     folder_path: str = "pr_info",
 ) -> dict[str, dict[str, int | list[str]]]:
-    """Get detailed progress info for each step.
+    """Get detailed progress information for each step.
+
+    Returns a 2-tier hierarchy: steps (markdown headers) containing tasks (checkboxes).
+    Each task belongs to the nearest preceding header starting with ``###``
+    (``####`` and deeper included), matched by line number. Tasks before the
+    first such header belong to no step; ``##`` headers neither start nor end
+    a step. Steps without tasks and bare ``###`` headers are omitted; when two
+    headers share a text, the later one with tasks wins.
 
     Args:
-        folder_path: Path to the folder containing TASK_TRACKER.md.
+        folder_path: Path to folder containing TASK_TRACKER.md (default: "pr_info")
 
     Returns:
-        Dictionary mapping step names to progress info with keys:
-        total, completed, incomplete, incomplete_tasks.
+        Dictionary mapping step names to their progress info with keys
+        ``total``, ``completed``, ``incomplete`` and ``incomplete_tasks``
     """
-    lines = _read_tracker_file(folder_path)
-    start = _find_tasks_section(lines)
-    tasks = _parse_tasks(lines, start)
+    section_content = _find_implementation_section(_read_task_tracker(folder_path))
 
-    # Track progress per step using typed intermediate storage
-    step_totals: dict[str, int] = {}
-    step_completed: dict[str, int] = {}
-    step_incomplete: dict[str, int] = {}
-    step_incomplete_tasks: dict[str, list[str]] = {}
-    step_order: list[str] = []
-    current_step: str | None = None
+    # Header and task line numbers both count 1-based from the section start
+    headers = [
+        (line_number, line.strip().lstrip("#").strip())
+        for line_number, line in enumerate(section_content.split("\n"), start=1)
+        if line.strip().startswith("###")
+    ]
+    header_lines = [line_number for line_number, _ in headers]
+    grouped: list[list[TaskInfo]] = [[] for _ in headers]
 
-    for task in tasks:
-        if task.indentation_level == 0:
-            current_step = task.name
-            step_order.append(current_step)
-            step_totals[current_step] = 0
-            step_completed[current_step] = 0
-            step_incomplete[current_step] = 0
-            step_incomplete_tasks[current_step] = []
-        elif current_step is not None:
-            step_totals[current_step] += 1
-            if task.is_complete:
-                step_completed[current_step] += 1
-            else:
-                step_incomplete[current_step] += 1
-                step_incomplete_tasks[current_step].append(task.name)
+    for task in _parse_task_lines(section_content):
+        index = bisect.bisect_left(header_lines, task.line_number) - 1
+        if index >= 0:
+            grouped[index].append(task)
 
-    # For steps with no sub-tasks, count the step itself
-    for step_name in step_order:
-        if step_totals[step_name] == 0:
-            step_totals[step_name] = 1
-            for task in tasks:
-                if task.name == step_name and task.indentation_level == 0:
-                    if task.is_complete:
-                        step_completed[step_name] = 1
-                    else:
-                        step_incomplete[step_name] = 1
-                        step_incomplete_tasks[step_name].append(step_name)
-                    break
+    progress: dict[str, dict[str, int | list[str]]] = {}
+    for (_, step_name), tasks in zip(headers, grouped, strict=True):
+        if step_name and tasks:
+            _save_step_progress(progress, step_name, tasks)
 
-    steps: dict[str, dict[str, int | list[str]]] = {}
-    for step_name in step_order:
-        steps[step_name] = {
-            "total": step_totals[step_name],
-            "completed": step_completed[step_name],
-            "incomplete": step_incomplete[step_name],
-            "incomplete_tasks": step_incomplete_tasks[step_name],
-        }
+    return progress
 
-    return steps
+
+def _save_step_progress(
+    progress: dict[str, dict[str, int | list[str]]],
+    step_name: str,
+    tasks: list[TaskInfo],
+) -> None:
+    """Helper to save step progress information."""
+    total = len(tasks)
+    completed = sum(1 for t in tasks if t.is_complete)
+    incomplete = total - completed
+    incomplete_task_names = [t.name for t in tasks if not t.is_complete]
+
+    progress[step_name] = {
+        "total": total,
+        "completed": completed,
+        "incomplete": incomplete,
+        "incomplete_tasks": incomplete_task_names,
+    }
+
+
+def is_task_done(task_name: str, folder_path: str = "pr_info") -> bool:
+    """Check if specific task is marked as complete.
+
+    Args:
+        task_name: Name of task to check (case-insensitive exact match)
+        folder_path: Path to folder containing TASK_TRACKER.md (default: "pr_info")
+
+    Returns:
+        True if task is complete ([x] or [X]), False if incomplete or not found
+    """
+    # Read the tracker file
+    content = _read_task_tracker(folder_path)
+
+    # Find the Implementation Steps section
+    section_content = _find_implementation_section(content)
+
+    # Parse all tasks
+    all_tasks = _parse_task_lines(section_content)
+
+    # Normalize the input task name for comparison
+    normalized_input = normalize_task_name(task_name)
+
+    # Find matching task using case-insensitive exact matching
+    for task in all_tasks:
+        normalized_task = normalize_task_name(task.name)
+        if normalized_task == normalized_input:
+            return task.is_complete
+
+    # Task not found - return False
+    return False
 
 
 def validate_task_tracker(folder_path: str = "pr_info") -> None:
@@ -291,30 +563,7 @@ def validate_task_tracker(folder_path: str = "pr_info") -> None:
         TaskTrackerSectionNotFoundError: If Tasks section is missing.
         TaskTrackerError: If no tasks are found.
     """
-    lines = _read_tracker_file(folder_path)
-    start = _find_tasks_section(lines)
-    tasks = _parse_tasks(lines, start)
-    if not tasks:
+    content = _read_task_tracker(folder_path)
+    section = _find_implementation_section(content)
+    if not _parse_task_lines(section):
         raise TaskTrackerError("No tasks found in the Tasks section")
-
-
-def is_task_done(task_name: str, folder_path: str = "pr_info") -> bool:
-    """Check if specific task is marked as complete.
-
-    Args:
-        task_name: Name of the task to check.
-        folder_path: Path to the folder containing TASK_TRACKER.md.
-
-    Returns:
-        True if the task is complete.
-
-    Raises:
-        TaskTrackerError: If the task is not found.
-    """
-    lines = _read_tracker_file(folder_path)
-    start = _find_tasks_section(lines)
-    tasks = _parse_tasks(lines, start)
-    for task in tasks:
-        if task.name == task_name:
-            return task.is_complete
-    raise TaskTrackerError(f"Task not found: {task_name}")
