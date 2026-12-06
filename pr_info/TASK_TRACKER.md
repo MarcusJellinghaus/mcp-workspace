@@ -103,9 +103,9 @@ See [step_11.md](./steps/step_11.md)
 ### Step 12: Docs — usage text, README, release notes
 See [step_12.md](./steps/step_12.md)
 
-- [ ] Implementation (pinned usage-text tests + `reference.py`, README, release notes)
-- [ ] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (pinned usage-text tests + `reference.py`, README, release notes)
+- [x] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

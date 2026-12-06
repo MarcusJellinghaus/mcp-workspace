@@ -1,5 +1,12 @@
 # Release notes
 
+## Next minor release — check_branch_status issue target (#456)
+
+- `check_branch_status(issue=N)` checks issue N's branch, taken from GitHub: its single linked branch, else the single open PR that closes it (target repository only). Ambiguous or unresolvable → `Error: …` listing the candidates and why each was ignored.
+- Checked-out branch → full local checks with N as the issue. Any other branch, or `reference_name=R` → remote mode from GitHub only: `Target:` first line, `Tasks=NOT_CHECKED`, never `Ready to merge` (`GitHub checks clean — task tracker not checked`); rebase status from GitHub compare.
+- `issue` needs a GitHub token. No arguments → unchanged output.
+- Python API: `collect_branch_status(..., *, target=None)`, `BranchStatusReport.remote` / `target_label`, `TaskTrackerStatus.NOT_CHECKED`.
+
 ## Next minor release — base-branch detection that builds its own managers (#458)
 
 - New `detect_base_branch(project_dir, current_branch=None, issue_data=None) -> str | None` and `detect_base_branch_with_source(...) -> tuple[str, BaseBranchSource] | None`, exported from `github_operations`. They build `PullRequestManager` / `IssueManager` from `project_dir` (a manager that can't be built, e.g. no token, is skipped) and run the `git_operations` detection: issue Base Branch → PR base → merge-base → default branch.
