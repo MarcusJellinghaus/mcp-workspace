@@ -30,7 +30,6 @@ from ._cache_io import (
     _get_cache_file_path,
     _load_cache_file,
     _log_cache_metrics,
-    _save_cache_file,
     merge_into_cache_file,
 )
 from .cache_dependencies import reread_blocked_issues, reread_newly_blocked_issues
@@ -668,6 +667,7 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
             | blocked_keys
             | newly_blocked_keys
         )
+        before_links = dict(cache_data["issues"])
         update_cache_links(
             issue_manager,
             repo_identifier,
@@ -692,11 +692,27 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
         if was_full_refresh:
             cache_data["last_full_refresh"] = format_for_cache(now)
 
-        # Step 6: Save cache
-        if _save_cache_file(_get_cache_file_path(repo_identifier), cache_data):
-            _log_cache_metrics(
-                "save", repo_name, total_issues=len(cache_data["issues"])
-            )
+        # Step 6: Merge into the file under the cache lock, so writes other
+        # processes made since the load survive. A full refresh cleared the
+        # cache, so every remaining key was fetched or put back. Link-only
+        # keys are those update_cache_links replaced. A lock failure returns
+        # False here and never reaches the API-failure path below.
+        issues = cache_data["issues"]
+        fetched = set(issues) if was_full_refresh else reread_keys & issues.keys()
+        link_only = {
+            k for k, v in issues.items() if v is not before_links.get(k)
+        } - fetched
+        updates: dict[str, IssueData | None] = {k: issues[k] for k in fetched}
+        updates.update(dict.fromkeys(issues_snapshot.keys() - issues.keys()))
+        if merge_into_cache_file(
+            _get_cache_file_path(repo_identifier),
+            updates,
+            {k: cached_at[k] for k in fetched if k in cached_at},
+            loaded=loaded,
+            link_only={k: issues[k] for k in link_only},
+            metadata=cache_data,
+        ):
+            _log_cache_metrics("save", repo_name, total_issues=len(issues))
     except GitHubRateLimitError:
         # Already converted (e.g. step 5b); keep its original __cause__.
         raise

@@ -586,8 +586,10 @@ class TestCacheBookkeeping:
         mock_now.return_value = self.NOW
         cache_file = tmp_path / "test.json"
         mock_path.return_value = cache_file
-        # Seed a stale cached_at entry for an issue no longer returned.
+        # Seed a stale cached_at entry for a cached issue no longer returned;
+        # the merge drops it together with the entry.
         seed = self._incremental_seed()
+        seed["issues"]["999"] = _make_cursor_issue(999, "2025-12-01T00:00:00Z")
         seed["cached_at"] = {"999": "2025-12-01T00:00:00+00:00"}
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = [
             _make_cursor_issue(10, "2025-12-31T09:00:00Z"),

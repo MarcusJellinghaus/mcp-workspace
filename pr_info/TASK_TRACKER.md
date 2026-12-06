@@ -61,9 +61,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 7: `get_all_cached_issues` step 6 through the locked merge — [step_7.md](./steps/step_7.md)
 
-- [ ] Implementation: extended `test_cache_locked_merge.py`, test retargets + key sets and `merge_into_cache_file` call in `cache.py`, release notes
-- [ ] Quality checks: pylint, pytest (incl. serial performance tests), mypy, vulture, file size — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: extended `test_cache_locked_merge.py`, test retargets + key sets and `merge_into_cache_file` call in `cache.py`, release notes
+- [x] Quality checks: pylint, pytest (incl. serial performance tests), mypy, vulture, file size — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

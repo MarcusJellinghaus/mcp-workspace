@@ -84,7 +84,7 @@ def _run(
         )
 
 
-_SAVE_TARGET = "mcp_workspace.github_operations.issues.cache._save_cache_file"
+_SAVE_TARGET = "mcp_workspace.github_operations.issues._cache_io._save_cache_file"
 
 
 class TestIssueCacheRateLimit:
