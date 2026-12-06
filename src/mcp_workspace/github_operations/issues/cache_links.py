@@ -40,7 +40,13 @@ from ._cache_io import (
     _log_cache_metrics,
     merge_into_cache_file,
 )
-from .types import DependencyRef, IssueData, IssueParentData, IssueRefData
+from .types import (
+    LINK_FIELDS,
+    DependencyRef,
+    IssueData,
+    IssueParentData,
+    IssueRefData,
+)
 
 if TYPE_CHECKING:
     from .manager import IssueManager
@@ -54,15 +60,6 @@ LinkAction = Literal["list", "clear", "keep"]
 _KINDS: tuple[LinkKind, ...] = ("blocked_by", "sub_issues")
 
 _PENDING = "sub_issues_relist_pending"
-
-# Cached-only fields an API read never returns; every entry writer keeps them.
-LINK_FIELDS: tuple[str, ...] = (
-    "blocked_by",
-    "sub_issues",
-    "blocked_by_listed",
-    "sub_issues_listed",
-    _PENDING,
-)
 
 
 def carry_over_links(new: IssueData, previous: IssueData | None) -> IssueData:
@@ -381,8 +378,10 @@ def refresh_issue_in_cache(
     next poll lists it. Parent entries keep their ``cached_at`` stamp.
 
     Never touches ``last_checked``, ``updates_covered_through``,
-    ``last_full_refresh`` or ``version``. Until MW2's lock lands, a poll
-    running at the same time can overwrite this write.
+    ``last_full_refresh`` or ``version``. The write runs under the cache lock;
+    a label another process wrote since the load wins, for the own entry and
+    for the parents. A lock failure leaves the file unchanged and still
+    returns the entry.
 
     Args:
         repo_identifier: The cached repository
@@ -414,13 +413,13 @@ def refresh_issue_in_cache(
     # mistaken for the PR ValueError, which propagates unchanged.
     except IssueIdentityMismatchError as e:
         logger.info(f"Issue #{number} in {repo_full_name} was transferred: {e}")
-        merge_into_cache_file(path, {key: None}, {})
+        merge_into_cache_file(path, {key: None}, {}, loaded=cached)
         return None
     except GithubException as e:
         if e.status not in (404, 410):
             raise
         logger.info(f"Issue #{number} in {repo_full_name} is gone ({e.status})")
-        merge_into_cache_file(path, {key: None}, {})
+        merge_into_cache_file(path, {key: None}, {}, loaded=cached)
         return None
 
     previous = cached.get(key)
@@ -461,7 +460,9 @@ def refresh_issue_in_cache(
         parent = cached[parent_key]
         if parent_key not in done and parent.get("state") == "open":
             updates[parent_key] = cast(IssueData, {**parent, _PENDING: True})
-    merge_into_cache_file(path, updates, {key: format_for_cache(now_utc())})
+    merge_into_cache_file(
+        path, updates, {key: format_for_cache(now_utc())}, loaded=cached
+    )
     if rate_limited is not None:
         raise rate_limited
     return entry

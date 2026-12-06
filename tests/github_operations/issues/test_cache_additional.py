@@ -23,7 +23,7 @@ class TestAdditionalIssuesParameter:
     """Tests for additional_issues parameter in get_all_cached_issues."""
 
     def test_additional_issues_fetched_and_cached(
-        self, mock_cache_issue_manager: Mock
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         """Test that additional issues are fetched via API and added to cache.
 
@@ -80,13 +80,10 @@ class TestAdditionalIssuesParameter:
                 "mcp_workspace.github_operations.issues.cache._load_cache_file"
             ) as mock_load,
             patch(
-                "mcp_workspace.github_operations.issues.cache._save_cache_file"
+                "mcp_workspace.github_operations.issues._cache_io._save_cache_file"
             ) as mock_save,
         ):
-            import tempfile
-            from pathlib import Path
-
-            mock_path.return_value = Path(tempfile.gettempdir()) / "test_cache.json"
+            mock_path.return_value = tmp_path / "test_cache.json"
             mock_load.return_value = {"last_checked": None, "issues": {}}
             mock_save.return_value = True
 
@@ -113,7 +110,7 @@ class TestAdditionalIssuesParameter:
             assert "123" in saved_data["issues"]
 
     def test_no_additional_issues_backward_compatible(
-        self, mock_cache_issue_manager: Mock
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         """Test backward compatibility when additional_issues not provided.
 
@@ -151,13 +148,10 @@ class TestAdditionalIssuesParameter:
                 "mcp_workspace.github_operations.issues.cache._load_cache_file"
             ) as mock_load,
             patch(
-                "mcp_workspace.github_operations.issues.cache._save_cache_file"
+                "mcp_workspace.github_operations.issues._cache_io._save_cache_file"
             ) as mock_save,
         ):
-            import tempfile
-            from pathlib import Path
-
-            mock_path.return_value = Path(tempfile.gettempdir()) / "test_cache.json"
+            mock_path.return_value = tmp_path / "test_cache.json"
             mock_load.return_value = {"last_checked": None, "issues": {}}
             mock_save.return_value = True
 
@@ -175,7 +169,10 @@ class TestAdditionalIssuesParameter:
             assert result[0]["state"] == "open"
 
     def test_additional_issues_with_api_failure(
-        self, mock_cache_issue_manager: Mock, caplog: pytest.LogCaptureFixture
+        self,
+        mock_cache_issue_manager: Mock,
+        caplog: pytest.LogCaptureFixture,
+        tmp_path: Path,
     ) -> None:
         """Test graceful handling when API fails for additional issue.
 
@@ -221,13 +218,10 @@ class TestAdditionalIssuesParameter:
                 "mcp_workspace.github_operations.issues.cache._load_cache_file"
             ) as mock_load,
             patch(
-                "mcp_workspace.github_operations.issues.cache._save_cache_file"
+                "mcp_workspace.github_operations.issues._cache_io._save_cache_file"
             ) as mock_save,
         ):
-            import tempfile
-            from pathlib import Path
-
-            mock_path.return_value = Path(tempfile.gettempdir()) / "test_cache.json"
+            mock_path.return_value = tmp_path / "test_cache.json"
             mock_load.return_value = {"last_checked": None, "issues": {}}
             mock_save.return_value = True
 
@@ -245,7 +239,9 @@ class TestAdditionalIssuesParameter:
             assert len(result) == 1
             assert result[0]["number"] == 100
 
-    def test_additional_issues_empty_list(self, mock_cache_issue_manager: Mock) -> None:
+    def test_additional_issues_empty_list(
+        self, mock_cache_issue_manager: Mock, tmp_path: Path
+    ) -> None:
         """Test that empty additional_issues list behaves as if not provided.
 
         Given: Cache with open issues
@@ -282,13 +278,10 @@ class TestAdditionalIssuesParameter:
                 "mcp_workspace.github_operations.issues.cache._load_cache_file"
             ) as mock_load,
             patch(
-                "mcp_workspace.github_operations.issues.cache._save_cache_file"
+                "mcp_workspace.github_operations.issues._cache_io._save_cache_file"
             ) as mock_save,
         ):
-            import tempfile
-            from pathlib import Path
-
-            mock_path.return_value = Path(tempfile.gettempdir()) / "test_cache.json"
+            mock_path.return_value = tmp_path / "test_cache.json"
             mock_load.return_value = {"last_checked": None, "issues": {}}
             mock_save.return_value = True
 
@@ -328,7 +321,7 @@ class TestApiFailureHandling:
         )
 
     @patch(
-        "mcp_workspace.github_operations.issues.cache._save_cache_file",
+        "mcp_workspace.github_operations.issues._cache_io._save_cache_file",
         return_value=True,
     )
     @patch("mcp_workspace.github_operations.issues.cache.now_utc")
@@ -376,7 +369,7 @@ class TestApiFailureHandling:
         assert result[0]["number"] == 1
 
     @patch(
-        "mcp_workspace.github_operations.issues.cache._save_cache_file",
+        "mcp_workspace.github_operations.issues._cache_io._save_cache_file",
         return_value=True,
     )
     @patch("mcp_workspace.github_operations.issues.cache.now_utc")
@@ -419,7 +412,7 @@ class TestApiFailureHandling:
         assert returned_numbers == {1, 2, 3}
 
     @patch(
-        "mcp_workspace.github_operations.issues.cache._save_cache_file",
+        "mcp_workspace.github_operations.issues._cache_io._save_cache_file",
         return_value=True,
     )
     @patch("mcp_workspace.github_operations.issues.cache.now_utc")
@@ -462,7 +455,7 @@ class TestApiFailureHandling:
         assert returned_numbers == {10, 20}
 
     @patch(
-        "mcp_workspace.github_operations.issues.cache._save_cache_file",
+        "mcp_workspace.github_operations.issues._cache_io._save_cache_file",
         return_value=True,
     )
     @patch("mcp_workspace.github_operations.issues.cache.now_utc")
@@ -510,7 +503,7 @@ class TestApiFailureHandling:
         assert result[0]["number"] == 1
 
     @patch(
-        "mcp_workspace.github_operations.issues.cache._save_cache_file",
+        "mcp_workspace.github_operations.issues._cache_io._save_cache_file",
         return_value=True,
     )
     @patch("mcp_workspace.github_operations.issues.cache.now_utc")

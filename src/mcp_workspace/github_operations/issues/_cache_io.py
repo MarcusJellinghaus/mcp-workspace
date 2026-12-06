@@ -12,14 +12,14 @@ import logging
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict, cast
 
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from mcp_workspace.utils.timezone_utils import parse_iso_timestamp
 
-from ..caching._store import _save_cache_file, load_json
+from ..caching._store import _save_cache_file, load_json, run_locked
 from ..caching._store import cache_file_path as _store_cache_file_path
-from .types import IssueData
+from .types import LINK_FIELDS, IssueData
 
 __all__ = [
     "CacheData",
@@ -107,18 +107,73 @@ def _load_cache_file(cache_file_path: Path) -> CacheData:
     }
 
 
-def merge_into_cache_file(
+def _parsed_timestamp(value: Any) -> datetime | None:
+    """Return the parsed ISO timestamp; None when not a string or unparseable."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return parse_iso_timestamp(value)
+    except ValueError:
+        return None
+
+
+def _newer(disk: Any, mine: Any) -> Any:
+    """Return the later of two ISO timestamps; a missing or unparseable one loses.
+
+    A tie, or both unusable, returns ``mine``.
+    """
+    disk_at = _parsed_timestamp(disk)
+    mine_at = _parsed_timestamp(mine)
+    if disk_at is None:
+        return mine
+    if mine_at is None or disk_at > mine_at:
+        return disk
+    return mine
+
+
+def _link_fields_only(disk_entry: IssueData, entry: IssueData) -> IssueData:
+    """Return the disk entry with only its link fields taken from ``entry``.
+
+    A link field ``entry`` holds is set; one it lacks is dropped.
+    """
+    mine: Mapping[str, Any] = entry
+    merged = {k: v for k, v in disk_entry.items() if k not in LINK_FIELDS}
+    merged.update({f: mine[f] for f in LINK_FIELDS if f in mine})
+    return cast(IssueData, merged)
+
+
+def merge_into_cache_file(  # pylint: disable=too-many-arguments
     cache_file_path: Path,
     issues: Mapping[str, IssueData | None],
     cached_at: Mapping[str, str],
+    *,
+    loaded: Mapping[str, IssueData],
+    link_only: Mapping[str, IssueData] | None = None,
+    metadata: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Reload the cache file, merge entries and stamps, save.
+    """Reload the cache file under the cache lock, merge, save.
 
-    The single write point for partial cache updates (MW2 adds its lock here).
-    Reloads first because another process may have rewritten the file since it
-    was read. Never touches ``last_checked``, ``updates_covered_through``,
-    ``last_full_refresh`` or ``version``: bumping ``last_checked`` would extend
-    the duplicate protection window forever.
+    The single locked merge for the issue cache. Reloads first because another
+    process may have rewritten the file since ``loaded`` was read. Per key:
+
+    - ``issues[k]`` is an entry → this call's entry. When the disk entry
+      differs from ``loaded[k]`` (a key on disk but absent from ``loaded``
+      counts as changed), another process wrote it since the load, so its
+      ``labels`` win.
+    - ``issues[k]`` is None → the entry and its ``cached_at`` stamp are dropped.
+    - ``link_only[k]`` → the disk entry, with only the ``LINK_FIELDS`` taken
+      from this call (set when present, deleted otherwise). Skipped when the
+      key is gone from disk.
+    - any other key → as on disk.
+
+    The stamps in ``cached_at`` are written; all others stay as on disk.
+
+    Without ``metadata``, ``last_checked``, ``last_full_refresh``,
+    ``updates_covered_through`` and ``version`` stay as on disk: bumping
+    ``last_checked`` would extend the duplicate protection window. With it,
+    ``last_checked`` and ``last_full_refresh`` keep the newer of disk and
+    ``metadata``; ``updates_covered_through`` and ``version`` come from
+    ``metadata``. No other ``metadata`` key is read.
 
     Args:
         cache_file_path: Path to the cache file
@@ -126,23 +181,47 @@ def merge_into_cache_file(
             drops the entry and its ``cached_at`` stamp.
         cached_at: Stamps to write. An entry given without a stamp keeps the
             stamp already on disk.
+        loaded: The entries as this caller loaded them; the conflict baseline.
+        link_only: Entries whose link fields alone are written.
+        metadata: Cache-level fields to merge, or None to leave them as on disk.
 
     Returns:
-        The result of ``_save_cache_file``; False when both mappings are empty
-        (no file I/O at all).
+        True when saved. False when there is nothing to write (no file I/O at
+        all), the save failed, or the lock could not be taken (a warning is
+        logged and nothing is written).
     """
-    if not issues and not cached_at:
+    if not issues and not cached_at and not link_only and metadata is None:
         return False
-    on_disk = _load_cache_file(cache_file_path)
-    stamps = on_disk.setdefault("cached_at", {})
-    for key, issue in issues.items():
-        if issue is None:
-            on_disk["issues"].pop(key, None)
-            stamps.pop(key, None)
-        else:
-            on_disk["issues"][key] = issue
-    stamps.update(cached_at)
-    return _save_cache_file(cache_file_path, on_disk)
+
+    def update() -> bool:
+        on_disk = _load_cache_file(cache_file_path)
+        disk_issues = on_disk["issues"]
+        stamps = on_disk.setdefault("cached_at", {})
+        for key, issue in issues.items():
+            if issue is None:
+                disk_issues.pop(key, None)
+                stamps.pop(key, None)
+            elif key in disk_issues and disk_issues[key] != loaded.get(key):
+                disk_labels = disk_issues[key].get("labels", [])
+                disk_issues[key] = cast(IssueData, {**issue, "labels": disk_labels})
+            else:
+                disk_issues[key] = issue
+        for key, entry in (link_only or {}).items():
+            if key in disk_issues:
+                disk_issues[key] = _link_fields_only(disk_issues[key], entry)
+        stamps.update(cached_at)
+        if metadata is not None:
+            on_disk["last_checked"] = _newer(
+                on_disk.get("last_checked"), metadata.get("last_checked")
+            )
+            on_disk["last_full_refresh"] = _newer(
+                on_disk.get("last_full_refresh"), metadata.get("last_full_refresh")
+            )
+            on_disk["updates_covered_through"] = metadata.get("updates_covered_through")
+            on_disk["version"] = metadata.get("version")
+        return _save_cache_file(cache_file_path, on_disk)
+
+    return run_locked(cache_file_path, update)
 
 
 def _log_cache_metrics(action: str, repo_name: str, **kwargs: Any) -> None:

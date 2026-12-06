@@ -171,6 +171,7 @@ path = "mcp_workspace.traffic_log"
 layer = "utilities"
 depends_on = [
     { path = "mcp_workspace.config" },
+    { path = "mcp_workspace.utils" },
 ]
 
 [[modules]]

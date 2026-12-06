@@ -1,10 +1,17 @@
 # Release notes
 
+## Next minor release — cache file lock (#451)
+
+- New public module `mcp_workspace.utils.file_lock` (stdlib only): `file_lock(path, timeout)` context manager, raising `FileLockTimeout` (a `TimeoutError`, so an `OSError`) when the lock is still held after `timeout`; plus the primitive `try_lock_fd` / `unlock_fd`.
+- Every read-modify-write of the issue, PR and branch caches runs under `<cache file>.lock`, with a 5 s timeout. A lock failure skips that save with a warning; the call still returns its data.
+- `get_all_cached_issues` merges into the cache file instead of overwriting it: label writes and single-issue refreshes made by other processes during a poll survive. For an entry changed on disk since the poll loaded it, the disk labels win.
+- The traffic log now locks a high-offset byte (was byte 0), like `file_lock`. An old and a new install appending to the same traffic log at once don't exclude each other, so their lines can interleave.
+
 ## Next minor release — issue cache links (#450)
 
 - `get_all_cached_issues` entries carry `blocked_by` refs, `sub_issues` refs, `parent`, and the payload counts `sub_issues_total` / `sub_issues_completed`. Epic progress is counted from the states of the `sub_issues` refs.
 - Cache schema v3: the first poll after the update does a full refresh, with link calls. An install still writing v2 to the same cache file forces a full refresh on every poll, so update mcp-workspace on the hub machine (mcp-coder tool env) and on the Jenkins agents together.
-- New `refresh_issue_in_cache(repo_identifier, issue_manager, number)` (exported from `github_operations.issues`, with `IssueRefData`) re-reads one issue and writes only its entry and the sub-issue refs of its old and new parent. Until MW2's lock lands, a poll running at the same time can overwrite it.
+- New `refresh_issue_in_cache(repo_identifier, issue_manager, number)` (exported from `github_operations.issues`, with `IssueRefData`) re-reads one issue and writes only its entry and the sub-issue refs of its old and new parent.
 
 ## Next minor release — github_issue_view shows the issue's PRs (#440)
 

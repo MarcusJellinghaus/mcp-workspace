@@ -114,6 +114,16 @@ class IssueData(TypedDict):
     sub_issues_relist_pending: NotRequired[bool]
 
 
+# Cached-only fields an API read never returns; every entry writer keeps them.
+LINK_FIELDS: tuple[str, ...] = (
+    "blocked_by",
+    "sub_issues",
+    "blocked_by_listed",
+    "sub_issues_listed",
+    "sub_issues_relist_pending",
+)
+
+
 DependencyKind = Literal["blocked_by", "blocking"]
 
 
@@ -339,6 +349,7 @@ __all__ = [
     "IssueData",
     "IssueRefData",
     "IssueParentData",
+    "LINK_FIELDS",
     "CommentData",
     "EventData",
     "DependencyKind",

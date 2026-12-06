@@ -102,12 +102,14 @@ class TestSetIssueLabelsInCache:
         assert any("#123" in msg for msg in debug_messages)
         assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
-    def test_failed_save_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_failed_save_logs_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """A failed save is logged as a warning and does not raise."""
         caplog.set_level(logging.WARNING, logger=_CACHE_LOGGER)
 
         with (
-            patch(_CACHE_PATH_TARGET, return_value=Path("/fake/cache.json")),
+            patch(_CACHE_PATH_TARGET, return_value=tmp_path / "cache.json"),
             patch(
                 f"{_CACHE_LOGGER}._load_cache_file",
                 return_value={
@@ -124,12 +126,14 @@ class TestSetIssueLabelsInCache:
         warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
         assert any("#123" in msg for msg in warnings)
 
-    def test_load_error_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_load_error_logs_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """An exception while loading is caught and logged as a warning."""
         caplog.set_level(logging.WARNING, logger=_CACHE_LOGGER)
 
         with (
-            patch(_CACHE_PATH_TARGET, return_value=Path("/fake/cache.json")),
+            patch(_CACHE_PATH_TARGET, return_value=tmp_path / "cache.json"),
             patch(
                 f"{_CACHE_LOGGER}._load_cache_file",
                 side_effect=Exception("Cache error"),
@@ -380,7 +384,7 @@ class TestCacheIssueUpdate:
             )
 
     def test_update_issue_labels_file_permission_error(
-        self, caplog: pytest.LogCaptureFixture
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         """Test handling of file permission errors."""
         caplog.set_level(
@@ -399,7 +403,7 @@ class TestCacheIssueUpdate:
                 "mcp_workspace.github_operations.issues.cache_labels._save_cache_file"
             ) as mock_save,
         ):
-            mock_path.return_value = Path("/fake/cache.json")
+            mock_path.return_value = tmp_path / "cache.json"
             mock_load.return_value = {
                 "last_checked": "2025-01-03T10:30:00Z",
                 "issues": {
@@ -622,7 +626,7 @@ class TestCacheUpdateIntegration:
             assert "status-06:implementing" in issue_456_labels
 
     def test_cache_update_failure_does_not_break_dispatch(
-        self, caplog: pytest.LogCaptureFixture
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         """Test that cache update failures don't interrupt dispatch workflow."""
         caplog.set_level(
@@ -639,7 +643,7 @@ class TestCacheUpdateIntegration:
                 side_effect=Exception("Cache error"),
             ),
         ):
-            mock_path.return_value = Path("/nonexistent/cache.json")
+            mock_path.return_value = tmp_path / "cache.json"
 
             # Cache update failure should not raise exception
             try:
