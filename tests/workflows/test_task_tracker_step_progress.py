@@ -88,3 +88,31 @@ def test_phase_header_continues_the_step(tmp_path: Path) -> None:
     assert progress["Step 1: A"]["total"] == 2
     assert progress["Step 1: A"]["incomplete_tasks"] == ["A2"]
     assert progress["Step 2: B"]["total"] == 1
+
+
+def test_duplicate_header_text_last_step_with_tasks_wins(tmp_path: Path) -> None:
+    folder = _write_tracker(
+        tmp_path,
+        """## Tasks
+### Step 1: Same
+- [x] First1
+- [x] First2
+### Step 2: Other
+- [x] O1
+### Step 1: Same
+- [ ] Second1
+### Step 1: Same
+## Pull Request
+- [ ] PR review
+""",
+    )
+
+    progress = get_step_progress(folder)
+
+    assert list(progress) == ["Step 1: Same", "Step 2: Other"]
+    assert progress["Step 1: Same"] == {
+        "total": 1,
+        "completed": 0,
+        "incomplete": 1,
+        "incomplete_tasks": ["Second1"],
+    }
