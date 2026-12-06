@@ -23,6 +23,49 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: `file_lock` helper (primitive + context manager) — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: tests in `tests/utils/test_file_lock.py` + `src/mcp_workspace/utils/file_lock.py`
+- [ ] Quality checks: pylint, pytest, mypy, tach, lint-imports — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: `traffic_log` on the shared primitive, tach — [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation: `traffic_log.py` uses `try_lock_fd` / `unlock_fd`; `tach.toml` dependency (existing traffic log tests unchanged)
+- [ ] Quality checks: pylint, pytest, mypy, tach, lint-imports — fix all issues
+- [ ] Commit message prepared
+
+### Step 3: `cache_lock`, `run_locked` and `os.replace` retries in `_store` — [step_3.md](./steps/step_3.md)
+
+- [ ] Implementation: `TestCacheLock`, updated `TestSaveCacheFileAtomicity` + `caching/_store.py`
+- [ ] Quality checks: pylint, pytest, mypy, tach — fix all issues
+- [ ] Commit message prepared
+
+### Step 4: Label helpers under the cache lock, two-process test — [step_4.md](./steps/step_4.md)
+
+- [ ] Implementation: fake-path fixes in `test_cache_update.py`, new `test_cache_labels_lock.py` + `cache_labels.py` via `run_locked`
+- [ ] Quality checks: pylint, pytest, mypy, file size — fix all issues
+- [ ] Commit message prepared
+
+### Step 5: PR and branch caches under the cache lock — [step_5.md](./steps/step_5.md)
+
+- [ ] Implementation: lock-held / lock-failure tests + `pull_requests.py` and `branches.py` via `run_locked`
+- [ ] Quality checks: pylint, pytest, mypy — fix all issues
+- [ ] Commit message prepared
+
+### Step 6: Locked merge in `merge_into_cache_file` — [step_6.md](./steps/step_6.md)
+
+- [ ] Implementation: `test_cache_merge.py`, `test_cache_locked_merge.py`, refresh-issue tests + `LINK_FIELDS` move, `merge_into_cache_file` with `loaded` / `link_only` / `metadata`, `loaded` snapshot passed by callers
+- [ ] Quality checks: pylint, pytest, mypy, vulture, file size — fix all issues
+- [ ] Commit message prepared
+
+### Step 7: `get_all_cached_issues` step 6 through the locked merge — [step_7.md](./steps/step_7.md)
+
+- [ ] Implementation: extended `test_cache_locked_merge.py`, test retargets + key sets and `merge_into_cache_file` call in `cache.py`, release notes
+- [ ] Quality checks: pylint, pytest (incl. serial performance tests), mypy, vulture, file size — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against `main`, address findings
+- [ ] PR summary prepared
