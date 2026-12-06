@@ -67,14 +67,15 @@ def get_issue_branch_candidates(self, issue_number: int) -> IssueBranchCandidate
 - Request like `issues/issue_prs.py::query_issue_prs`: `requester = self._github_client._Github__requester`; `requester.requestJsonAndCheck("POST", requester.graphql_url, input={"query": …, "variables": …})` (keep the existing `type: ignore` / pylint comments pattern). A partial response keeps its readable parts.
 - **No** `@_handle_github_errors`; transport/API errors propagate.
 - Rate limit in the body: `graphql_rate_limit_error(result)` from `..caching.errors` → `raise` it. Import it function-locally (same reason as `_invalidate_branch_cache`: load-time cycle through `caching`).
-- Invalid number → `ValueError` (`validate_issue_number_or_log`). `_get_repository()` is `None` → `raise BranchLookupError(self._last_repository_error or "Failed to get repository")`. `repository` or `issue` null → `raise BranchLookupError(f"Issue #{n} not found")`.
+- Invalid number → `ValueError` (`validate_issue_number` from `issues/base.py`, which raises; not `validate_issue_number_or_log`, which only logs and returns `False`). `_get_repository()` is `None` → `raise BranchLookupError(self._last_repository_error or "Failed to get repository")`. `repository` or `issue` null → `raise BranchLookupError(f"Issue #{n} not found")`.
 - Parser uses `.get()` everywhere: a null/non-dict node, or a closing-PR node without `number`/`headRefName` or with a missing or non-string `state` → appended to `unreadable` (`"linked branch {i}"`, `"closing PR {i}"`, 1-based). Never raises on a readable `issue` dict.
 - Export nothing new from `issues/__init__.py` (import from the module directly).
 
 ## ALGORITHM
 
 ```
-validate number; repo = _get_repository() or raise BranchLookupError
+validate_issue_number(n)   # raises ValueError
+repo = _get_repository() or raise BranchLookupError
 _, result = requester.requestJsonAndCheck(POST, graphql_url, query, {owner, repo, issueNumber})
 if (rl := graphql_rate_limit_error(result)): raise rl
 repository = (result.get("data") or {}).get("repository"); issue = repository and repository.get("issue")
