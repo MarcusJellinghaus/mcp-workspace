@@ -22,7 +22,7 @@ def collect_remote_branch_status(
 
 ## HOW
 
-- Imports from `branch_status`: `BranchStatusReport`, `create_empty_report`, `_collect_issue_context`, `_malformed_base`, `_collect_pr_section`, `_collect_github_label`, `_marked_comment_context`, `_generate_recommendations`, `_LINKED_BRANCH_BLOCKS_KEY`; `_collect_ci_status` from `branch_status_ci`; `linked_branch_blocks`, `CIStatus` from `branch_status_rendering`; managers from `github_operations`; `config` for trusted commenters; `TaskTrackerStatus`.
+- Imports from `branch_status`: `BranchStatusReport`, `create_empty_report`, `_collect_issue_context`, `_malformed_base`, `_collect_pr_section`, `_collect_github_label`, `_marked_comment_context`; `_generate_recommendations`, `_LINKED_BRANCH_BLOCKS_KEY` from `branch_status_recommendations` (not the test-compatibility re-exports in `branch_status`); `_collect_ci_status` from `branch_status_ci`; `linked_branch_blocks`, `CIStatus` from `branch_status_rendering`; managers from `github_operations`; `config` for trusted commenters; `TaskTrackerStatus`.
 - Managers built once from `target.manager_kwargs(project_dir)`: `IssueManager(**kw)`, `PullRequestManager(**kw)`, `CIResultsManager(**kw)`. A construction failure falls through to the outer fallback.
 - Every GitHub-backed piece absorbs its own errors (head → `None`, default branch → `None`, PR base → skipped, compare → unknown). The whole body sits in one `try`; any exception → fallback report.
 - Default branch: `pr_manager.get_default_branch()` in a broad `try` (not `PullRequestManager.default_branch`, which is `""` in `repo_url` mode).
