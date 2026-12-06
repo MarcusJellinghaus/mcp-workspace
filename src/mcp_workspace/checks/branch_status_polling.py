@@ -8,6 +8,7 @@ parallel before delegating to ``collect_branch_status``.
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,14 +29,58 @@ _PR_POLL_INTERVAL = 20
 _MAX_CONSECUTIVE_ERRORS = 3
 
 
-async def _wait_for_ci(project_dir: Path, branch_name: str, timeout: int) -> float:
+async def _run_is_stale(
+    project_dir: Path,
+    branch_name: str,
+    run_sha: str | None,
+    head_sha: Callable[[], str | None] | None,
+) -> bool:
+    """Return True when the run predates the branch head.
+
+    With ``head_sha`` the remote head decides; without it, local refs decide.
+
+    Raises:
+        RuntimeError: ``head_sha`` returned ``None``; the caller counts it
+            as a poll error.
+    """
+    if head_sha is None:
+        return await asyncio.to_thread(
+            _is_stale_ci_run, project_dir, branch_name, run_sha
+        )
+    head = await asyncio.to_thread(head_sha)
+    if head is None:
+        raise RuntimeError(f"head of branch {branch_name} could not be read")
+    return bool(run_sha) and run_sha != head
+
+
+async def _wait_for_ci(
+    project_dir: Path,
+    branch_name: str,
+    timeout: int,
+    *,
+    ci_manager: CIResultsManager | None = None,
+    head_sha: Callable[[], str | None] | None = None,
+) -> float:
     """Poll CI status until terminal (success/failure) or timeout.
+
+    Args:
+        project_dir: Project directory; the CI manager is built from it
+            when ``ci_manager`` is not given.
+        branch_name: Branch whose latest CI run is polled.
+        timeout: Seconds to poll before giving up.
+        ci_manager: Manager to query instead of one built from
+            ``project_dir`` (e.g. for another repository).
+        head_sha: Returns the branch head SHA on the remote. When given,
+            a terminal run for another commit keeps polling and an
+            unreadable head (``None``) counts as a poll error; local refs
+            are not consulted.
 
     Returns:
         Elapsed seconds spent polling.
     """
     logger.info("Waiting for CI on branch=%s (timeout=%ds)", branch_name, timeout)
-    ci_manager = CIResultsManager(project_dir=project_dir)
+    if ci_manager is None:
+        ci_manager = CIResultsManager(project_dir=project_dir)
     start = time.monotonic()
     deadline = start + timeout
     errors = 0
@@ -46,15 +91,15 @@ async def _wait_for_ci(project_dir: Path, branch_name: str, timeout: int) -> flo
             result = await asyncio.to_thread(
                 ci_manager.get_latest_ci_status, branch_name
             )
-            errors = 0
             run = result.get("run") if isinstance(result, dict) else None
             if run and run.get("conclusion") in ("success", "failure"):
-                stale = await asyncio.to_thread(
-                    _is_stale_ci_run, project_dir, branch_name, run.get("commit_sha")
+                stale = await _run_is_stale(
+                    project_dir, branch_name, run.get("commit_sha"), head_sha
                 )
                 if not stale:
                     logger.info("CI reached terminal state for branch=%s", branch_name)
                     return time.monotonic() - start
+            errors = 0
         except Exception as exc:  # pylint: disable=broad-exception-caught
             errors += 1
             logger.warning("CI poll error for branch=%s: %s", branch_name, exc)
@@ -66,14 +111,29 @@ async def _wait_for_ci(project_dir: Path, branch_name: str, timeout: int) -> flo
         await asyncio.sleep(min(_CI_POLL_INTERVAL, remaining))
 
 
-async def _wait_for_pr(project_dir: Path, branch_name: str, timeout: int) -> float:
+async def _wait_for_pr(
+    project_dir: Path,
+    branch_name: str,
+    timeout: int,
+    *,
+    pr_manager: PullRequestManager | None = None,
+) -> float:
     """Poll for PR existence until found or timeout.
+
+    Args:
+        project_dir: Project directory; the PR manager is built from it
+            when ``pr_manager`` is not given.
+        branch_name: Head branch of the PR to wait for.
+        timeout: Seconds to poll before giving up.
+        pr_manager: Manager to query instead of one built from
+            ``project_dir`` (e.g. for another repository).
 
     Returns:
         Elapsed seconds spent polling.
     """
     logger.info("Waiting for PR on branch=%s (timeout=%ds)", branch_name, timeout)
-    pr_manager = PullRequestManager(project_dir)
+    if pr_manager is None:
+        pr_manager = PullRequestManager(project_dir)
     start = time.monotonic()
     deadline = start + timeout
     errors = 0

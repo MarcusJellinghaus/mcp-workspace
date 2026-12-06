@@ -7,7 +7,7 @@ collection) and ``branch_status_polling.py`` (async polling).
 """
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -110,9 +110,26 @@ def _is_stale_ci_run(
 
 
 def _collect_ci_status(
-    project_dir: Path, branch_name: str, max_log_lines: int
+    project_dir: Path,
+    branch_name: str,
+    max_log_lines: int,
+    *,
+    ci_manager: CIResultsManager | None = None,
+    head_sha: Callable[[], str | None] | None = None,
 ) -> tuple[CIStatus, str | None, list[str]]:
     """Collect CI status and details.
+
+    Args:
+        project_dir: Project directory; the CI manager is built from it
+            when ``ci_manager`` is not given.
+        branch_name: Branch whose latest CI run is inspected.
+        max_log_lines: Maximum log lines in the failure details.
+        ci_manager: Manager to query instead of one built from
+            ``project_dir`` (e.g. for another repository).
+        head_sha: Returns the branch head SHA on the remote. When given,
+            a run for another commit is stale (``PENDING``) and an
+            unreadable head (``None``) gives ``UNKNOWN``; local refs are
+            not consulted.
 
     Returns:
         Tuple of (CIStatus, optional details string, failing job names).
@@ -121,7 +138,8 @@ def _collect_ci_status(
         logger.info("GitHub token not configured — CI status unavailable")
         return CIStatus.UNAVAILABLE, None, []
     try:
-        ci_manager = CIResultsManager(project_dir=project_dir)
+        if ci_manager is None:
+            ci_manager = CIResultsManager(project_dir=project_dir)
         status_result = ci_manager.get_latest_ci_status(branch_name)
         run_data = status_result.get("run")
 
@@ -130,7 +148,14 @@ def _collect_ci_status(
                 return CIStatus.UNKNOWN, None, []
             return CIStatus.NOT_CONFIGURED, None, []
 
-        if _is_stale_ci_run(project_dir, branch_name, run_data.get("commit_sha")):
+        run_sha = run_data.get("commit_sha")
+        if head_sha is not None:
+            head = head_sha()
+            if head is None:
+                return CIStatus.UNKNOWN, None, []
+            if run_sha and run_sha != head:
+                return CIStatus.PENDING, None, []
+        elif _is_stale_ci_run(project_dir, branch_name, run_sha):
             return CIStatus.PENDING, None, []
 
         jobs_data = status_result.get("jobs", [])
