@@ -43,9 +43,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 4: Label helpers under the cache lock, two-process test — [step_4.md](./steps/step_4.md)
 
-- [ ] Implementation: fake-path fixes in `test_cache_update.py`, new `test_cache_labels_lock.py` + `cache_labels.py` via `run_locked`
-- [ ] Quality checks: pylint, pytest, mypy, file size — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: fake-path fixes in `test_cache_update.py`, new `test_cache_labels_lock.py` + `cache_labels.py` via `run_locked`
+- [x] Quality checks: pylint, pytest, mypy, file size — fix all issues
+- [x] Commit message prepared
 
 ### Step 5: PR and branch caches under the cache lock — [step_5.md](./steps/step_5.md)
 

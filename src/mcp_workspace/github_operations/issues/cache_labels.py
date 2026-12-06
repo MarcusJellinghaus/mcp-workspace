@@ -1,13 +1,15 @@
 """Label updates for the issue cache.
 
 ``update_issue_labels_in_cache`` swaps one label; ``set_issue_labels_in_cache``
-replaces the whole set. Both write through ``_cache_io`` and never raise.
+replaces the whole set. Both reload, modify and save under the cache lock, so
+concurrent writers lose no update, and both never raise.
 """
 
 import logging
 
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 
+from ..caching._store import run_locked
 from ._cache_io import _get_cache_file_path, _load_cache_file, _save_cache_file
 
 logger = logging.getLogger(__name__)
@@ -29,49 +31,50 @@ def update_issue_labels_in_cache(
         new_label: Label to add to cached issue
 
     Note:
-        Cache update failures are logged as warnings but do not interrupt
-        the main workflow. The next cache refresh will fetch correct data
-        from GitHub API.
+        Cache update failures, including a cache lock that can't be taken,
+        are logged as warnings but do not interrupt the main workflow. The
+        next cache refresh will fetch correct data from GitHub API.
     """
     try:
-        # Step 1: Load existing cache
         cache_file_path = _get_cache_file_path(repo_identifier)
-        cache_data = _load_cache_file(cache_file_path)
 
-        # Step 2: Find target issue in cache
-        issue_key = str(issue_number)
-        if issue_key not in cache_data["issues"]:
-            logger.warning(
-                f"Issue #{issue_number} not found in cache for {repo_identifier.full_name}"
-            )
-            return
+        def _update() -> bool:
+            cache_data = _load_cache_file(cache_file_path)
 
-        # Step 3: Update issue labels
-        issue = cache_data["issues"][issue_key]
-        current_labels = list(issue.get("labels", []))
+            issue_key = str(issue_number)
+            if issue_key not in cache_data["issues"]:
+                logger.warning(
+                    f"Issue #{issue_number} not found in cache for "
+                    f"{repo_identifier.full_name}"
+                )
+                return False
 
-        # Remove old label if present
-        if old_label in current_labels:
-            current_labels.remove(old_label)
+            issue = cache_data["issues"][issue_key]
+            current_labels = list(issue.get("labels", []))
 
-        # Add new label if not already present
-        if new_label and new_label not in current_labels:
-            current_labels.append(new_label)
+            if old_label in current_labels:
+                current_labels.remove(old_label)
 
-        # Update cached issue
-        issue["labels"] = current_labels
-        cache_data["issues"][issue_key] = issue
+            if new_label and new_label not in current_labels:
+                current_labels.append(new_label)
 
-        # Step 4: Save updated cache
-        save_success = _save_cache_file(cache_file_path, cache_data)
-        if save_success:
-            logger.debug(
-                f"Updated issue #{issue_number} labels in cache: '{old_label}' -> '{new_label}'"
-            )
-        else:
-            logger.warning(
-                f"Cache update failed for issue #{issue_number}: save operation failed"
-            )
+            issue["labels"] = current_labels
+            cache_data["issues"][issue_key] = issue
+
+            save_success = _save_cache_file(cache_file_path, cache_data)
+            if save_success:
+                logger.debug(
+                    f"Updated issue #{issue_number} labels in cache: "
+                    f"'{old_label}' -> '{new_label}'"
+                )
+            else:
+                logger.warning(
+                    f"Cache update failed for issue #{issue_number}: "
+                    "save operation failed"
+                )
+            return save_success
+
+        run_locked(cache_file_path, _update)
 
     except Exception as e:  # pylint: disable=broad-exception-caught
         # Any unexpected errors - don't break main workflow
@@ -96,29 +99,35 @@ def set_issue_labels_in_cache(
 
     Note:
         An issue missing from the cache (e.g. a reference project the
-        coordinator does not poll) is logged at debug level. Save failures
-        and unexpected errors are logged as warnings.
+        coordinator does not poll) is logged at debug level. Save failures,
+        a cache lock that can't be taken and unexpected errors are logged as
+        warnings.
     """
     try:
         cache_file_path = _get_cache_file_path(repo_identifier)
-        cache_data = _load_cache_file(cache_file_path)
 
-        issue = cache_data["issues"].get(str(issue_number))
-        if issue is None:
-            logger.debug(
-                f"Issue #{issue_number} not in cache for {repo_identifier.full_name}, "
-                "skipping label update"
-            )
-            return
+        def _update() -> bool:
+            cache_data = _load_cache_file(cache_file_path)
 
-        issue["labels"] = list(labels)
+            issue = cache_data["issues"].get(str(issue_number))
+            if issue is None:
+                logger.debug(
+                    f"Issue #{issue_number} not in cache for "
+                    f"{repo_identifier.full_name}, skipping label update"
+                )
+                return False
 
-        if _save_cache_file(cache_file_path, cache_data):
-            logger.debug(f"Set issue #{issue_number} labels in cache: {labels}")
-        else:
+            issue["labels"] = list(labels)
+
+            if _save_cache_file(cache_file_path, cache_data):
+                logger.debug(f"Set issue #{issue_number} labels in cache: {labels}")
+                return True
             logger.warning(
                 f"Cache update failed for issue #{issue_number}: save operation failed"
             )
+            return False
+
+        run_locked(cache_file_path, _update)
 
     except Exception as e:  # pylint: disable=broad-exception-caught
         logger.warning(
