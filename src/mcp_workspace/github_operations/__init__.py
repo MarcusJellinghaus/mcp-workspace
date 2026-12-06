@@ -9,6 +9,7 @@ from mcp_workspace.utils.repo_identifier import RepoIdentifier
 
 from ._diagnostics import RetryError, format_rate_limit_error
 from ._security_probes import verify_github_security
+from .base_branch import detect_base_branch, detect_base_branch_with_source
 from .base_manager import (
     BaseGitHubManager,
     GithubException,
@@ -53,6 +54,8 @@ __all__ = [
     "RetryError",
     "clear_login_cache",
     "clear_repository_cache",
+    "detect_base_branch",
+    "detect_base_branch_with_source",
     "format_rate_limit_error",
     "get_authenticated_username",
     "get_rate_limit_status",
