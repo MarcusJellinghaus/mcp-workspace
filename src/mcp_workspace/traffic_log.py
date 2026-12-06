@@ -1,8 +1,13 @@
 """Opt-in GitHub traffic log: one line per HTTP request with the caller chain.
 
-Stdlib only (plus ``mcp_workspace.config``): ``main.py`` imports this module and
-must not load PyGithub or ``requests``. Never writes tokens, auth headers or
+Stdlib only (plus ``mcp_workspace.config`` and the stdlib-only
+``mcp_workspace.utils.file_lock``): ``main.py`` imports this module and must not
+load PyGithub or ``requests``. Never writes tokens, auth headers or
 request/response bodies.
+
+The file lock sits on the shared high-offset byte of ``file_lock``. An older
+install locked byte 0, so an old and a new install writing the same log don't
+exclude each other; accepted because the log is opt-in.
 """
 
 import logging
@@ -18,11 +23,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from mcp_workspace import config
-
-if sys.platform == "win32":
-    import msvcrt  # pylint: disable=import-error
-else:
-    import fcntl  # pylint: disable=import-error
+from mcp_workspace.utils.file_lock import try_lock_fd, unlock_fd
 
 logger = logging.getLogger(__name__)
 
@@ -142,39 +143,13 @@ def _header(headers: Mapping[str, Any] | None, name: str) -> str:
     return "-"
 
 
-def _try_lock(fd: int) -> bool:
-    """Take the non-blocking file lock, retrying briefly.
-
-    Returns:
-        True when the lock is held, False when it could not be taken.
-    """
-    for _ in range(_LOCK_TRIES):
-        try:
-            if sys.platform == "win32":
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            else:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except OSError:
-            time.sleep(_LOCK_WAIT_SECONDS)
-    return False
-
-
-def _unlock(fd: int) -> None:
-    """Release the file lock taken by ``_try_lock``."""
-    if sys.platform == "win32":
-        os.lseek(fd, 0, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-    else:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-
-
 def _append(directory: Path, day: str, line: str) -> None:
     """Append ``line`` to the daily file in one ``os.write`` under a thread and file lock.
 
     Windows ``O_APPEND`` is not atomic across processes (seek, then write), so
     the file lock keeps concurrent writers from overwriting each other's lines.
+    The cross-process exclusion uses the shared high-offset-byte primitive
+    (``try_lock_fd`` / ``unlock_fd``); ``O_APPEND`` still writes at the end.
     Skips the line when the file lock cannot be taken.
     """
     directory.mkdir(parents=True, exist_ok=True)
@@ -184,11 +159,11 @@ def _append(directory: Path, day: str, line: str) -> None:
     with _thread_lock:
         fd = os.open(path, flags)
         try:
-            if not _try_lock(fd):
+            if not try_lock_fd(fd, _LOCK_TRIES, _LOCK_WAIT_SECONDS):
                 return
             try:
                 os.write(fd, data)
             finally:
-                _unlock(fd)
+                unlock_fd(fd)
         finally:
             os.close(fd)

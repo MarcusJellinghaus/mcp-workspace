@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: `traffic_log` on the shared primitive, tach — [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: `traffic_log.py` uses `try_lock_fd` / `unlock_fd`; `tach.toml` dependency (existing traffic log tests unchanged)
-- [ ] Quality checks: pylint, pytest, mypy, tach, lint-imports — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `traffic_log.py` uses `try_lock_fd` / `unlock_fd`; `tach.toml` dependency (existing traffic log tests unchanged)
+- [x] Quality checks: pylint, pytest, mypy, tach, lint-imports — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: `cache_lock`, `run_locked` and `os.replace` retries in `_store` — [step_3.md](./steps/step_3.md)
 
