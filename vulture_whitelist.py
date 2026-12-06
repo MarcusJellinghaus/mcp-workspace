@@ -173,6 +173,8 @@ _.reset_network_diagnostics_guard
 _._default_network_ok
 # Autouse fixture resetting the server's @me login cache (pytest collection only)
 _.reset_login_cache
+# Autouse fixture clearing the process-wide rate-limit record (pytest collection only)
+_.reset_rate_limit_status
 # Autouse fixtures for issue #236 review-gate tests (referenced by pytest collection only)
 _._github_token
 # Autouse fixture restoring root logger state in test_startup.py (pytest collection only)

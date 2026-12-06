@@ -134,7 +134,6 @@ class _Env:
         self.manager._get_repository.return_value = self.repo
         self.manager._collect_pr_feedback.side_effect = lambda *_a, **_kw: _feedback()
         self.issue = Mock()
-        self.issue.get_events.return_value = [_event()]
         self.manager._get_issue_checked.return_value = self.issue
 
     def load(self) -> PullRequestCache:

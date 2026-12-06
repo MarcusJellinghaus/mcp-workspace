@@ -4,7 +4,7 @@ This module contains TypedDict definitions used across the PullRequestManager
 and its mixins.
 """
 
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 
 class PullRequestData(TypedDict):
@@ -80,8 +80,23 @@ class ChangesRequestedData(TypedDict):
     author_association: str | None
 
 
+class ApprovalData(TypedDict):
+    """TypedDict for one standing APPROVED review."""
+
+    author: str
+    submitted_at: str | None
+    author_association: str | None
+
+
 class PRFeedback(TypedDict):
-    """TypedDict for aggregated PR feedback (review threads, standing CHANGES_REQUESTED reviews, comments, alerts)."""
+    """TypedDict for aggregated PR feedback (review threads, standing CHANGES_REQUESTED reviews, comments, alerts).
+
+    ``approvals`` holds the latest opinionated review per reviewer that is
+    APPROVED, from the first page of reviews only. The key is absent when the
+    review data could not be read, and in PR cache entries written before the
+    field existed. Read it with ``.get("approvals")``: ``None`` means unknown,
+    not "not approved".
+    """
 
     unresolved_threads: list[ReviewThreadData]
     resolved_thread_count: int
@@ -90,6 +105,7 @@ class PRFeedback(TypedDict):
     alerts: list[AlertData]
     unavailable: dict[str, Exception]
     skipped: dict[str, Exception]
+    approvals: NotRequired[list[ApprovalData]]
 
 
 class MergeResult(TypedDict):

@@ -9,6 +9,7 @@ from github.GithubException import GithubException
 
 from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
 from mcp_workspace.github_operations.caching.pull_requests import _fetch_ci_status
+from mcp_workspace.github_operations.issues import events_mixin
 from mcp_workspace.github_operations.pr_feedback_mixin import (
     PRFeedbackMixin,
     _empty_pr_feedback,
@@ -18,6 +19,7 @@ from ._pr_cache_test_helpers import (
     _CREATED,
     _age_snapshot,
     _Env,
+    _event,
     _expire_slot,
     _feedback,
     _issue,
@@ -29,6 +31,14 @@ from ._pr_cache_test_helpers import (
     _run,
     _server_error,
 )
+
+
+@pytest.fixture(autouse=True)
+def list_events(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Replace the issue events request; every call returns one labeled event."""
+    mock = Mock(return_value=[_event()])
+    monkeypatch.setattr(events_mixin, "_list_issue_events", mock)
+    return mock
 
 
 class TestMergeableState:
@@ -179,6 +189,15 @@ class TestFeedback:
             5, include_alerts=False
         )
 
+    def test_entry_without_approvals_reads_as_unknown_on_hit(self) -> None:
+        """A stored slot without `approvals` is still a hit; the key reads None."""
+        env = _Env()
+        _one_run(env, "feedback", _open_pr(), _issue())
+        assert "approvals" not in _read()["results"]["5"]["feedback"]["value"]
+        hit = _one_run(env, "feedback", _open_pr(), _issue())
+        assert env.manager._collect_pr_feedback.call_count == 1
+        assert hit.get("approvals") is None
+
     def test_pr_updated_at_change_refetches(self) -> None:
         env = _Env()
         _one_run(env, "feedback", _open_pr(), _issue())
@@ -264,7 +283,7 @@ class TestFeedback:
 class TestLabelEvents:
     """Fingerprint of the label_events slot."""
 
-    def test_cached_on_unchanged_fp(self) -> None:
+    def test_cached_on_unchanged_fp(self, list_events: Mock) -> None:
         env = _Env()
         first = _one_run(env, "label_events", _open_pr(), _issue())
         second = _one_run(env, "label_events", _open_pr(), _issue())
@@ -277,15 +296,15 @@ class TestLabelEvents:
                 "actor": "bob",
             }
         ]
-        assert env.issue.get_events.call_count == 1
+        assert list_events.call_count == 1
 
-    def test_issue_updated_at_change_refetches(self) -> None:
+    def test_issue_updated_at_change_refetches(self, list_events: Mock) -> None:
         env = _Env()
         _one_run(env, "label_events", _open_pr(), _issue())
         _one_run(env, "label_events", _open_pr(), _issue(updated_at="later"))
-        assert env.issue.get_events.call_count == 2
+        assert list_events.call_count == 2
 
-    def test_repository_unavailable_raises_not_stored(self) -> None:
+    def test_repository_unavailable_raises_not_stored(self, list_events: Mock) -> None:
         env = _Env()
         cache = env.load()
         cache.find_pr("5-x")
@@ -298,7 +317,7 @@ class TestLabelEvents:
         cache.save()
 
         assert "5" not in _read()["results"]
-        env.issue.get_events.assert_not_called()
+        list_events.assert_not_called()
 
 
 class TestSlotOnlyRun:
@@ -332,7 +351,7 @@ class TestExpiry:
 class TestSteadyState:
     """Acceptance: unchanged fingerprints cost two repo calls per run."""
 
-    def test_two_repo_calls(self) -> None:
+    def test_two_repo_calls(self, list_events: Mock) -> None:
         numbers = [1, 2, 3]
         env = _Env(numbers)
 
@@ -352,7 +371,7 @@ class TestSteadyState:
         _age_snapshot()
         env.repo.reset_mock()
         env.manager._collect_pr_feedback.reset_mock()
-        env.issue.reset_mock()
+        list_events.reset_mock()
 
         full_pass()
 
@@ -362,4 +381,4 @@ class TestSteadyState:
         env.repo.get_pull.assert_not_called()
         env.repo.get_workflow_runs.assert_not_called()
         env.manager._collect_pr_feedback.assert_not_called()
-        env.issue.get_events.assert_not_called()
+        list_events.assert_not_called()

@@ -2,13 +2,14 @@
 
 import io
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 import requests
 
-from mcp_workspace.github_operations import CIResultsManager
+from mcp_workspace.github_operations import CIResultsManager, get_rate_limit_status
 
 
 class TestDownloadAndExtractZip:
@@ -219,6 +220,109 @@ class TestDownloadTrafficLog:
 
         assert ci_manager._download_and_extract_zip(self.URL) == {}
         assert not list(tmp_path.glob("github_requests_*.log"))
+
+
+class TestDownloadRateLimit:
+    """Test rate-limit recording by _download_and_extract_zip."""
+
+    URL = "https://api.github.com/repos/test/repo/actions/runs/123/logs"
+    RESET = 1_800_000_000
+
+    @pytest.fixture
+    def ci_manager(self) -> CIResultsManager:
+        """CIResultsManager instance for testing."""
+        with patch(
+            "mcp_workspace.github_operations.base_manager.get_github_token",
+            return_value="test_token",
+        ):
+            with patch("github.Github"):
+                return CIResultsManager(repo_url="https://github.com/test/repo.git")
+
+    @classmethod
+    def _rate_headers(cls, remaining: int) -> dict[str, str]:
+        return {
+            "X-RateLimit-Resource": "core",
+            "X-RateLimit-Limit": "5000",
+            "X-RateLimit-Remaining": str(remaining),
+            "X-RateLimit-Used": str(5000 - remaining),
+            "X-RateLimit-Reset": str(cls.RESET),
+        }
+
+    @staticmethod
+    def _zip_bytes() -> bytes:
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, "w") as zip_file:
+            zip_file.writestr("result.txt", "ok")
+        return zip_buffer.getvalue()
+
+    @patch("mcp_workspace.github_operations.ci_results_manager.requests.get")
+    def test_records_response_headers_without_history(
+        self, mock_get: Mock, ci_manager: CIResultsManager
+    ) -> None:
+        """Rate-limit headers of a direct response are recorded for its host."""
+        mock_response = Mock()
+        mock_response.content = self._zip_bytes()
+        mock_response.status_code = 200
+        mock_response.headers = self._rate_headers(4100)
+        mock_response.history = []
+        mock_get.return_value = mock_response
+
+        assert ci_manager._download_and_extract_zip(self.URL) == {"result.txt": "ok"}
+
+        status = get_rate_limit_status()["core"]
+        assert status.limit == 5000
+        assert status.remaining == 4100
+        assert status.used == 900
+        assert status.reset_at == datetime.fromtimestamp(self.RESET, UTC)
+
+    @patch("mcp_workspace.github_operations.ci_results_manager.requests.get")
+    def test_records_first_hop_headers_after_redirect(
+        self, mock_get: Mock, ci_manager: CIResultsManager
+    ) -> None:
+        """With a redirect, the API hop's headers are recorded, not the blob's."""
+        redirect = Mock()
+        redirect.headers = self._rate_headers(4100)
+        mock_response = Mock()
+        mock_response.content = self._zip_bytes()
+        mock_response.status_code = 200
+        mock_response.headers = self._rate_headers(1)
+        mock_response.history = [redirect]
+        mock_get.return_value = mock_response
+
+        assert ci_manager._download_and_extract_zip(self.URL) == {"result.txt": "ok"}
+
+        assert get_rate_limit_status()["core"].remaining == 4100
+
+    @patch("mcp_workspace.github_operations.ci_results_manager.requests.get")
+    def test_records_before_raise_for_status(
+        self, mock_get: Mock, ci_manager: CIResultsManager
+    ) -> None:
+        """A 403 with rate-limit headers is still recorded."""
+        mock_response = Mock()
+        mock_response.status_code = 403
+        mock_response.headers = self._rate_headers(0)
+        mock_response.history = []
+        mock_response.raise_for_status.side_effect = requests.exceptions.HTTPError(
+            "403 Forbidden"
+        )
+        mock_get.return_value = mock_response
+
+        assert ci_manager._download_and_extract_zip(self.URL) == {}
+
+        assert get_rate_limit_status()["core"].remaining == 0
+
+    @patch("mcp_workspace.github_operations.ci_results_manager.requests.get")
+    def test_mock_headers_do_not_raise(
+        self, mock_get: Mock, ci_manager: CIResultsManager
+    ) -> None:
+        """Headers that are a bare Mock are ignored without breaking the download."""
+        mock_response = Mock()
+        mock_response.content = self._zip_bytes()
+        mock_response.history = []
+        mock_get.return_value = mock_response
+
+        assert ci_manager._download_and_extract_zip(self.URL) == {"result.txt": "ok"}
+        assert not get_rate_limit_status()
 
 
 class TestGetRunLogs:
