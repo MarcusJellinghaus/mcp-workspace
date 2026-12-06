@@ -33,9 +33,9 @@ See [step_1.md](./steps/step_1.md)
 ### Step 2: Extract shared collection helpers in `branch_status.py` (no behaviour change)
 See [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: Report fields, `NOT_CHECKED` and remote rendering
 See [step_3.md](./steps/step_3.md)
