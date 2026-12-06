@@ -56,7 +56,9 @@ def resolve_branch_status_target(
 
 ```
 ignored = [f"{u} (unreadable)" for u in c.unreadable]
-linked = names of c.linked with name and repository_id == c.repository_id; others → ignored ("branch deleted" / "other repository")
+linked = names of c.linked with name and repository_id == c.repository_id; others → ignored:
+         name None → "branch deleted"; repository_id None (ref readable, repository null/unreadable) → "unreadable";
+         repository_id != c.repository_id → "other repository"
 if len(linked) == 1: return linked[0], None ; if > 1: raise TRE("Issue #N has several linked branches: 'a', 'b'")
 prs = c.closing_prs with state == "OPEN", head_repository_id == c.repository_id, head_exists; others → ignored
       reasons: state.lower() ("merged"/"closed"), "deleted fork" (repo id None), "other repository", "branch deleted"
@@ -78,6 +80,7 @@ Ignored entries name the candidate: `linked branch 'x'`, `PR #12 'x'`, or the pa
 - linked branch in another repo + one open in-repo PR → PR branch and `ClosingPRRef`.
 - fork PR whose head is `main` (other repository id) → ignored; only ignored → error listing `PR #3 'main' (other repository)`.
 - deleted fork, merged PR, deleted branch (`ref` null / `head_exists=False`), unreadable → each listed with its reason.
+- linked branch with a name but `repository_id=None` → ignored as `linked branch 'x' (unreadable)`, not `other repository`.
 - readable linked branch still resolves when a closing-PR node is unreadable.
 - two open in-repo PRs → error listing both.
 - nothing → `Issue #N has no linked branch and no open PR that closes it`.

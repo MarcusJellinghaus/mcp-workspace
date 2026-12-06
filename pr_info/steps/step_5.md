@@ -68,7 +68,7 @@ def get_issue_branch_candidates(self, issue_number: int) -> IssueBranchCandidate
 - **No** `@_handle_github_errors`; transport/API errors propagate.
 - Rate limit in the body: `graphql_rate_limit_error(result)` from `..caching.errors` → `raise` it. Import it function-locally (same reason as `_invalidate_branch_cache`: load-time cycle through `caching`).
 - Invalid number → `ValueError` (`validate_issue_number_or_log`). `_get_repository()` is `None` → `raise BranchLookupError(self._last_repository_error or "Failed to get repository")`. `repository` or `issue` null → `raise BranchLookupError(f"Issue #{n} not found")`.
-- Parser uses `.get()` everywhere: a null/non-dict node or a closing-PR node without `number`/`headRefName` → appended to `unreadable` (`"linked branch {i}"`, `"closing PR {i}"`, 1-based). Never raises on a readable `issue` dict.
+- Parser uses `.get()` everywhere: a null/non-dict node, or a closing-PR node without `number`/`headRefName` or with a missing or non-string `state` → appended to `unreadable` (`"linked branch {i}"`, `"closing PR {i}"`, 1-based). Never raises on a readable `issue` dict.
 - Export nothing new from `issues/__init__.py` (import from the module directly).
 
 ## ALGORITHM
@@ -89,7 +89,7 @@ return parse_issue_branch_candidates(repository["id"], issue)
 ## Tests (write first)
 
 `tests/github_operations/issues/test_issue_branch_candidates.py`:
-- Parser: linked branch with ref + repository id; linked branch with `ref: null` → `name=None`; closing PR fields incl. `headRef: null` → `head_exists=False`, `headRepository: null` → `head_repository_id=None`; `None` node in each list → `unreadable` entry; PR node missing `headRefName` → unreadable.
+- Parser: linked branch with ref + repository id; linked branch with `ref: null` → `name=None`; closing PR fields incl. `headRef: null` → `head_exists=False`, `headRepository: null` → `head_repository_id=None`; `None` node in each list → `unreadable` entry; PR node missing `headRefName` → unreadable; PR node without `state` → unreadable.
 - Method (mock `_get_repository`, `_github_client` requester): sends the query via `requestJsonAndCheck`; partial response with `errors` + one null closing-PR node still returns the readable linked branch; `RATE_LIMITED` body → `GitHubRateLimitError`; `issue: null` → `BranchLookupError`; `_get_repository()` `None` → `BranchLookupError`; `GithubException` from the requester propagates; `issue_number=0` → `ValueError`.
 - Regression: `get_linked_branch_and_closing_prs_or_none` still returns `(list[str], list[ClosingPRRef])` (one simple test).
 
