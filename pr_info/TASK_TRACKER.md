@@ -96,9 +96,9 @@ See [step_10.md](./steps/step_10.md)
 ### Step 11: Tool — `issue` and `reference_name` parameters
 See [step_11.md](./steps/step_11.md)
 
-- [ ] Implementation (tests + production code, schema snapshot)
-- [ ] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code, schema snapshot)
+- [x] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
+- [x] Commit message prepared
 
 ### Step 12: Docs — usage text, README, release notes
 See [step_12.md](./steps/step_12.md)
