@@ -22,6 +22,7 @@ from mcp_workspace.github_operations._client import (
     _LoggingGithubRetry,
     build_github_client,
 )
+from mcp_workspace.github_operations.rate_limit_status import get_rate_limit_status
 
 MODULE = "mcp_workspace.github_operations._client"
 RAW = "_Requester__requestRaw"
@@ -186,11 +187,26 @@ def test_custom_host_hop_drops_query(
     assert "GET /x?archive=zip | 200 |" in content
 
 
-def test_not_installed_when_off(tmp_path: Path) -> None:
-    """With the log off (fixture default) nothing is wrapped and no file appears."""
+def test_installed_when_off_records_without_log_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With the log off (fixture default) the wrapper records the budget, no file."""
+    headers = {
+        **RATE_HEADERS,
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-reset": "1900000000",
+    }
+
+    def fake(*args: Any, **kwargs: Any) -> tuple[int, dict[str, Any], str]:
+        return 200, headers, "body"
+
+    monkeypatch.setattr(Requester, RAW, fake)
     client = build_github_client("tok", "https://api.github.com")
 
-    assert RAW not in vars(client.requester)
+    assert RAW in vars(client.requester)
+    getattr(client.requester, RAW)(None, "GET", "/x", {}, None)
+
+    assert get_rate_limit_status()["core"].remaining == 4211
     assert not list(tmp_path.iterdir())
 
 
@@ -211,6 +227,7 @@ def test_missing_private_name_warns_once(
         r for r in caplog.records if r.name == MODULE and "traffic log" in r.message
     ]
     assert len(warnings) == 1
+    assert "rate-limit budget" in warnings[0].message
 
 
 def test_wrapped_requester_is_shared_with_objects(

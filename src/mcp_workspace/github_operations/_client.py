@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import time
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 from github import Auth, Github, GithubRetry
 
 from mcp_workspace import config
+from mcp_workspace.github_operations.rate_limit_status import record_rate_limit
 from mcp_workspace.traffic_log import error_status, log_request
 
 if TYPE_CHECKING:
@@ -34,6 +36,11 @@ GITHUB_RETRY_TOTAL = 2
 GITHUB_MAX_RATE_LIMIT_WAIT = 60
 
 _warned_missing = False
+
+# Set by a hop to another host (``cnx is not None``). PyGithub returns that
+# hop's response from the enclosing API-host call too, so the API-host
+# wrapper must not record those headers as the API host's budget.
+_foreign_hop: ContextVar[bool] = ContextVar("_foreign_hop", default=False)
 
 
 class _LoggingGithubRetry(GithubRetry):
@@ -66,14 +73,22 @@ class _LoggingGithubRetry(GithubRetry):
         _pool: ConnectionPool | None = None,
         _stacktrace: TracebackType | None = None,
     ) -> Retry:
-        """Write a ``retry`` traffic line when another attempt follows.
+        """Record the rate-limit budget, then write a ``retry`` traffic line.
 
-        If ``super().increment`` raises, nothing is written: the exception
-        leaves ``__requestRaw`` and the traffic-log wrapper writes ``ERR``.
+        The budget is recorded before ``super().increment``, which raises
+        ``RateLimitExceededExceedsMaxWait`` for waits over
+        ``max_rate_limit_wait`` — the response that says why must still be
+        recorded. Only responses from the API host are recorded.
+
+        If ``super().increment`` raises, no traffic line is written: the
+        exception leaves ``__requestRaw`` and the traffic-log wrapper writes
+        ``ERR``.
 
         Returns:
             The retry object from ``super().increment``.
         """
+        if self.api_host is not None and (_pool is None or _pool.host == self.api_host):
+            record_rate_limit(self.api_host, getattr(response, "headers", None))
         new_retry = super().increment(
             method,
             url,
@@ -175,9 +190,11 @@ def build_github_client(token: str, base_url: str) -> Github:
     raises ``RateLimitExceededExceedsMaxWait`` immediately instead of
     waiting. The cap must stay >= ``secondary_rate_wait`` (60s) so a
     secondary limit still waits. ``_LoggingGithubRetry`` logs long waits.
-    When the traffic log is on, every HTTP hop also writes one traffic line.
-    ``check_token_destination`` runs first, so a host that may not receive
-    the token raises ``ValueError`` before any client exists.
+    Every client records the rate-limit budget of its API host's responses
+    (``rate_limit_status``); when the traffic log is on, every HTTP hop also
+    writes one traffic line. ``check_token_destination`` runs first, so a
+    host that may not receive the token raises ``ValueError`` before any
+    client exists.
 
     Args:
         token: GitHub personal access token.
@@ -187,6 +204,7 @@ def build_github_client(token: str, base_url: str) -> Github:
         A configured ``github.Github`` instance.
     """
     check_token_destination(base_url)
+    api_host = urlsplit(base_url).hostname
     client = Github(
         auth=Auth.Token(token),
         base_url=base_url,
@@ -194,16 +212,21 @@ def build_github_client(token: str, base_url: str) -> Github:
         retry=_LoggingGithubRetry(
             total=GITHUB_RETRY_TOTAL,
             max_rate_limit_wait=GITHUB_MAX_RATE_LIMIT_WAIT,
-            api_host=urlsplit(base_url).hostname,
+            api_host=api_host,
         ),
     )
-    if config.get_traffic_log_dir() is not None:
-        _install_traffic_log(client)
+    _install_traffic_log(client, api_host)
     return client
 
 
-def _install_traffic_log(client: Github) -> None:
-    """Wrap this client's ``Requester.__requestRaw`` so each HTTP hop writes one line.
+def _install_traffic_log(client: Github, api_host: str | None) -> None:
+    """Wrap this client's ``Requester.__requestRaw`` to record and log each HTTP hop.
+
+    Always installed. Each response from ``api_host`` (``cnx is None``),
+    successful or raised, updates the rate-limit budget; a hop to another
+    host does not, nor does the API-host call that returns that hop's
+    response. Traffic lines are written only when the traffic log is
+    on (``log_request`` returns early otherwise).
 
     The wrapper is an instance attribute, so PyGithub's own recursive
     ``self.__requestRaw(...)`` calls for 202/301/302 hops pass it again.
@@ -215,7 +238,9 @@ def _install_traffic_log(client: Github) -> None:
     if original is None:
         if not _warned_missing:
             _warned_missing = True
-            logger.warning("traffic log disabled: PyGithub internals changed")
+            logger.warning(
+                "rate-limit budget and traffic log disabled: PyGithub internals changed"
+            )
         return
 
     def wrapper(
@@ -225,11 +250,19 @@ def _install_traffic_log(client: Github) -> None:
         # (__customConnection, e.g. the 302 hop to a signed blob URL); drop
         # that hop's query (SAS signature).
         logged_url = url.split("?", 1)[0] if cnx is not None else url
+        # An API-host hop starts unflagged and restores the outer flag when
+        # done; a foreign hop flags itself for the API-host hop around it.
+        hop_token = _foreign_hop.set(False) if cnx is None else None
+        if cnx is not None:
+            _foreign_hop.set(True)
         start = time.monotonic()
         try:
             status, headers, output = original(cnx, verb, url, *args, **kwargs)
         except Exception as exc:
             if not getattr(exc, "_traffic_logged", False):
+                # The hop that raised handles it; enclosing hops only re-raise.
+                if cnx is None:
+                    record_rate_limit(api_host, getattr(exc, "headers", None))
                 log_request(
                     verb,
                     logged_url,
@@ -241,6 +274,12 @@ def _install_traffic_log(client: Github) -> None:
                     # Any: the marker is ad hoc, on an arbitrary exception type.
                     cast(Any, exc)._traffic_logged = True
             raise
+        finally:
+            foreign = _foreign_hop.get()
+            if hop_token is not None:
+                _foreign_hop.reset(hop_token)
+        if cnx is None and not foreign:
+            record_rate_limit(api_host, headers)
         log_request(verb, logged_url, str(status), headers, start)
         return status, headers, output
 
