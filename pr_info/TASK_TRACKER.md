@@ -33,9 +33,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 ### Step 2: `get_step_progress` — assign tasks to steps by line number
 [Details](./steps/step_2.md)
 
-- [ ] Implementation: `test_task_tracker_step_progress.py` tests, then line-number-based `get_step_progress`
-- [ ] Quality checks (pylint, mypy, pytest, tach, lint-imports, vulture, ruff, file size) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `test_task_tracker_step_progress.py` tests, then line-number-based `get_step_progress`
+- [x] Quality checks (pylint, mypy, pytest, tach, lint-imports, vulture, ruff, file size) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

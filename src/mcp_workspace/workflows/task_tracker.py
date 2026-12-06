@@ -6,6 +6,7 @@ checkboxes and extract incomplete implementation tasks for automated workflow ma
 
 from __future__ import annotations
 
+import bisect
 import logging
 import re
 from dataclasses import dataclass
@@ -463,6 +464,11 @@ def get_step_progress(
     """Get detailed progress information for each step.
 
     Returns a 2-tier hierarchy: steps (markdown headers) containing tasks (checkboxes).
+    Each task belongs to the nearest preceding header starting with ``###``
+    (``####`` and deeper included), matched by line number. Tasks before the
+    first such header belong to no step; ``##`` headers neither start nor end
+    a step. Steps without tasks and bare ``###`` headers are omitted; when two
+    headers share a text, the later one with tasks wins.
 
     Args:
         folder_path: Path to folder containing TASK_TRACKER.md (default: "pr_info")
@@ -471,45 +477,26 @@ def get_step_progress(
         Dictionary mapping step names to their progress info with keys
         ``total``, ``completed``, ``incomplete`` and ``incomplete_tasks``
     """
-    # Read the tracker file
-    content = _read_task_tracker(folder_path)
+    section_content = _find_implementation_section(_read_task_tracker(folder_path))
 
-    # Find the Implementation Steps section
-    section_content = _find_implementation_section(content)
+    # Header and task line numbers both count 1-based from the section start
+    headers = [
+        (line_number, line.strip().lstrip("#").strip())
+        for line_number, line in enumerate(section_content.split("\n"), start=1)
+        if line.strip().startswith("###")
+    ]
+    header_lines = [line_number for line_number, _ in headers]
+    grouped: list[list[TaskInfo]] = [[] for _ in headers]
 
-    # Parse tasks and track step headers from markdown
-    lines = section_content.split("\n")
+    for task in _parse_task_lines(section_content):
+        index = bisect.bisect_left(header_lines, task.line_number) - 1
+        if index >= 0:
+            grouped[index].append(task)
+
     progress: dict[str, dict[str, int | list[str]]] = {}
-    current_step_name: str | None = None
-    current_step_tasks: list[TaskInfo] = []
-
-    # Also parse all tasks to get TaskInfo objects
-    all_tasks = _parse_task_lines(section_content)
-    task_index = 0
-
-    for line in lines:
-        # Check if this is a step header (### Step N:)
-        if line.strip().startswith("###"):
-            # Save previous step if exists
-            if current_step_name and current_step_tasks:
-                _save_step_progress(progress, current_step_name, current_step_tasks)
-
-            # Extract step name from header
-            current_step_name = line.strip().lstrip("#").strip()
-            current_step_tasks = []
-        # Check if this line is a task checkbox, and add it to the current step
-        elif (
-            line.strip()
-            and CHECKBOX_PATTERN.match(line.strip())
-            and current_step_name
-            and task_index < len(all_tasks)
-        ):
-            current_step_tasks.append(all_tasks[task_index])
-            task_index += 1
-
-    # Save last step
-    if current_step_name and current_step_tasks:
-        _save_step_progress(progress, current_step_name, current_step_tasks)
+    for (_, step_name), tasks in zip(headers, grouped, strict=True):
+        if step_name and tasks:
+            _save_step_progress(progress, step_name, tasks)
 
     return progress
 
