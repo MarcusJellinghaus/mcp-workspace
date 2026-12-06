@@ -8,8 +8,9 @@ import functools
 import hashlib
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, NamedTuple, TypeVar, cast
 
 from github import Github
 from github.GithubException import GithubException
@@ -32,6 +33,7 @@ from mcp_workspace.utils.url_credentials import scrub_credentials
 
 __all__ = [
     "BaseGitHubManager",
+    "BranchHead",
     "GithubException",
     "IssueIdentityMismatchError",
     "clear_login_cache",
@@ -116,6 +118,13 @@ def repo_full_name_from_api_url(url: str) -> str:
 
 class IssueIdentityMismatchError(ValueError):
     """Raised when a fetched issue is not the issue that was requested."""
+
+
+class BranchHead(NamedTuple):
+    """Head commit of a branch on GitHub."""
+
+    sha: str
+    committed_at: datetime | None  # committer date, UTC
 
 
 def _format_error_message(e: BaseException) -> str:
@@ -401,6 +410,55 @@ class BaseGitHubManager:
         if repo is None:
             raise ValueError("Repository not accessible")
         return repo.default_branch
+
+    def get_branch_head(self, branch: str) -> BranchHead:
+        """Get the head commit of a branch on GitHub.
+
+        Args:
+            branch: Branch name in the repository.
+
+        Returns:
+            BranchHead with the head SHA and the committer date in UTC
+            (``None`` when GitHub reports no committer). A naive date is
+            taken as UTC.
+
+        Raises:
+            ValueError: If repository is not accessible.
+            GithubException: From PyGithub, e.g. when the branch does not exist.
+        """  # noqa: DOC502 - GithubException is raised by PyGithub
+        repo = self._get_repository()
+        if repo is None:
+            raise ValueError("Repository not accessible")
+        commit = repo.get_branch(branch).commit
+        committer = commit.commit.committer
+        date = committer.date if committer else None
+        if date is not None:
+            date = (
+                date.replace(tzinfo=UTC)
+                if date.tzinfo is None
+                else date.astimezone(UTC)
+            )
+        return BranchHead(commit.sha, date)
+
+    def get_behind_by(self, base: str, branch: str) -> int:
+        """Get how many commits a branch is behind a base branch on GitHub.
+
+        Args:
+            base: Base branch name.
+            branch: Branch name compared against base.
+
+        Returns:
+            Number of commits on base that branch does not contain.
+
+        Raises:
+            ValueError: If repository is not accessible.
+            GithubException: From PyGithub, e.g. when a branch does not exist.
+        """  # noqa: DOC502 - GithubException is raised by PyGithub
+        repo = self._get_repository()
+        if repo is None:
+            raise ValueError("Repository not accessible")
+        # Comparison is lazy: the API call happens on the attribute read.
+        return int(repo.compare(base, branch).behind_by)
 
     @log_function_call
     def _get_repository(self) -> Repository | None:
