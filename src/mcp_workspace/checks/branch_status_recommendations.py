@@ -128,7 +128,10 @@ def _generate_recommendations(report_data: dict[str, Any]) -> list[str]:
         and not linked_branch_blocking
         and base_branch_error_issue is None
     ):
-        if pr_mergeable is True:
+        if report_data.get("remote", False):
+            # Remote targets skip the task tracker, so the verdict stays partial.
+            recommendations.append("GitHub checks clean — task tracker not checked")
+        elif pr_mergeable is True:
             recommendations.append("Ready to merge (squash-merge safe)")
         else:
             recommendations.append("Ready to merge")
