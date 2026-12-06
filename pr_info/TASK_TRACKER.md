@@ -82,9 +82,9 @@ See [step_8.md](./steps/step_8.md)
 ### Step 9: Remote collector — `collect_remote_branch_status`
 See [step_9.md](./steps/step_9.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
+- [x] Commit message prepared
 
 ### Step 10: Polling — dispatch on `target`
 See [step_10.md](./steps/step_10.md)
