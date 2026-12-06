@@ -10,6 +10,7 @@ import time
 import zipfile
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
+from urllib.parse import urlsplit
 
 import requests
 from mcp_coder_utils.log_utils import log_function_call
@@ -22,6 +23,7 @@ from .base_manager import (
     _format_error_message,
     _handle_github_errors,
 )
+from .rate_limit_status import record_rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -364,6 +366,8 @@ class CIResultsManager(BaseGitHubManager):
                 raise
             # Rate-limit headers come from the API response, i.e. the first redirect hop
             first = response.history[0] if response.history else response
+            # Plain requests bypass the PyGithub hooks, so record the budget here
+            record_rate_limit(urlsplit(url).hostname, first.headers)
             log_request("GET", url, str(response.status_code), first.headers, start)
             response.raise_for_status()
 
