@@ -10,8 +10,13 @@ from github import GithubException
 from mcp_coder_utils.log_utils import log_function_call
 
 from ..base_manager import BaseGitHubManager, _handle_github_errors
-from .base import validate_issue_number_or_log
+from .base import validate_issue_number, validate_issue_number_or_log
 from .branch_naming import BranchCreationResult, generate_branch_name_from_issue
+from .issue_branch_candidates import (
+    ISSUE_BRANCH_CANDIDATES_QUERY,
+    IssueBranchCandidates,
+    parse_issue_branch_candidates,
+)
 from .linked_branches_mixin import LinkedBranchesMixin, _query_linked_branches
 from .types import BranchLookup
 
@@ -446,6 +451,67 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
         except BranchLookupError as e:
             logger.debug(f"Issue #{issue_number}: Branch resolution incomplete: {e}")
             return None
+
+    @log_function_call
+    def get_issue_branch_candidates(self, issue_number: int) -> IssueBranchCandidates:
+        """Fetch the issue's linked branches and open closing PRs, repository-aware.
+
+        The request goes through ``requestJsonAndCheck`` rather than
+        ``graphql_query``, because the latter raises on any ``errors`` key and
+        a partial response must still yield its readable parts.
+
+        Args:
+            issue_number: Issue to look up.
+
+        Returns:
+            The candidates with the target repository's node id; unreadable
+            nodes are listed in ``unreadable``.
+
+        Raises:
+            ValueError: If the issue number is invalid.
+            BranchLookupError: If the repository is unavailable or the issue
+                is not found.
+            GitHubRateLimitError: If the GraphQL body reports RATE_LIMITED.
+            GithubException: On any GitHub API error from the request.
+        """  # noqa: DOC502  # GithubException propagates from PyGithub calls
+        # Function-local import avoids the load-time cycle
+        # issues/_cache_io -> caching._store / caching.branches -> issues
+        from ..caching.errors import (  # pylint: disable=import-outside-toplevel
+            graphql_rate_limit_error,
+        )
+
+        validate_issue_number(issue_number)
+
+        repo = self._get_repository()
+        if repo is None:
+            raise BranchLookupError(
+                self._last_repository_error or "Failed to get repository"
+            )
+
+        requester = self._github_client._Github__requester  # type: ignore[attr-defined]  # pylint: disable=protected-access  # no public GraphQL API in PyGithub
+        variables = {
+            "owner": repo.owner.login,
+            "repo": repo.name,
+            "issueNumber": issue_number,
+        }
+        _, result = requester.requestJsonAndCheck(
+            "POST",
+            requester.graphql_url,
+            input={"query": ISSUE_BRANCH_CANDIDATES_QUERY, "variables": variables},
+        )
+
+        if (rate_limit := graphql_rate_limit_error(result)) is not None:
+            raise rate_limit
+
+        data = result.get("data") if isinstance(result, dict) else None
+        repository = data.get("repository") if isinstance(data, dict) else None
+        issue = repository.get("issue") if isinstance(repository, dict) else None
+        if not isinstance(issue, dict) or not isinstance(repository, dict):
+            raise BranchLookupError(f"Issue #{issue_number} not found")
+        repository_id = repository.get("id")
+        if not isinstance(repository_id, str) or not repository_id:
+            raise BranchLookupError(f"Issue #{issue_number} not found")
+        return parse_issue_branch_candidates(repository_id, issue)
 
     def _fetch_linked_branches(self, issue_number: int) -> list[str]:
         """Query the issue's linked branches, raising when they cannot be determined.
