@@ -6,10 +6,11 @@ check_branch_status MCP tool.
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from mcp_workspace import config
 from mcp_workspace.checks.branch_status_ci import (
@@ -369,13 +370,17 @@ def _collect_linked_branch_status(
 
 
 def _marked_comment_context(
-    project_dir: Path, comment: CommentData
+    project_dir: Path,
+    comment: CommentData,
+    *,
+    head_info: Callable[[], tuple[str, datetime] | None] | None = None,
 ) -> tuple[datetime | None, str | None, datetime | None, bool]:
     """Return (created_at, head_short_sha, head_committed_at, stale) for a marked comment.
 
     Never raises: an exception here would replace the whole report with the
     empty fallback. Stale only when both timestamps exist and the comment is
     strictly older than HEAD's committer date (second precision; a tie is current).
+    ``head_info`` supplies the head commit instead of the local checkout's HEAD.
     """
     created_at: datetime | None = None
     if comment["created_at"]:
@@ -383,7 +388,7 @@ def _marked_comment_context(
             created_at = parse_iso_timestamp(comment["created_at"])
         except ValueError:
             logger.debug("Unparseable comment created_at: %r", comment["created_at"])
-    head = get_head_commit_info(project_dir)
+    head = head_info() if head_info is not None else get_head_commit_info(project_dir)
     head_short_sha, head_committed_at = head if head is not None else (None, None)
     stale = (
         created_at is not None
@@ -391,6 +396,136 @@ def _marked_comment_context(
         and created_at < head_committed_at
     )
     return created_at, head_short_sha, head_committed_at, stale
+
+
+def _collect_issue_context(
+    issue_manager: IssueManager, issue_number: int, trusted: frozenset[str]
+) -> tuple[IssueData | None, CommentData | None]:
+    """Fetch the issue and its last trusted ❌ comment; never raises.
+
+    Returns:
+        Tuple of (issue data or None, latest trusted marked comment or None).
+    """
+    issue_data: IssueData | None = None
+    last_marked_comment: CommentData | None = None
+    try:
+        fetched = issue_manager.get_issue(issue_number)
+        if fetched and fetched.get("number", 0) > 0:
+            issue_data = fetched
+    except IssueIdentityMismatchError as e:
+        # Must precede the broad catch: this is a ValueError subclass.
+        logger.warning("%s", e)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.debug("Failed to fetch issue data", exc_info=True)
+
+    try:
+        comments = issue_manager.get_comments(issue_number)
+        # Filter before the window scan so untrusted comments can
+        # neither inject a note nor push the owner's out of view.
+        trusted_comments = [
+            c
+            for c in comments
+            if is_trusted_author(c["user"], c["author_association"], trusted)
+        ]
+        last_marked_comment = find_latest_marked_comment(trusted_comments)
+    except IssueIdentityMismatchError as e:
+        # Mirrors the get_issue branch above — same signal (issue
+        # transferred or renumbered), so it gets the same warning,
+        # not debug.
+        logger.warning("%s", e)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.debug("Failed to fetch marked comment", exc_info=True)
+    return issue_data, last_marked_comment
+
+
+def _malformed_base(issue_data: IssueData | None) -> tuple[str, int] | None:
+    """Return the MALFORMED base label and its issue number, or None.
+
+    A malformed Base Branch section is surfaced as-is — never replaced by a
+    guessed base. The label reads ``MALFORMED (issue #N: '<first line>')``.
+    """
+    if issue_data is None or not issue_data.get("base_branch_error"):
+        return None
+    issue_number = issue_data["number"]
+    first_line = _malformed_first_line(issue_data.get("body") or "")
+    return f"MALFORMED (issue #{issue_number}: {first_line!r})", issue_number
+
+
+class _PRSection(NamedTuple):
+    """PR-derived report fields, plus the rebase state after the PR override."""
+
+    pr_number: int | None
+    pr_url: str | None
+    pr_found: bool | None
+    pr_mergeable: bool | None
+    pr_mergeable_state: str | None
+    non_green_checks: tuple[str, ...] | None
+    non_green_checks_error: str | None
+    rebase_needed: bool | None
+    rebase_reason: str
+    pr_feedback_text: str | None
+    pr_feedback_blocks_merge: bool
+    pr_feedback_undeterminable: bool
+
+
+def _collect_pr_section(
+    pr_manager: PullRequestManager | None,
+    branch_name: str,
+    ci_status: CIStatus,
+    rebase_needed: bool | None,
+    rebase_reason: str,
+    trusted: frozenset[str],
+) -> _PRSection:
+    """Collect PR info, re-check ``unstable``, apply the merge override, read feedback.
+
+    Returns:
+        The PR fields of the report and the rebase state after the override.
+    """
+    pr_number, pr_url, pr_found, pr_mergeable, pr_mergeable_state = (
+        _collect_pr_info(pr_manager, branch_name)
+        if pr_manager
+        else (None, None, None, None, None)
+    )
+
+    # Re-read a possibly stale "unstable" and look up non-green checks
+    pr_mergeable, pr_mergeable_state, non_green_checks, non_green_checks_error = (
+        _recheck_unstable(
+            pr_manager, ci_status, pr_number, pr_mergeable, pr_mergeable_state
+        )
+    )
+
+    rebase_needed, rebase_reason = _apply_pr_merge_override(
+        rebase_needed, rebase_reason, pr_mergeable if pr_found else None
+    )
+
+    if pr_manager and pr_found and pr_number is not None:
+        (
+            pr_feedback_text,
+            pr_feedback_blocks_merge,
+            pr_feedback_undeterminable,
+        ) = collect_pr_feedback(pr_manager, pr_number, trusted)
+    else:
+        # pr_found is None => the PR lookup raised or the PR/GitHub
+        # manager failed to init => review state is undeterminable.
+        # pr_found is False => confirmed no PR (nothing to review, so
+        # still clean-eligible).
+        pr_feedback_text, pr_feedback_blocks_merge = None, False
+        pr_feedback_undeterminable = pr_found is None
+
+    return _PRSection(
+        pr_number=pr_number,
+        pr_url=pr_url,
+        pr_found=pr_found,
+        pr_mergeable=pr_mergeable,
+        pr_mergeable_state=pr_mergeable_state,
+        non_green_checks=non_green_checks,
+        non_green_checks_error=non_green_checks_error,
+        rebase_needed=rebase_needed,
+        rebase_reason=rebase_reason,
+        pr_feedback_text=pr_feedback_text,
+        pr_feedback_blocks_merge=pr_feedback_blocks_merge,
+        pr_feedback_undeterminable=pr_feedback_undeterminable,
+    )
 
 
 def collect_branch_status(
@@ -424,35 +559,9 @@ def collect_branch_status(
             pr_manager = PullRequestManager(project_dir)
             issue_number = extract_issue_number_from_branch(branch_name)
             if issue_number is not None and issue_manager is not None:
-                try:
-                    fetched = issue_manager.get_issue(issue_number)
-                    if fetched and fetched.get("number", 0) > 0:
-                        issue_data = fetched
-                except IssueIdentityMismatchError as e:
-                    # Must precede the broad catch: this is a ValueError subclass.
-                    logger.warning("%s", e)
-                except Exception:  # pylint: disable=broad-exception-caught
-                    logger.debug("Failed to fetch issue data", exc_info=True)
-
-                try:
-                    comments = issue_manager.get_comments(issue_number)
-                    # Filter before the window scan so untrusted comments can
-                    # neither inject a note nor push the owner's out of view.
-                    trusted_comments = [
-                        c
-                        for c in comments
-                        if is_trusted_author(
-                            c["user"], c["author_association"], trusted
-                        )
-                    ]
-                    last_marked_comment = find_latest_marked_comment(trusted_comments)
-                except IssueIdentityMismatchError as e:
-                    # Mirrors the get_issue branch above — same signal (issue
-                    # transferred or renumbered), so it gets the same warning,
-                    # not debug.
-                    logger.warning("%s", e)
-                except Exception:  # pylint: disable=broad-exception-caught
-                    logger.debug("Failed to fetch marked comment", exc_info=True)
+                issue_data, last_marked_comment = _collect_issue_context(
+                    issue_manager, issue_number, trusted
+                )
         except Exception:  # pylint: disable=broad-exception-caught
             logger.debug("GitHub manager initialization failed", exc_info=True)
 
@@ -467,12 +576,9 @@ def collect_branch_status(
         base_branch_error = issue_data.get("base_branch_error") if issue_data else None
         base_branch_error_issue: int | None = None
         base_branch_result: str | None = None
-        if issue_data is not None and base_branch_error:
-            base_branch_error_issue = issue_data["number"]
-            first_line = _malformed_first_line(issue_data.get("body") or "")
-            base_branch = (
-                f"MALFORMED (issue #{base_branch_error_issue}: {first_line!r})"
-            )
+        malformed = _malformed_base(issue_data)
+        if malformed is not None:
+            base_branch, base_branch_error_issue = malformed
         else:
             base_branch_result = detect_base_branch(
                 project_dir,
@@ -513,39 +619,10 @@ def collect_branch_status(
         # 8. Collect GitHub label
         current_github_label = _collect_github_label(issue_data)
 
-        # 9. Collect PR info
-        pr_number, pr_url, pr_found, pr_mergeable, pr_mergeable_state = (
-            _collect_pr_info(pr_manager, branch_name)
-            if pr_manager
-            else (None, None, None, None, None)
+        # 9-11. PR info, unstable recheck, PR merge override, PR feedback
+        pr = _collect_pr_section(
+            pr_manager, branch_name, ci_status, rebase_needed, rebase_reason, trusted
         )
-
-        # 9b. Re-read a possibly stale "unstable" and look up non-green checks
-        pr_mergeable, pr_mergeable_state, non_green_checks, non_green_checks_error = (
-            _recheck_unstable(
-                pr_manager, ci_status, pr_number, pr_mergeable, pr_mergeable_state
-            )
-        )
-
-        # 10. Apply PR merge override
-        rebase_needed, rebase_reason = _apply_pr_merge_override(
-            rebase_needed, rebase_reason, pr_mergeable if pr_found else None
-        )
-
-        # 11. Collect PR feedback
-        if pr_manager and pr_found and pr_number is not None:
-            (
-                pr_feedback_text,
-                pr_feedback_blocks_merge,
-                pr_feedback_undeterminable,
-            ) = collect_pr_feedback(pr_manager, pr_number, trusted)
-        else:
-            # pr_found is None => the PR lookup raised or the PR/GitHub
-            # manager failed to init => review state is undeterminable.
-            # pr_found is False => confirmed no PR (nothing to review, so
-            # still clean-eligible).
-            pr_feedback_text, pr_feedback_blocks_merge = None, False
-            pr_feedback_undeterminable = pr_found is None
 
         # 12. Generate recommendations
         default_branch_name = get_default_branch_name(project_dir)
@@ -553,7 +630,7 @@ def collect_branch_status(
             "ci_status": ci_status,
             "ci_details": ci_details,
             "ci_failing_job_names": ci_failing_job_names,
-            "rebase_needed": rebase_needed,
+            "rebase_needed": pr.rebase_needed,
             # Raw detection result: None lets the default-branch fallback
             # fire instead of naming origin/unknown. None when malformed.
             "base_branch": base_branch_result,
@@ -561,11 +638,11 @@ def collect_branch_status(
             "tasks_status": tasks_status,
             "tasks_reason": tasks_reason,
             "tasks_is_blocking": tasks_is_blocking,
-            "pr_mergeable": pr_mergeable,
-            "pr_mergeable_state": pr_mergeable_state,
-            "non_green_checks": non_green_checks,
-            "non_green_checks_error": non_green_checks_error,
-            "pr_feedback_blocks_merge": pr_feedback_blocks_merge,
+            "pr_mergeable": pr.pr_mergeable,
+            "pr_mergeable_state": pr.pr_mergeable_state,
+            "non_green_checks": pr.non_green_checks,
+            "non_green_checks_error": pr.non_green_checks_error,
+            "pr_feedback_blocks_merge": pr.pr_feedback_blocks_merge,
             "is_default_branch": branch_name == default_branch_name,
             "default_branch_name": default_branch_name,
             _LINKED_BRANCH_BLOCKS_KEY: linked_branch_blocks(linked_branch_status),
@@ -577,21 +654,21 @@ def collect_branch_status(
             base_branch=base_branch,
             ci_status=ci_status,
             ci_details=ci_details,
-            rebase_needed=rebase_needed,
-            rebase_reason=rebase_reason,
+            rebase_needed=pr.rebase_needed,
+            rebase_reason=pr.rebase_reason,
             tasks_status=tasks_status,
             tasks_reason=tasks_reason,
             tasks_is_blocking=tasks_is_blocking,
             current_github_label=current_github_label,
             recommendations=recommendations,
-            pr_number=pr_number,
-            pr_url=pr_url,
-            pr_found=pr_found,
-            pr_mergeable=pr_mergeable,
-            pr_mergeable_state=pr_mergeable_state,
-            pr_feedback_text=pr_feedback_text,
-            pr_feedback_blocks_merge=pr_feedback_blocks_merge,
-            pr_feedback_undeterminable=pr_feedback_undeterminable,
+            pr_number=pr.pr_number,
+            pr_url=pr.pr_url,
+            pr_found=pr.pr_found,
+            pr_mergeable=pr.pr_mergeable,
+            pr_mergeable_state=pr.pr_mergeable_state,
+            pr_feedback_text=pr.pr_feedback_text,
+            pr_feedback_blocks_merge=pr.pr_feedback_blocks_merge,
+            pr_feedback_undeterminable=pr.pr_feedback_undeterminable,
             linked_branch_status=linked_branch_status,
             linked_branches=linked_branches,
             linked_branch_issue_number=linked_branch_issue_number,
@@ -602,8 +679,8 @@ def collect_branch_status(
             marked_comment_stale=marked_stale,
             closing_pr_candidate=closing_pr_candidate,
             base_branch_error=base_branch_error,
-            non_green_checks=non_green_checks,
-            non_green_checks_error=non_green_checks_error,
+            non_green_checks=pr.non_green_checks,
+            non_green_checks_error=pr.non_green_checks_error,
         )
     except Exception as e:  # pylint: disable=broad-exception-caught
         logger.error(f"Error collecting branch status: {e}")
