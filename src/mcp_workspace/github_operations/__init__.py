@@ -22,6 +22,7 @@ from .ci_results_manager import CIResultsManager, CIStatusData
 from .labels_manager import LabelData, LabelsManager
 from .pr_manager import PullRequestManager
 from .pr_types import MergeResult, PullRequestData
+from .rate_limit_status import RateLimitStatus, get_rate_limit_status
 from .security_rows import github_security_rows
 from .trust import is_trusted_author
 from .verification import CheckResult, verify_github
@@ -47,12 +48,14 @@ __all__ = [
     "MergeResult",
     "PullRequestData",
     "PullRequestManager",
+    "RateLimitStatus",
     "RepoIdentifier",
     "RetryError",
     "clear_login_cache",
     "clear_repository_cache",
     "format_rate_limit_error",
     "get_authenticated_username",
+    "get_rate_limit_status",
     "get_trusted_commenters",
     "github_security_rows",
     "is_trusted_author",

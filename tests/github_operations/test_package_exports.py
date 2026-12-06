@@ -8,6 +8,8 @@ from mcp_workspace.github_operations import (
     IssueIdentityMismatchError,
     MergeResult,
     PullRequestData,
+    RateLimitStatus,
+    get_rate_limit_status,
     github_security_rows,
     verify_github_security,
 )
@@ -38,3 +40,11 @@ def test_verify_github_security_exported() -> None:
     """verify_github_security is importable and in __all__."""
     assert verify_github_security is not None
     assert "verify_github_security" in github_operations.__all__
+
+
+def test_rate_limit_status_exported() -> None:
+    """get_rate_limit_status and RateLimitStatus are importable and in __all__."""
+    assert get_rate_limit_status is not None
+    assert RateLimitStatus is not None
+    assert "get_rate_limit_status" in github_operations.__all__
+    assert "RateLimitStatus" in github_operations.__all__

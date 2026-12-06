@@ -16,6 +16,7 @@ from mcp_workspace.github_operations.caching import _store
 from mcp_workspace.github_operations.issues import CacheData, IssueData, IssueManager
 from mcp_workspace.github_operations.issues import manager as manager_module
 from mcp_workspace.github_operations.issues.cache import CACHE_SCHEMA_VERSION
+from mcp_workspace.github_operations.rate_limit_status import clear_rate_limit_status
 
 from ._issue_test_helpers import make_issue_manager
 
@@ -65,6 +66,14 @@ def reset_login_cache() -> Generator[None, None, None]:
     clear_login_cache()
     yield
     clear_login_cache()
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limit_status() -> Generator[None, None, None]:
+    """Clear the process-wide rate-limit record for test isolation."""
+    clear_rate_limit_status()
+    yield
+    clear_rate_limit_status()
 
 
 @pytest.fixture
