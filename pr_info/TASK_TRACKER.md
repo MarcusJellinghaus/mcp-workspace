@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Manager-building base-branch detection in `github_operations` — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests (`test_base_branch.py`, `test_package_exports.py`) + `github_operations/base_branch.py`, `__init__.py` export, release note
-- [ ] Quality checks: format, pylint, mypy, pytest, ruff, tach, lint-imports — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests (`test_base_branch.py`, `test_package_exports.py`) + `github_operations/base_branch.py`, `__init__.py` export, release note
+- [x] Quality checks: format, pylint, mypy, pytest, ruff, tach, lint-imports — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

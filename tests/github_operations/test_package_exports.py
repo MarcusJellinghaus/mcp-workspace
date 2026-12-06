@@ -3,12 +3,15 @@
 Pure import tests (no external resources) verifying the public API surface.
 """
 
+import mcp_workspace.git_operations.base_branch as git_base_branch
 import mcp_workspace.github_operations as github_operations
 from mcp_workspace.github_operations import (
     IssueIdentityMismatchError,
     MergeResult,
     PullRequestData,
     RateLimitStatus,
+    detect_base_branch,
+    detect_base_branch_with_source,
     get_rate_limit_status,
     github_security_rows,
     verify_github_security,
@@ -48,3 +51,14 @@ def test_rate_limit_status_exported() -> None:
     assert RateLimitStatus is not None
     assert "get_rate_limit_status" in github_operations.__all__
     assert "RateLimitStatus" in github_operations.__all__
+
+
+def test_detect_base_branch_exported() -> None:
+    """Both detection functions are exported and are not the git_operations ones."""
+    assert "detect_base_branch" in github_operations.__all__
+    assert "detect_base_branch_with_source" in github_operations.__all__
+    assert detect_base_branch is not git_base_branch.detect_base_branch
+    assert (
+        detect_base_branch_with_source
+        is not git_base_branch.detect_base_branch_with_source
+    )

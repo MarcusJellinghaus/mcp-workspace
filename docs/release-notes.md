@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — base-branch detection that builds its own managers (#458)
+
+- New `detect_base_branch(project_dir, current_branch=None, issue_data=None) -> str | None` and `detect_base_branch_with_source(...) -> tuple[str, BaseBranchSource] | None`, exported from `github_operations`. They build `PullRequestManager` / `IssueManager` from `project_dir` (a manager that can't be built, e.g. no token, is skipped) and run the `git_operations` detection: issue Base Branch → PR base → merge-base → default branch.
+- A malformed Base Branch section is skipped and detection falls back, unlike the `get_base_branch` tool, which errors.
+- `git_operations.detect_base_branch*` are unchanged; `BaseBranchSource` stays in `git_operations`.
+
 ## Next minor release — cache file lock (#451)
 
 - New public module `mcp_workspace.utils.file_lock` (stdlib only): `file_lock(path, timeout)` context manager, raising `FileLockTimeout` (a `TimeoutError`, so an `OSError`) when the lock is still held after `timeout`; plus the primitive `try_lock_fd` / `unlock_fd`.
