@@ -15,7 +15,8 @@ failure returns this call's data unsaved and never reaches the API-failure path.
 - `src/mcp_workspace/github_operations/issues/cache.py` (stays ≤ 750 lines)
 - `docs/release-notes.md`
 - Tests:
-  - create `tests/github_operations/issues/test_cache_locked_merge.py`;
+  - extend `tests/github_operations/issues/test_cache_locked_merge.py` (created in
+    step 6);
   - `tests/github_operations/issues/test_cache_rate_limit.py`;
   - `tests/github_operations/issues/test_cache_additional.py`;
   - `tests/github_operations/issues/test_cache_refresh.py`, plus any other cache test
@@ -85,7 +86,7 @@ Return value unchanged: `list(cache_data["issues"].values())`, this call's data.
 
 ## Tests first
 
-`tests/github_operations/issues/test_cache_locked_merge.py` (new). Simulate "another
+`tests/github_operations/issues/test_cache_locked_merge.py` (from step 6). Simulate "another
 process writes during the network phase" from inside a mocked manager call: a
 `side_effect` that writes the file, for example with `set_issue_labels_in_cache` or
 `_save_cache_file`, then returns the API result. A lock held across that call would make
@@ -146,7 +147,7 @@ Commit message: `feat(issues): merge get_all_cached_issues saves under the cache
 ## LLM prompt
 
 > Read `pr_info/steps/summary.md` and `pr_info/steps/step_7.md`. Implement step 7 only.
-> Tests first: the new `test_cache_locked_merge.py` (including "no network while locked"
+> Tests first: the new tests in `test_cache_locked_merge.py` (including "no network while locked"
 > and the lock-failure case), and the retargets in `test_cache_rate_limit.py` and
 > `test_cache_additional.py`. Then replace step 6 of `get_all_cached_issues` with the
 > key-set computation and one `merge_into_cache_file` call; keep `cache.py` ≤ 750 lines.

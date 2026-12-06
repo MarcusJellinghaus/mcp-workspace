@@ -24,6 +24,8 @@ snapshot. `get_all_cached_issues` step 6 moves onto it in step 7.
     calls get `loaded=`; the file is at 597 lines;
   - create `tests/github_operations/issues/test_cache_merge.py` for the new merge tests;
   - `tests/github_operations/issues/test_cache_refresh_issue.py`;
+  - create `tests/github_operations/issues/test_cache_locked_merge.py` for the
+    `_save_fetched_keeping_parents` tests;
   - `tests/github_operations/issues/test_cache_carry_over.py`: `LINK_FIELDS` import.
 
 ## WHAT
@@ -144,6 +146,26 @@ exceed 750 lines):
    The saved own entry keeps the disk labels; same for a re-listed parent.
 8. Lock failure: returns the entry, raises nothing, the file is unchanged.
 
+`tests/github_operations/issues/test_cache_locked_merge.py` (new; step 7 extends it):
+`_save_fetched_keeping_parents` through `get_all_cached_issues` with
+`additional_issues=[n]`, issue `n` cached with an expired `cached_at` so step 2 fetches
+it. "Another process writes after the load" = the mocked `get_issue` side effect calls
+`set_issue_labels_in_cache(repo, n, ["disk-label"])`, then returns the API issue with
+labels `["api-label"]`. Two paths, parametrized:
+- duplicate-protected: `last_checked` within `DUPLICATE_PROTECTION_SECONDS`;
+- API failure: `last_checked` outside it, `_list_issues_no_error_handling` raises
+  `RuntimeError`.
+
+9. Label written after the load → the saved entry has `["disk-label"]`, the rest (e.g.
+   `title`) from the API issue.
+10. Control, no write after the load (the side effect only returns the API issue) → the
+    saved entry has `["api-label"]`. This test fails if `issues_snapshot` (or any
+    snapshot taken after step 2) is passed as `loaded`: that snapshot already holds the
+    fetched entry, so the unchanged disk entry would count as changed.
+11. Lock failure: `_store.cache_lock` patched with `side_effect=FileLockTimeout("held")`
+    → no exception, returns the in-memory data (incl. the fetched entry), the file is
+    unchanged, and a "save skipped" warning is logged.
+
 ## Checks
 
 `run_pylint_check`, `run_pytest_check(extra_args=["-n", "auto"])`, `run_mypy_check`,
@@ -156,7 +178,8 @@ Commit message: `feat(issues): locked merge with label conflict rule in merge_in
 
 > Read `pr_info/steps/summary.md` and `pr_info/steps/step_6.md`. Implement step 6 only.
 > Tests first (new `test_cache_merge.py`, `loaded=` in `TestMergeIntoCacheFile`,
-> refresh-issue conflict and lock-failure tests, the `LINK_FIELDS` import in
+> refresh-issue conflict and lock-failure tests, the `_save_fetched_keeping_parents`
+> tests in new `test_cache_locked_merge.py`, the `LINK_FIELDS` import in
 > `test_cache_carry_over.py`). Then:
 > - move `LINK_FIELDS` to `types.py`;
 > - extend `merge_into_cache_file` with keyword-only `loaded`, `link_only` and `metadata`,

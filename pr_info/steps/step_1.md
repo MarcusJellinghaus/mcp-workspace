@@ -57,7 +57,7 @@ try_lock_fd: repeat tries times: attempt lock → True; on OSError sleep(wait); 
 file_lock:   deadline = now + timeout; tl = _thread_lock_for(path)
              acquired = tl.acquire(timeout=timeout) if timeout > 0 else tl.acquire(blocking=False)
              if not acquired: raise FileLockTimeout(path)
-             try: mkdir parent; fd = os.open(path, O_RDWR|O_CREAT|O_BINARY); f = os.fdopen(fd, "r+b")
+             try: mkdir parent; fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)); f = os.fdopen(fd, "r+b")
                   tries = 1 + int(max(0, deadline - now) / _WAIT_SECONDS)
                   if not try_lock_fd(f.fileno(), tries, _WAIT_SECONDS): f.close(); raise FileLockTimeout(path)
                   f.seek(0); try: yield f  finally: f.flush(); unlock_fd(f.fileno()); f.close()
