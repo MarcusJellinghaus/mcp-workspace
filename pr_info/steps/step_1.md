@@ -126,9 +126,10 @@ Tests (parametrize where listed):
    source `ISSUE`); branch `"feature-x"` (PR result returned). Assert `IssueManager` not called.
 4. `test_detached_head_returns_none` — `get_current_branch_name` → `None`; result `None`; no
    manager class called.
-5. `test_malformed_base_branch_falls_back` — parametrized: fetched issue with
-   `base_branch_error` set and no `base_branch`; passed-in `issue_data` with the same. Both →
-   PR base, source `PR`.
+5. `test_malformed_base_branch_falls_back` — parametrized: fetched issue (`get_issue` returns
+   `_issue(base_branch="feature/v2", base_branch_error="...")`), so the test fails if
+   `base_branch` is used despite the error; passed-in `issue_data` with `base_branch_error` set
+   and no `base_branch`. Both → PR base, source `PR`.
 6. `test_detect_base_branch_returns_name_only` — returns the name; returns `None` when nothing
    is found.
 
