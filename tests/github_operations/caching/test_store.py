@@ -3,23 +3,30 @@
 from __future__ import annotations
 
 import json
+import logging
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mcp_workspace.github_operations.caching import _store
 from mcp_workspace.github_operations.caching._store import (
     _save_cache_file,
     cache_file_path,
+    cache_lock,
     load_json,
     new_expiry,
+    run_locked,
 )
 from mcp_workspace.github_operations.issues import (
     _get_cache_file_path,
     get_issue_cache_last_checked,
 )
 from mcp_workspace.github_operations.issues import _save_cache_file as reexported
+from mcp_workspace.utils.file_lock import FileLockTimeout, file_lock
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from mcp_workspace.utils.timezone_utils import parse_iso_timestamp
 
@@ -96,6 +103,99 @@ def test_save_round_trips_through_load_json(tmp_path: Path) -> None:
     data = {"version": 1, "entries": {"1": {"fp": ["a"]}}}
     assert _save_cache_file(path, data) is True
     assert load_json(path, expected_version=1) == data
+
+
+class TestCacheLock:
+    """Tests for cache_lock and run_locked."""
+
+    _CACHE_LOCK = "mcp_workspace.github_operations.caching._store.cache_lock"
+
+    def test_sidecar_lock_file_created_and_kept(self, tmp_path: Path) -> None:
+        path = tmp_path / "x.issues.json"
+        sidecar = tmp_path / "x.issues.json.lock"
+        with cache_lock(path):
+            assert sidecar.exists()
+        assert sidecar.exists()
+        assert not path.exists()
+
+    def test_released_after_with_block(self, tmp_path: Path) -> None:
+        path = tmp_path / "x.issues.json"
+        with cache_lock(path):
+            pass
+        with cache_lock(path):
+            pass
+
+    def test_timeout_while_held_by_other_thread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(_store, "CACHE_LOCK_TIMEOUT_SECONDS", 0.05)
+        path = tmp_path / "x.issues.json"
+        held = threading.Event()
+        release = threading.Event()
+
+        def holder() -> None:
+            with cache_lock(path):
+                held.set()
+                release.wait(2)
+
+        thread = threading.Thread(target=holder)
+        thread.start()
+        try:
+            assert held.wait(2)
+            with pytest.raises(FileLockTimeout):
+                with cache_lock(path):
+                    pass
+        finally:
+            release.set()
+            thread.join(2)
+
+    def test_run_locked_returns_result_and_holds_lock(self, tmp_path: Path) -> None:
+        path = tmp_path / "x.issues.json"
+        sidecar = tmp_path / "x.issues.json.lock"
+        outcome: dict[str, BaseException | None] = {}
+
+        def try_lock() -> None:
+            try:
+                with file_lock(sidecar, 0):
+                    outcome["error"] = None
+            except OSError as e:
+                outcome["error"] = e
+
+        def update() -> bool:
+            thread = threading.Thread(target=try_lock)
+            thread.start()
+            thread.join(2)
+            return True
+
+        assert run_locked(path, update) is True
+        assert isinstance(outcome["error"], FileLockTimeout)
+
+    def test_run_locked_returns_false_result(self, tmp_path: Path) -> None:
+        assert run_locked(tmp_path / "x.issues.json", lambda: False) is False
+
+    @pytest.mark.parametrize(
+        "error", [FileLockTimeout("held"), OSError("denied")], ids=["timeout", "os"]
+    )
+    def test_run_locked_lock_failure(
+        self,
+        tmp_path: Path,
+        error: OSError,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level(logging.WARNING, logger=_store.__name__)
+        update = MagicMock(return_value=True)
+        with patch(self._CACHE_LOCK, side_effect=error):
+            result = run_locked(tmp_path / "x.issues.json", update)
+        assert result is False
+        update.assert_not_called()
+        assert "save skipped" in caplog.text
+
+    def test_run_locked_propagates_update_errors(self, tmp_path: Path) -> None:
+        def update() -> bool:
+            raise ValueError("boom")
+
+        with pytest.raises(ValueError, match="boom"):
+            run_locked(tmp_path / "x.issues.json", update)
 
 
 class TestGetIssueCacheLastChecked:

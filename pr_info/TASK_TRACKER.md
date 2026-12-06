@@ -37,9 +37,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: `cache_lock`, `run_locked` and `os.replace` retries in `_store` — [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation: `TestCacheLock`, updated `TestSaveCacheFileAtomicity` + `caching/_store.py`
-- [ ] Quality checks: pylint, pytest, mypy, tach — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `TestCacheLock`, updated `TestSaveCacheFileAtomicity` + `caching/_store.py`
+- [x] Quality checks: pylint, pytest, mypy, tach — fix all issues
+- [x] Commit message prepared
 
 ### Step 4: Label helpers under the cache lock, two-process test — [step_4.md](./steps/step_4.md)
 

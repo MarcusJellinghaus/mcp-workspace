@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mcp_workspace.github_operations.caching._store import _REPLACE_ATTEMPTS
 from mcp_workspace.github_operations.issues import (
     CacheData,
     IssueData,
@@ -275,13 +276,13 @@ class TestSaveCacheFileAtomicity:
         assert json.loads(cache_path.read_text()) == sample_cache_data
         assert list(tmp_path.glob("*.tmp")) == []
 
-    def test_replace_fails_twice_returns_false(
+    def test_replace_fails_every_attempt_returns_false(
         self,
         sample_cache_data: CacheData,
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Two os.replace failures return False, log a warning, clean up."""
+        """Failing every os.replace attempt returns False, logs a warning, cleans up."""
         caplog.set_level(
             logging.WARNING, logger="mcp_workspace.github_operations.issues.cache"
         )
@@ -294,8 +295,8 @@ class TestSaveCacheFileAtomicity:
             result = _save_cache_file(cache_path, sample_cache_data)
 
         assert result is False
-        assert mock_rep.call_count == 2
-        assert mock_sleep.call_count == 1
+        assert mock_rep.call_count == _REPLACE_ATTEMPTS
+        assert mock_sleep.call_count == _REPLACE_ATTEMPTS - 1
         assert "Cache save error" in caplog.text
         assert list(tmp_path.glob("*.tmp")) == []
         assert not cache_path.exists()
