@@ -189,6 +189,15 @@ class TestFeedback:
             5, include_alerts=False
         )
 
+    def test_entry_without_approvals_reads_as_unknown_on_hit(self) -> None:
+        """A stored slot without `approvals` is still a hit; the key reads None."""
+        env = _Env()
+        _one_run(env, "feedback", _open_pr(), _issue())
+        assert "approvals" not in _read()["results"]["5"]["feedback"]["value"]
+        hit = _one_run(env, "feedback", _open_pr(), _issue())
+        assert env.manager._collect_pr_feedback.call_count == 1
+        assert hit.get("approvals") is None
+
     def test_pr_updated_at_change_refetches(self) -> None:
         env = _Env()
         _one_run(env, "feedback", _open_pr(), _issue())

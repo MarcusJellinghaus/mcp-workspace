@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .pr_manager import PullRequestManager
     from .pr_types import (
         AlertData,
+        ApprovalData,
         ChangesRequestedData,
         ConversationCommentData,
         ReviewThreadData,
@@ -199,6 +200,36 @@ def _parse_changes_requested(pr_data: dict[str, Any]) -> list[ChangesRequestedDa
     return result
 
 
+def _parse_approvals(pr_data: dict[str, Any]) -> list[ApprovalData] | None:
+    """Build standing APPROVED entries from latestOpinionatedReviews nodes.
+
+    Returns None, not ``[]``, when ``latestOpinionatedReviews`` is null or
+    missing (e.g. a partial reply whose error nulled the field): an empty list
+    would read as "not approved" when the approval state is unknown.
+
+    Returns:
+        One entry per APPROVED node, each with author/submitted_at/
+        author_association; None when the reviews were not returned.
+    """
+    reviews = pr_data.get("latestOpinionatedReviews")
+    if reviews is None:
+        return None
+    result: list[ApprovalData] = []
+    for node in reviews.get("nodes") or []:
+        if node is None or node.get("state") != "APPROVED":
+            continue
+        result.append(
+            {
+                "author": _author_login(node),
+                "submitted_at": _parse_submitted_at(node.get("submittedAt")),
+                "author_association": normalize_author_association(
+                    node.get("authorAssociation")
+                ),
+            }
+        )
+    return result
+
+
 def _parse_thread_nodes(
     pr_data: dict[str, Any],
 ) -> tuple[list[ReviewThreadData], int]:
@@ -250,9 +281,10 @@ def fetch_review_data(
     list[ReviewThreadData],
     int,
     list[ChangesRequestedData],
+    list[ApprovalData] | None,
     GithubException | None,
 ]:
-    """Fetch paginated review threads + standing CHANGES_REQUESTED reviews via tolerant GraphQL calls.
+    """Fetch paginated review threads + standing CHANGES_REQUESTED/APPROVED reviews via tolerant GraphQL calls.
 
     Calls `requestJsonAndCheck` directly rather than `graphql_query`, so `data`
     and `errors` arrive together and partial results survive instead of being
@@ -269,16 +301,18 @@ def fetch_review_data(
 
     Returns:
         Tuple of (unresolved_threads, resolved_count, changes_requested_reviews,
-        error), where `error` is the `GithubException` `graphql_query` would
-        have raised, one synthesized for a truncated page cap, or None.
-        `threads`/`resolved_count` reflect every page successfully parsed
-        before `error` arose (if any); recovered data is returned alongside
-        the error, never instead of it.
+        approvals, error), where `error` is the `GithubException`
+        `graphql_query` would have raised, one synthesized for a truncated
+        page cap, or None. `approvals` comes from the first page only and is
+        None (unknown) when that page returned no `pullRequest` or no
+        `latestOpinionatedReviews`. `threads`/`resolved_count` reflect every
+        page successfully parsed before `error` arose (if any); recovered data
+        is returned alongside the error, never instead of it.
 
     Raises:
         GithubException: Propagated from the first page's `requestJsonAndCheck`
             call on a genuine HTTP failure. Errors on follow-up pages, and a
-            page cap reached while pages remain, are returned as the 4th tuple
+            page cap reached while pages remain, are returned as the 5th tuple
             element instead of raised.
         ValueError: If the repository is not accessible. `_get_repository`
             swallows the underlying failure, so there is no status to report —
@@ -325,9 +359,10 @@ def fetch_review_data(
     }
     headers, pr_data, error = _request_review_page(requester, query, variables)
     if pr_data is None:
-        return ([], 0, [], error)
+        return ([], 0, [], None, error)
 
     changes_requested = _parse_changes_requested(pr_data)
+    approvals = _parse_approvals(pr_data)
     unresolved_threads, resolved_count = _parse_thread_nodes(pr_data)
     page_info = (pr_data.get("reviewThreads") or {}).get("pageInfo") or {}
     pages = 1
@@ -379,7 +414,7 @@ def fetch_review_data(
     # `error` is returned alongside recovered data, never instead of it: any
     # GraphQL error keeps `threads` flagged so a hidden blocking thread cannot
     # be reported as clean.
-    return (unresolved_threads, resolved_count, changes_requested, error)
+    return (unresolved_threads, resolved_count, changes_requested, approvals, error)
 
 
 def fetch_conversation_comments(

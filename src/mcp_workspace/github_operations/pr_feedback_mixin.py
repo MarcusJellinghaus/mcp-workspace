@@ -13,7 +13,7 @@ from mcp_coder_utils.log_utils import log_function_call
 
 from . import _pr_feedback_sources
 from .base_manager import _handle_github_errors
-from .pr_types import AlertData, PRFeedback
+from .pr_types import AlertData, ApprovalData, PRFeedback
 
 if TYPE_CHECKING:
     from .pr_manager import PullRequestManager
@@ -147,8 +147,11 @@ class PRFeedbackMixin:
         unavailable: dict[str, Exception] = {}
         skipped: dict[str, Exception] = {}
 
+        # Stays None (unknown) unless the review data was read; the key is then
+        # left out, so a failed read never reads as "not approved".
+        approvals: list[ApprovalData] | None = None
         try:
-            threads, resolved_count, changes_requested, review_error = (
+            threads, resolved_count, changes_requested, approvals, review_error = (
                 _pr_feedback_sources.fetch_review_data(self, pr_number)
             )
             if review_error is not None:
@@ -192,7 +195,7 @@ class PRFeedbackMixin:
                     )
                     unavailable["alerts"] = e
 
-        return {
+        feedback: PRFeedback = {
             "unresolved_threads": threads,
             "resolved_thread_count": resolved_count,
             "changes_requested": changes_requested,
@@ -201,3 +204,6 @@ class PRFeedbackMixin:
             "unavailable": unavailable,
             "skipped": skipped,
         }
+        if approvals is not None:
+            feedback["approvals"] = approvals
+        return feedback
