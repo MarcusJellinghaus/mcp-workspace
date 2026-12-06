@@ -22,3 +22,20 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-06
+
+**Findings**:
+
+`pr_info/steps/step_5.md:70` — low — `validate_issue_number_or_log` never raises: it logs and returns `False` (`github_operations/issues/base.py:109`). So "Invalid number → `ValueError`" can't happen as written, and the step's `issue_number=0 → ValueError` test (`step_5.md:93`) would fail. Use `validate_issue_number` instead, which does raise `ValueError`.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_5.md (~line 70), replace the call to `validate_issue_number_or_log` with `validate_issue_number`, which raises `ValueError`. The 'Invalid number → ValueError' behaviour and the `issue_number=0 → ValueError` test at step_5.md:93 then hold. Update any wording in the step that names the old function.
+
+**Changes**:
+
+applied
+applied
