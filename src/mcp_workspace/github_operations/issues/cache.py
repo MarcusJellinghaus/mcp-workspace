@@ -407,19 +407,22 @@ def _save_fetched_keeping_parents(
     cache_data: CacheData,
     fetched_keys: set[str],
     prev_parents: Mapping[str, IssueParentData | None],
+    loaded: Mapping[str, IssueData],
 ) -> None:
     """Write the step-2 entries for a save that skips the link step.
 
     The link step didn't run, so the file keeps each cached entry's old
     ``parent``; the next poll that re-reads the child still sees the change
     against ``prev_parents`` and re-lists the old and the new parent.
-    ``cache_data`` itself keeps the fetched ``parent``.
+    ``cache_data`` itself keeps the fetched ``parent``. Runs under the cache
+    lock; a label written by another process since the load wins.
 
     Args:
         repo_identifier: The cached repository
         cache_data: Cache data holding the fetched entries and stamps
         fetched_keys: Keys fetched individually in step 2
         prev_parents: Each key's ``parent`` as cached before this call
+        loaded: The entries as loaded, before step 2; the conflict baseline
     """
     merge_into_cache_file(
         _get_cache_file_path(repo_identifier),
@@ -427,6 +430,7 @@ def _save_fetched_keeping_parents(
             {k: cache_data["issues"][k] for k in fetched_keys}, prev_parents
         ),
         {k: cache_data["cached_at"][k] for k in fetched_keys},
+        loaded=loaded,
     )
 
 
@@ -475,6 +479,8 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
     """
     # Step 1: Load cache
     cache_data = _load_cache_file(_get_cache_file_path(repo_identifier))
+    # Conflict baseline for the locked merge; entries are replaced, never mutated.
+    loaded = dict(cache_data["issues"])
     repo_name = repo_identifier.repo_name
     # Taken before step 2 overwrites fetched entries; issues_snapshot is too
     # late for them. A changed parent re-lists the old parent too.
@@ -588,7 +594,7 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
         )
         logger.debug(f"Skipping {repo_name} - checked {age_seconds}s ago")
         _save_fetched_keeping_parents(
-            repo_identifier, cache_data, fetched_keys, prev_parents
+            repo_identifier, cache_data, fetched_keys, prev_parents, loaded
         )
         return list(cache_data["issues"].values())
 
@@ -701,7 +707,7 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
         cache_data["issues"] = issues_snapshot
         cache_data["cached_at"] = cached_at_snapshot
         _save_fetched_keeping_parents(
-            repo_identifier, cache_data, fetched_keys, prev_parents
+            repo_identifier, cache_data, fetched_keys, prev_parents, loaded
         )
         return list(cache_data["issues"].values())
 

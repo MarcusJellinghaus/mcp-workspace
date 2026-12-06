@@ -22,11 +22,8 @@ from mcp_workspace.github_operations.issues.cache import (
     CACHE_SCHEMA_VERSION,
     get_all_cached_issues,
 )
-from mcp_workspace.github_operations.issues.cache_links import (
-    LINK_FIELDS,
-    carry_over_links,
-)
-from mcp_workspace.github_operations.issues.types import DependencyRef
+from mcp_workspace.github_operations.issues.cache_links import carry_over_links
+from mcp_workspace.github_operations.issues.types import LINK_FIELDS, DependencyRef
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 
 _REPO = RepoIdentifier("owner", "repo")

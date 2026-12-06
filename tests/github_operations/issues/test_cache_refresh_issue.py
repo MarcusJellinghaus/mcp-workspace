@@ -1,5 +1,6 @@
 """Tests for refresh_issue_in_cache: one cached issue re-read and written."""
 
+import copy
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -23,6 +24,7 @@ from mcp_workspace.github_operations.issues.types import (
     DependencyRef,
     IssueParentData,
 )
+from mcp_workspace.utils.file_lock import FileLockTimeout
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from tests.github_operations.conftest import make_retry_error
 
@@ -36,6 +38,7 @@ _FULL_REFRESH = "2025-12-31T10:00:00+00:00"
 _COVERED = "2025-12-31T11:00:00+00:00"
 _PENDING = "sub_issues_relist_pending"
 _LINKS = "mcp_workspace.github_operations.issues.cache_links"
+_CACHE_LOCK = "mcp_workspace.github_operations.caching._store.cache_lock"
 
 
 def _parent(number: int, repo: str = "owner/repo") -> IssueParentData:
@@ -502,6 +505,52 @@ class TestListingFailures:
         assert parent[_PENDING] is True
         assert parent["sub_issues"] == [_ref_data(2)]
         assert saved["cached_at"]["1"] == _OLD_STAMP
+
+
+class TestConcurrentWrite:
+    """The write runs under the cache lock and keeps labels written since the load."""
+
+    def test_labels_written_after_load_win(
+        self, cache_file: Path, manager: Mock
+    ) -> None:
+        old = _seed(
+            cache_file,
+            {"1": _listed_parent(1), "2": _issue(2, parent=_parent(1))},
+        )
+        loaded_copy = copy.deepcopy(old)
+        # Another process sets labels on both entries after this call loaded.
+        for key in ("1", "2"):
+            old["issues"][key] = cast(
+                IssueData, {**old["issues"][key], "labels": ["disk-label"]}
+            )
+        _save_cache_file(cache_file, old)
+        manager.list_sub_issue_refs.return_value = [_ref(2)]
+
+        with patch(f"{_LINKS}._load_cache_file", return_value=loaded_copy):
+            result = _refresh(
+                manager,
+                _issue(2, title="New", parent=_parent(1), labels=["api-label"]),
+                2,
+            )
+
+        assert result is not None
+        saved = _saved(cache_file)["issues"]
+        assert saved["2"]["labels"] == ["disk-label"]
+        assert saved["2"]["title"] == "New"
+        assert saved["1"]["labels"] == ["disk-label"]
+        assert saved["1"]["sub_issues"] == [_ref_data(2)]
+
+    def test_lock_failure_returns_entry_unsaved(
+        self, cache_file: Path, manager: Mock
+    ) -> None:
+        _seed(cache_file, {"1": _issue(1)})
+        before = cache_file.read_bytes()
+
+        with patch(_CACHE_LOCK, side_effect=FileLockTimeout("held")):
+            result = _refresh(manager, _issue(1, title="New"), 1)
+
+        assert result is not None and result["title"] == "New"
+        assert cache_file.read_bytes() == before
 
 
 class TestFailedParentRelistRetried:

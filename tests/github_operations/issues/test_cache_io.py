@@ -330,8 +330,12 @@ class TestMergeIntoCacheFile:
         "version": 3,
     }
 
-    def _write_on_disk(self, path: Path) -> None:
-        """Write a cache file as another process would have left it."""
+    def _write_on_disk(self, path: Path) -> dict[str, IssueData]:
+        """Write a cache file as another process would have left it.
+
+        Returns the written issues, passed as ``loaded``: the merge sees no
+        entry changed since the load.
+        """
         data: dict[str, Any] = {
             **self._METADATA,
             "cached_at": {
@@ -346,14 +350,19 @@ class TestMergeIntoCacheFile:
             },
         }
         path.write_text(json.dumps(data))
+        issues: dict[str, IssueData] = data["issues"]
+        return issues
 
     def test_unnamed_entries_and_metadata_survive(self, tmp_path: Path) -> None:
         """Entries not named survive; metadata is left as on disk."""
         path = tmp_path / "x.issues.json"
-        self._write_on_disk(path)
+        loaded = self._write_on_disk(path)
 
         result = merge_into_cache_file(
-            path, {"1": _issue(1, "new 1")}, {"1": "2026-01-02T00:00:00Z"}
+            path,
+            {"1": _issue(1, "new 1")},
+            {"1": "2026-01-02T00:00:00Z"},
+            loaded=loaded,
         )
 
         assert result is True
@@ -368,12 +377,13 @@ class TestMergeIntoCacheFile:
     def test_entry_with_stamp_is_written_and_stamped(self, tmp_path: Path) -> None:
         """An entry given with a stamp replaces the on-disk one and its stamp."""
         path = tmp_path / "x.issues.json"
-        self._write_on_disk(path)
+        loaded = self._write_on_disk(path)
 
         merge_into_cache_file(
             path,
             {"1": _issue(1, "new 1"), "9": _issue(9, "new 9")},
             {"1": "2026-01-02T00:00:00Z", "9": "2026-01-02T00:00:00Z"},
+            loaded=loaded,
         )
 
         saved = json.loads(path.read_text())
@@ -385,9 +395,9 @@ class TestMergeIntoCacheFile:
     def test_entry_without_stamp_keeps_on_disk_stamp(self, tmp_path: Path) -> None:
         """An entry given without a stamp keeps the stamp already on disk."""
         path = tmp_path / "x.issues.json"
-        self._write_on_disk(path)
+        loaded = self._write_on_disk(path)
 
-        merge_into_cache_file(path, {"2": _issue(2, "new 2")}, {})
+        merge_into_cache_file(path, {"2": _issue(2, "new 2")}, {}, loaded=loaded)
 
         saved = json.loads(path.read_text())
         assert saved["issues"]["2"]["title"] == "new 2"
@@ -396,9 +406,9 @@ class TestMergeIntoCacheFile:
     def test_none_drops_entry_and_stamp(self, tmp_path: Path) -> None:
         """None drops the entry and its stamp."""
         path = tmp_path / "x.issues.json"
-        self._write_on_disk(path)
+        loaded = self._write_on_disk(path)
 
-        merge_into_cache_file(path, {"3": None}, {})
+        merge_into_cache_file(path, {"3": None}, {}, loaded=loaded)
 
         saved = json.loads(path.read_text())
         assert "3" not in saved["issues"]
@@ -408,14 +418,14 @@ class TestMergeIntoCacheFile:
     def test_empty_mappings_leave_file_unchanged(self, tmp_path: Path) -> None:
         """Empty mappings write nothing and return False."""
         path = tmp_path / "x.issues.json"
-        self._write_on_disk(path)
+        loaded = self._write_on_disk(path)
         before = path.read_text()
         mtime = path.stat().st_mtime_ns
 
         with patch(
             "mcp_workspace.github_operations.issues._cache_io._save_cache_file"
         ) as mock_save:
-            result = merge_into_cache_file(path, {}, {})
+            result = merge_into_cache_file(path, {}, {}, loaded=loaded)
 
         assert result is False
         mock_save.assert_not_called()
@@ -426,7 +436,7 @@ class TestMergeIntoCacheFile:
         """A missing file is not created for empty mappings."""
         path = tmp_path / "missing.issues.json"
 
-        assert merge_into_cache_file(path, {}, {}) is False
+        assert merge_into_cache_file(path, {}, {}, loaded={}) is False
         assert not path.exists()
 
 

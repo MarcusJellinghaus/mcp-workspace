@@ -55,9 +55,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 6: Locked merge in `merge_into_cache_file` — [step_6.md](./steps/step_6.md)
 
-- [ ] Implementation: `test_cache_merge.py`, `test_cache_locked_merge.py`, refresh-issue tests + `LINK_FIELDS` move, `merge_into_cache_file` with `loaded` / `link_only` / `metadata`, `loaded` snapshot passed by callers
-- [ ] Quality checks: pylint, pytest, mypy, vulture, file size — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `test_cache_merge.py`, `test_cache_locked_merge.py`, refresh-issue tests + `LINK_FIELDS` move, `merge_into_cache_file` with `loaded` / `link_only` / `metadata`, `loaded` snapshot passed by callers
+- [x] Quality checks: pylint, pytest, mypy, vulture, file size — fix all issues
+- [x] Commit message prepared
 
 ### Step 7: `get_all_cached_issues` step 6 through the locked merge — [step_7.md](./steps/step_7.md)
 
