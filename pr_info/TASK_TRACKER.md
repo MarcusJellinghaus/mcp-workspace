@@ -68,9 +68,9 @@ See [step_6.md](./steps/step_6.md)
 ### Step 7: Local mode with a target — `collect_branch_status(..., *, target=None)`
 See [step_7.md](./steps/step_7.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks (pylint, pytest, mypy, ruff, lint-imports, tach, file size) — fix all issues
+- [x] Commit message prepared
 
 ### Step 8: CI and wait helpers — optional manager and head-SHA parameters
 See [step_8.md](./steps/step_8.md)
