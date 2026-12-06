@@ -2,7 +2,8 @@
 
 Provides the deadline-aware ``_wait_for_ci`` / ``_wait_for_pr`` primitives
 and the ``async_poll_branch_status`` orchestrator that runs them in
-parallel before delegating to ``collect_branch_status``.
+parallel before delegating to ``collect_branch_status`` (or, for a remote
+target, ``collect_remote_branch_status``).
 """
 
 import asyncio
@@ -11,10 +12,16 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from mcp_workspace.checks.branch_status import collect_branch_status
 from mcp_workspace.checks.branch_status_ci import _is_stale_ci_run
+from mcp_workspace.checks.branch_status_remote import (
+    branch_head_or_none,
+    collect_remote_branch_status,
+)
 from mcp_workspace.checks.branch_status_rendering import WaitContext
+from mcp_workspace.checks.branch_status_target import BranchStatusTarget
 from mcp_workspace.git_operations.branch_queries import (
     get_current_branch_name,
     remote_branch_exists,
@@ -159,12 +166,93 @@ async def _wait_for_pr(
         await asyncio.sleep(min(_PR_POLL_INTERVAL, remaining))
 
 
+async def _wait_both(
+    project_dir: Path,
+    branch: str,
+    ci_timeout: int,
+    pr_timeout: int,
+    ci_kwargs: dict[str, Any],
+    pr_kwargs: dict[str, Any],
+) -> WaitContext:
+    """Run ``_wait_for_ci`` and ``_wait_for_pr`` in parallel.
+
+    The keyword dicts are passed through as given; empty dicts keep the
+    helpers' calls to ``(project_dir, branch, timeout)``.
+
+    Returns:
+        The wait context; a side with timeout 0 has elapsed ``None``.
+    """
+    ci_elapsed, pr_elapsed = await asyncio.gather(
+        _wait_for_ci(project_dir, branch, ci_timeout, **ci_kwargs),
+        _wait_for_pr(project_dir, branch, pr_timeout, **pr_kwargs),
+    )
+    return WaitContext(
+        ci_elapsed=ci_elapsed if ci_timeout > 0 else None,
+        ci_timeout=ci_timeout,
+        pr_elapsed=pr_elapsed if pr_timeout > 0 else None,
+        pr_timeout=pr_timeout,
+    )
+
+
+async def _poll_remote(
+    project_dir: Path,
+    target: BranchStatusTarget,
+    max_log_lines: int,
+    ci_timeout: int,
+    pr_timeout: int,
+    fail_on_reviews: bool,
+) -> str:
+    """Wait for and collect the status of a remote target from GitHub only.
+
+    No local git is consulted: the managers are built for the target's
+    repository and CI staleness is judged against the branch head on GitHub.
+    When the managers cannot be built, waiting is skipped and the report is
+    collected anyway.
+
+    Returns:
+        The remote report formatted via `format_for_llm()`.
+    """
+    wait_ctx: WaitContext | None = None
+    if ci_timeout > 0 or pr_timeout > 0:
+        kwargs = target.manager_kwargs(project_dir)
+        try:
+            ci_mgr = CIResultsManager(**kwargs)
+            pr_mgr = PullRequestManager(**kwargs)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            logger.warning(
+                "Cannot wait for CI/PR on %s, skipping: %s", target.label, exc
+            )
+        else:
+
+            def head_sha() -> str | None:
+                head = branch_head_or_none(pr_mgr, target.branch)
+                return head.sha if head is not None else None
+
+            wait_ctx = await _wait_both(
+                project_dir,
+                target.branch,
+                ci_timeout,
+                pr_timeout,
+                {"ci_manager": ci_mgr, "head_sha": head_sha},
+                {"pr_manager": pr_mgr},
+            )
+
+    report = await asyncio.to_thread(
+        collect_remote_branch_status, project_dir, target, max_log_lines
+    )
+    return report.format_for_llm(
+        max_lines=max_log_lines, wait_context=wait_ctx, fail_on_reviews=fail_on_reviews
+    )
+
+
 async def async_poll_branch_status(
     project_dir: Path,
     max_log_lines: int = 300,
     ci_timeout: int = 0,
     pr_timeout: int = 0,
     fail_on_reviews: bool = False,
+    *,
+    target: BranchStatusTarget | None = None,
 ) -> str:
     """Collect branch status, optionally polling for CI/PR in parallel.
 
@@ -175,15 +263,24 @@ async def async_poll_branch_status(
         pr_timeout: Seconds to poll for PR existence (0 disables polling).
         fail_on_reviews: Resolved bool controlling the review-gate header in
             the formatted report (already resolved by the caller).
+        target: The resolved issue branch. A remote target is collected from
+            GitHub only, without reading the local checkout; a local target
+            is forwarded to ``collect_branch_status``.
 
     Returns:
         The report formatted via `format_for_llm()`.
     """
+    if target is not None and target.remote:
+        return await _poll_remote(
+            project_dir, target, max_log_lines, ci_timeout, pr_timeout, fail_on_reviews
+        )
+
+    collect_kwargs: dict[str, Any] = {} if target is None else {"target": target}
     branch = await asyncio.to_thread(get_current_branch_name, project_dir)
 
     if branch is None:
         report = await asyncio.to_thread(
-            collect_branch_status, project_dir, max_log_lines
+            collect_branch_status, project_dir, max_log_lines, **collect_kwargs
         )
         return report.format_for_llm(
             max_lines=max_log_lines, fail_on_reviews=fail_on_reviews
@@ -201,18 +298,11 @@ async def async_poll_branch_status(
     if needs_remote and not remote_present:
         skip_msg = "Push branch to remote before waiting for PR or CI"
     elif needs_remote:
-        ci_elapsed, pr_elapsed = await asyncio.gather(
-            _wait_for_ci(project_dir, branch, ci_timeout),
-            _wait_for_pr(project_dir, branch, pr_timeout),
-        )
-        wait_ctx = WaitContext(
-            ci_elapsed=ci_elapsed if ci_timeout > 0 else None,
-            ci_timeout=ci_timeout,
-            pr_elapsed=pr_elapsed if pr_timeout > 0 else None,
-            pr_timeout=pr_timeout,
-        )
+        wait_ctx = await _wait_both(project_dir, branch, ci_timeout, pr_timeout, {}, {})
 
-    report = await asyncio.to_thread(collect_branch_status, project_dir, max_log_lines)
+    report = await asyncio.to_thread(
+        collect_branch_status, project_dir, max_log_lines, **collect_kwargs
+    )
 
     if skip_msg:
         report = replace(report, recommendations=[skip_msg, *report.recommendations])
