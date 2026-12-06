@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mcp_workspace import config
 from mcp_workspace.checks.branch_status_ci import (
@@ -60,6 +60,9 @@ from mcp_workspace.workflows.task_tracker import (
     TaskTrackerStatus,
     get_task_counts,
 )
+
+if TYPE_CHECKING:
+    from mcp_workspace.checks.branch_status_target import BranchStatusTarget
 
 logger = logging.getLogger(__name__)
 
@@ -531,13 +534,19 @@ def _collect_pr_section(
 
 
 def collect_branch_status(
-    project_dir: Path, max_log_lines: int = 300
+    project_dir: Path,
+    max_log_lines: int = 300,
+    *,
+    target: "BranchStatusTarget | None" = None,
 ) -> BranchStatusReport:
     """Collect comprehensive branch status from all sources.
 
     Args:
         project_dir: Path to the project directory.
         max_log_lines: Maximum CI log lines to include.
+        target: A resolved local target (its branch is the checked-out
+            branch); supplies the issue number and the linked-branch state.
+            None derives both from the branch name.
 
     Returns:
         A BranchStatusReport dataclass (not a dict).
@@ -559,7 +568,11 @@ def collect_branch_status(
         try:
             issue_manager = IssueManager(project_dir=project_dir)
             pr_manager = PullRequestManager(project_dir)
-            issue_number = extract_issue_number_from_branch(branch_name)
+            issue_number = (
+                target.issue_number
+                if target is not None
+                else extract_issue_number_from_branch(branch_name)
+            )
             if issue_number is not None and issue_manager is not None:
                 issue_data, last_marked_comment = _collect_issue_context(
                     issue_manager, issue_number, trusted
@@ -596,7 +609,11 @@ def collect_branch_status(
             linked_branches,
             linked_branch_issue_number,
             closing_pr_candidate,
-        ) = _collect_linked_branch_status(project_dir, branch_name)
+        ) = (
+            target.linked_branch_fields()
+            if target is not None
+            else _collect_linked_branch_status(project_dir, branch_name)
+        )
 
         # 5. Collect CI status
         ci_status, ci_details, ci_failing_job_names = _collect_ci_status(
