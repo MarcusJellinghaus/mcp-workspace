@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: `file_lock` helper (primitive + context manager) — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests in `tests/utils/test_file_lock.py` + `src/mcp_workspace/utils/file_lock.py`
-- [ ] Quality checks: pylint, pytest, mypy, tach, lint-imports — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests in `tests/utils/test_file_lock.py` + `src/mcp_workspace/utils/file_lock.py`
+- [x] Quality checks: pylint, pytest, mypy, tach, lint-imports — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: `traffic_log` on the shared primitive, tach — [step_2.md](./steps/step_2.md)
 
