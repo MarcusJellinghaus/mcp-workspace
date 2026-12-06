@@ -105,7 +105,8 @@ def select_branch(
         existing head in the target repository.
 
     Raises:
-        TargetResolutionError: If several candidates qualify, or none does;
+        TargetResolutionError: If several candidates qualify, or none does,
+            or the linked branches are unreadable and none of them qualifies;
             the message names them, and the ignored ones with their reason.
     """
     ignored = [f"{label} (unreadable)" for label in candidates.unreadable]
@@ -127,6 +128,12 @@ def select_branch(
         names = ", ".join(f"'{name}'" for name in linked)
         raise TargetResolutionError(
             f"Issue #{issue_number} has several linked branches: {names}"
+        )
+    if candidates.linked_unreadable:
+        # A closing PR must not stand in for a linked branch that may exist.
+        raise TargetResolutionError(
+            f"Issue #{issue_number}: its linked branches could not be read, "
+            "so no closing PR is used; ignored: " + "; ".join(ignored)
         )
 
     prs: list[ClosingPRNode] = []

@@ -19,6 +19,7 @@ from mcp_workspace.github_operations.issues.issue_branch_candidates import (
     ClosingPRNode,
     IssueBranchCandidates,
     LinkedBranchNode,
+    parse_issue_branch_candidates,
 )
 
 REPO_ID = "R_target"
@@ -147,6 +148,48 @@ class TestSelectBranch:
             select_branch(7, _candidates())
         assert str(exc_info.value) == (
             "Issue #7 has no linked branch and no open PR that closes it"
+        )
+
+    @pytest.mark.parametrize("linked_connection", [None, {}, {"nodes": None}])
+    def test_unreadable_linked_connection_does_not_fall_back_to_pr(
+        self, linked_connection: object
+    ) -> None:
+        issue = {
+            "linkedBranches": linked_connection,
+            "closedByPullRequestsReferences": {
+                "nodes": [
+                    {
+                        "number": 3,
+                        "state": "OPEN",
+                        "headRefName": "7-pr",
+                        "headRef": {"name": "7-pr"},
+                        "headRepository": {"id": REPO_ID},
+                    }
+                ]
+            },
+        }
+        candidates = parse_issue_branch_candidates(REPO_ID, issue)
+        with pytest.raises(TargetResolutionError) as exc_info:
+            select_branch(7, candidates)
+        assert str(exc_info.value) == (
+            "Issue #7: its linked branches could not be read, so no closing PR "
+            "is used; ignored: linked branches (unreadable)"
+        )
+
+    @pytest.mark.parametrize("pr_connection", [None, {}, {"nodes": "x"}])
+    def test_unreadable_pr_connection_named_in_error(
+        self, pr_connection: object
+    ) -> None:
+        issue = {
+            "linkedBranches": {"nodes": []},
+            "closedByPullRequestsReferences": pr_connection,
+        }
+        candidates = parse_issue_branch_candidates(REPO_ID, issue)
+        with pytest.raises(TargetResolutionError) as exc_info:
+            select_branch(7, candidates)
+        assert str(exc_info.value) == (
+            "Issue #7 has no linked branch and no open PR that closes it; "
+            "ignored: closing PRs (unreadable)"
         )
 
 

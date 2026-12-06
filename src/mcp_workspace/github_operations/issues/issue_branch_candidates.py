@@ -43,7 +43,10 @@ class IssueBranchCandidates(NamedTuple):
     repository_id: str  # target repository node id
     linked: tuple[LinkedBranchNode, ...]
     closing_prs: tuple[ClosingPRNode, ...]
-    unreadable: tuple[str, ...]  # e.g. "linked branch 2", "closing PR 1"
+    unreadable: tuple[str, ...]  # e.g. "linked branch 2", "closing PRs"
+    # The linkedBranches connection itself was unreadable: a closing PR must
+    # not stand in for a linked branch that may exist.
+    linked_unreadable: bool = False
 
 
 ISSUE_BRANCH_CANDIDATES_QUERY = """
@@ -61,13 +64,17 @@ query($owner: String!, $repo: String!, $issueNumber: Int!) {
 """
 
 
-def _nodes(issue: dict[str, Any], key: str) -> list[Any]:
-    """Return the ``nodes`` list of a connection, ``[]`` when unreadable."""
+def _nodes(issue: dict[str, Any], key: str) -> list[Any] | None:
+    """Return the ``nodes`` list of a connection, None when unreadable.
+
+    A null, missing or non-dict connection, or one without a ``nodes`` list,
+    is unreadable: it may hide candidates, so it is never read as empty.
+    """
     connection = issue.get(key)
     if not isinstance(connection, dict):
-        return []
+        return None
     nodes = connection.get("nodes")
-    return nodes if isinstance(nodes, list) else []
+    return nodes if isinstance(nodes, list) else None
 
 
 def _object_id(value: Any) -> str | None:
@@ -136,13 +143,18 @@ def parse_issue_branch_candidates(
 
     Returns:
         The readable linked branches and closing PRs; every unreadable node
-        is listed in ``unreadable`` by kind and 1-based position. Never raises
-        on a readable ``issue`` dict.
+        is listed in ``unreadable`` by kind and 1-based position, an
+        unreadable connection as ``"linked branches"`` / ``"closing PRs"``
+        (the former also sets ``linked_unreadable``). Never raises on a
+        readable ``issue`` dict.
     """
     unreadable: list[str] = []
 
     linked: list[LinkedBranchNode] = []
-    for index, node in enumerate(_nodes(issue, "linkedBranches"), start=1):
+    linked_nodes = _nodes(issue, "linkedBranches")
+    if linked_nodes is None:
+        unreadable.append("linked branches")
+    for index, node in enumerate(linked_nodes or [], start=1):
         branch = _linked_branch(node)
         if branch is None:
             unreadable.append(f"linked branch {index}")
@@ -150,9 +162,10 @@ def parse_issue_branch_candidates(
             linked.append(branch)
 
     closing_prs: list[ClosingPRNode] = []
-    for index, node in enumerate(
-        _nodes(issue, "closedByPullRequestsReferences"), start=1
-    ):
+    pr_nodes = _nodes(issue, "closedByPullRequestsReferences")
+    if pr_nodes is None:
+        unreadable.append("closing PRs")
+    for index, node in enumerate(pr_nodes or [], start=1):
         pr = _closing_pr(node)
         if pr is None:
             unreadable.append(f"closing PR {index}")
@@ -164,4 +177,5 @@ def parse_issue_branch_candidates(
         linked=tuple(linked),
         closing_prs=tuple(closing_prs),
         unreadable=tuple(unreadable),
+        linked_unreadable=linked_nodes is None,
     )

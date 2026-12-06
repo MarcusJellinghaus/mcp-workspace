@@ -117,11 +117,27 @@ class TestParseIssueBranchCandidates:
         result = parse_issue_branch_candidates(REPO_ID, _issue([], [node]))
         assert result.unreadable == ("closing PR 1",)
 
-    def test_missing_connections_give_empty_candidates(self) -> None:
-        result = parse_issue_branch_candidates(
-            REPO_ID, {"linkedBranches": None, "closedByPullRequestsReferences": {}}
+    @pytest.mark.parametrize(
+        "issue",
+        [
+            {"linkedBranches": None, "closedByPullRequestsReferences": {}},
+            {"linkedBranches": {"nodes": None}},
+            {"linkedBranches": "x", "closedByPullRequestsReferences": None},
+        ],
+    )
+    def test_unreadable_connections_are_named(self, issue: dict[str, Any]) -> None:
+        result = parse_issue_branch_candidates(REPO_ID, issue)
+        assert result == IssueBranchCandidates(
+            REPO_ID, (), (), ("linked branches", "closing PRs"), True
         )
-        assert result == IssueBranchCandidates(REPO_ID, (), (), ())
+
+    def test_unreadable_pr_connection_keeps_linked_readable(self) -> None:
+        result = parse_issue_branch_candidates(
+            REPO_ID,
+            {"linkedBranches": {"nodes": []}, "closedByPullRequestsReferences": None},
+        )
+        assert result == IssueBranchCandidates(REPO_ID, (), (), ("closing PRs",))
+        assert result.linked_unreadable is False
 
 
 def _setup(manager: IssueBranchManager, response: Any) -> Mock:
