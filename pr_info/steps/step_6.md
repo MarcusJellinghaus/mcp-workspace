@@ -156,6 +156,12 @@ labels `["api-label"]`. Two paths, parametrized:
 - API failure: `last_checked` outside it, `_list_issues_no_error_handling` raises
   `RuntimeError`.
 
+Fixture for both paths: the cache holds a recent `last_full_refresh`, an
+`updates_covered_through` cursor and `version: 3`. Otherwise `full_refresh_will_run`
+is true on the API-failure path and drops cached issue `n` from step 2's `to_fetch`
+(`cache.py` step 2), so `get_issue` never runs. Each test asserts that `get_issue` was
+called for `n`, so the snapshot check really runs.
+
 9. Label written after the load → the saved entry has `["disk-label"]`, the rest (e.g.
    `title`) from the API issue.
 10. Control, no write after the load (the side effect only returns the API issue) → the

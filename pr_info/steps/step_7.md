@@ -119,7 +119,11 @@ rule.
 10. No network while locked: patch `_store.cache_lock` with a context manager that sets
     a flag. Every mocked manager method asserts the flag is off:
     `_list_issues_no_error_handling`, `get_issue`, `list_dependencies`,
-    `list_sub_issue_refs`, `_get_issue_no_error_handling`.
+    `list_sub_issue_refs`, `_get_issue_no_error_handling`. Also patch
+    `mcp_workspace.github_operations.issues.cache_dependencies.search_issues_advanced`
+    (the newly-blocked search `reread_newly_blocked_issues` sends on every incremental
+    refresh, through `issue_manager._github_client`) with a side effect that asserts
+    the flag is off, then returns an empty result.
     - Run `get_all_cached_issues` (incremental, with an additional issue and a link
       re-list) and `refresh_issue_in_cache`.
     - Assert the lock was entered at least once.
