@@ -114,6 +114,8 @@ class BranchStatusReport:
     base_branch_error: str | None = None
     non_green_checks: tuple[str, ...] | None = None  # None = lookup not run
     non_green_checks_error: str | None = None
+    remote: bool = False  # branch is not checked out; data comes from GitHub
+    target_label: str | None = None  # "owner/repo#N"
 
     def format_for_human(
         self,

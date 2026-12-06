@@ -130,6 +130,7 @@ def format_report_for_human(
         TaskTrackerStatus.COMPLETE: "✅",
         TaskTrackerStatus.INCOMPLETE: "❌",
         TaskTrackerStatus.ERROR: "⚠️",
+        TaskTrackerStatus.NOT_CHECKED: "⏭️",
     }
     if report.tasks_status == TaskTrackerStatus.N_A:
         tasks_icon = "⚠️" if report.tasks_is_blocking else "➖"
@@ -271,11 +272,19 @@ def format_report_for_llm(
         status_summary += ", PR=NOT_FOUND"
     recommendations_text = ", ".join(report.recommendations)
 
-    # Branch info on first line
-    lines: list[str] = [
-        f"Branch: {report.branch_name} | Base: {report.base_branch}",
-        status_summary,
-    ]
+    # Branch info on first line; a remote target is named above it
+    lines: list[str] = []
+    if report.remote:
+        lines.append(
+            f"Target: {report.target_label or 'unknown'} → {report.branch_name} "
+            "(remote — not checked out)"
+        )
+    lines.extend(
+        [
+            f"Branch: {report.branch_name} | Base: {report.base_branch}",
+            status_summary,
+        ]
+    )
     header = _review_gate_header(report, fail_on_reviews)
     if header is not None:
         lines.append(header)
@@ -393,8 +402,9 @@ def _format_linked_branch_line(report: BranchStatusReport) -> str | None:
         and report.closing_pr_candidate is not None
     ):
         pr = report.closing_pr_candidate
+        branch_word = "branch" if report.remote else "current branch"
         text = (
-            f"OK via PR #{pr.number} — PR branch matches current branch '{current}' "
+            f"OK via PR #{pr.number} — PR branch matches {branch_word} '{current}' "
             f"(closes {issue}; no branch linked in the Development panel)"
         )
     elif status == LinkedBranchStatus.MISMATCH and report.linked_branches:
@@ -467,17 +477,19 @@ def _format_last_marked_comment_lines(report: BranchStatusReport) -> list[str]:
     Returns:
         [] when report.last_marked_comment is None, else a blank line, a
         ``Last ❌ issue comment (...)`` header naming author, post time and
-        HEAD, then the full multi-line comment body.
+        HEAD (``branch head`` for a remote target, which is not checked out),
+        then the full multi-line comment body.
     """
     comment = report.last_marked_comment
     if comment is None:
         return []
     created = _format_utc(report.marked_comment_created_at, "unknown time")
+    head_word = "branch head" if report.remote else "HEAD"
     if report.head_short_sha:
         committed = _format_utc(report.head_committed_at, "unknown time")
-        head = f"HEAD {report.head_short_sha} committed {committed}"
+        head = f"{head_word} {report.head_short_sha} committed {committed}"
     else:
-        head = "HEAD unknown"
+        head = f"{head_word} unknown"
     stale = " — may be outdated" if report.marked_comment_stale else ""
     user = comment["user"] or "unknown user"
     return [

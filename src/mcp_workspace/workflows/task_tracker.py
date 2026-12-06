@@ -25,12 +25,16 @@ class TaskTrackerSectionNotFoundError(TaskTrackerError):
 
 
 class TaskTrackerStatus(StrEnum):
-    """Status of the task tracker: COMPLETE, INCOMPLETE, N_A, ERROR."""
+    """Status of the task tracker: COMPLETE, INCOMPLETE, N_A, ERROR, NOT_CHECKED.
+
+    ``NOT_CHECKED`` marks a remote target, whose ``pr_info/`` is not readable.
+    """
 
     COMPLETE = "COMPLETE"
     INCOMPLETE = "INCOMPLETE"
     N_A = "N_A"
     ERROR = "ERROR"
+    NOT_CHECKED = "NOT_CHECKED"  # remote target: pr_info/ not readable
 
 
 @dataclass
