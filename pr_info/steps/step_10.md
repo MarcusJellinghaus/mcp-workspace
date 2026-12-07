@@ -80,8 +80,11 @@ real run.
      `mode_settable = repo is None or supports_exec_bit() or not repo.file_mode`.
   7. Build the `DestState` and call `decide()` (step 9).
   8. Dry run: for `would_overwrite` with a current file, take `diff` and line-ending
-     notes from `describe_difference(R, current, rel)` (step 7). Put a mode difference
-     in `reason`.
+     notes from `describe_difference(R, current, rel)` (step 7).
+  9. Mode difference (real run and dry run): when `current_mode` and `source_mode` are
+     both known and differ, append `f"mode {current_mode} → {source_mode}"` to the
+     item's `notes`. `reason` is always `decide()`'s reason, unchanged, so e.g. the
+     exact `read-only — a real copy would be refused` is kept.
 - If the batch contains a `.gitattributes` destination and `dry_run`, add the
   top-level note "this batch changes .gitattributes; items were rendered with the
   attributes on disk".
@@ -123,6 +126,10 @@ Item dict keys:
 - Dry run: no file, no index change, no new objects in `ws/.git/objects`; a
   `would_create` and a `would_overwrite` item with a diff; a `.gitattributes` item adds
   the top-level note.
+- A read-only (`writable=False` in the plan), tracked destination whose content and
+  index mode both differ from the source (`100644` → `100755`), dry run →
+  `would_overwrite`, `reason == "read-only — a real copy would be refused"` exactly,
+  `notes` contains `mode 100644 → 100755`, and `diff` is set.
 - `cap_diffs` is applied: with `read_max_lines` small, a later item carries the
   `diff truncated` warning.
 - Object format mismatch (`dataclasses.replace` the batch's `object_format` to

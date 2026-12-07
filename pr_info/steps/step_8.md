@@ -89,8 +89,11 @@ set per item.
   refused, data; the batch isn't aborted.
 - `ref` unresolved → `fetch_origin` is called once more (force), then `ValueError`. With
   interval 0 → no fetch, and the message says auto-fetch is off.
-- A `ref` that appears after the forced fetch (the mocked fetch creates the tag) →
-  resolved.
+- A `ref` that appears after the forced fetch: the mocked `fetch_origin` creates the
+  tag only on its second call (the first call, from the plain `fetch_if_stale`, does
+  nothing). Assert that the ref resolved, that `fetch_origin` was called exactly
+  twice, and that the tag didn't exist before the second call, so the forced fetch
+  is the one that made the ref resolve.
 - A plain folder → `commit` None, raw bytes kept (CRLF), and a gitignored file is
   refused. A real symlink source is refused (skip where symlinks can't be created).
   `ref` with a plain folder → `ValueError`.

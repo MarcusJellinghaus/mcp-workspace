@@ -48,6 +48,11 @@ staging once for the batch.
     `staged = False`, plus the warning "not staged: the index shows mode
     {entry.mode}, not {src_mode}".
 - Items that didn't call `stage_mode` keep `staged = None`.
+- Outcome after the index check: an item whose action was `"mode"`, where
+  `set_executable` changed nothing (returned False, or was skipped because
+  `supports_exec_bit()` is False) and `staged` is False, is changed from `mode_set`
+  to `identical`. Its `staged` stays False, and the staging warnings are kept. That
+  follows the issue: `mode_set` only if the mode was changed or staged.
 
 ## ALGORITHM
 
@@ -79,6 +84,10 @@ without `diff`.
   `.mcp-file-access` exposure would) → the file is written (`created`), `staged`
   False, `warnings` hold git's stderr and the "not staged" warning, no index entry for
   the path, and the other items in the call complete.
+- The same exposed, gitignored, untracked path, already holding identical content,
+  with a `100755` source and `supports_exec_bit` mocked False (so nothing is
+  chmodded) → `git add` refuses it, and the outcome is `identical` (not `mode_set`),
+  `staged` False, with the "not staged" warning.
 - A tracked destination with different content and `overwrite=True` →
   `overwritten`; differing only in mode → `mode_set`, index mode updated under
   `core.fileMode=false`.
