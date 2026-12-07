@@ -199,6 +199,8 @@ _._plain_structlog_tracebacks
 _.allow_test_ghes_hosts
 # Fixture reached through pytest.mark.usefixtures("win32") (issue #405)
 _.win32
+# Fixture reached through pytest.mark.usefixtures("umask_022")
+_.umask_022
 # Fixtures for issue #342 untrusted base-branch tests, reached through their name= alias
 _._editor  # name="editor"
 _._token_login  # name="token_login"

@@ -26,9 +26,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 ### Step 1: Byte writer (`file_tools/byte_writer.py`)
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests + `write_bytes_atomically`, `set_executable`, `supports_exec_bit`
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + `write_bytes_atomically`, `set_executable`, `supports_exec_bit`
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: `RefSnapshot.read_entry`, `common_dir`, `object_format`
 See [step_2.md](./steps/step_2.md)
