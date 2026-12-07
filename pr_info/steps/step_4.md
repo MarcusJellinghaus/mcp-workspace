@@ -4,8 +4,9 @@
 
 > Read `pr_info/steps/summary.md`, then implement `pr_info/steps/step_4.md`.
 > Steps 1–3 are done. TDD: add the tests below to
-> `tests/git_operations/test_diffs.py` first, confirm the `_branch_diff` test
-> fails, then implement. Public signatures and return values must not change.
+> `tests/git_operations/test_diffs.py` and
+> `tests/git_operations/test_compact_diffs.py` first. Confirm that the
+> `_branch_diff` test and the two open-count tests fail, then implement. Public signatures and return values must not change.
 > Do not modify `branch_queries.py`. Run pylint, pytest (`-n auto`), mypy,
 > lint-imports and vulture; all must pass. One commit.
 
@@ -14,6 +15,7 @@
 - `src/mcp_workspace/git_operations/diffs.py`
 - `src/mcp_workspace/git_operations/compact_diffs.py`
 - `tests/git_operations/test_diffs.py`
+- `tests/git_operations/test_compact_diffs.py`
 
 ## WHAT
 
@@ -70,21 +72,51 @@ Preserved: empty/blank base matches no branch or ref → `""`; an error in the
 local-branch check falls through to the remote fallback; a non-repo or missing
 path → `""`; detached HEAD → `""`. Log messages may differ.
 
-## Tests (add to `tests/git_operations/test_diffs.py`)
+## Tests
 
-- `test_not_a_repository_returns_empty` (no marker — opening a non-repo
-  spawns no git): parametrize over `get_branch_diff` / `get_compact_diff` and
-  over a plain folder / a missing path; call with base `"main"`; assert `""`.
-- `test_get_branch_diff_detached_head_returns_empty` (`git_integration`):
-  `git_repo_with_commit`, `repo.git.checkout("--detach")`, assert
+Open-count pattern, as in `tests/git_operations/test_ref_snapshot.py`
+(`patch(_CLOSE_TARGET, wraps=_REAL_CLOSE)`): patch
+`"mcp_workspace.git_operations.core._close_repo_safely"` with
+`wraps=core._close_repo_safely`. `safe_repo_context` calls it once per open,
+so `call_count` is the number of repos opened. Setup: `git_repo_with_commit`,
+`repo.git.config("core.autocrlf", "false")`, base =
+`repo.active_branch.name`, `repo.git.checkout("-b", "feature")`,
+`commit_files(repo, {"feature.py": "# Feature file"}, "Add feature file")`
+(from `.conftest`). Do the setup before the patch starts.
+
+`tests/git_operations/test_diffs.py`:
+
+- `test_get_branch_diff_opens_repo_once` (`git_integration`, inside
+  `TestDiffOperations`): with the setup above and the patch active, call
+  `get_branch_diff(project_dir, base)`. Assert that the diff contains
+  `"feature.py"` and that `close.call_count == 1`.
+- `test_get_branch_diff_detached_head_returns_empty` (`git_integration`,
+  inside `TestDiffOperations`): `git_repo_with_commit`,
+  `repo.git.checkout("--detach")`, assert
   `get_branch_diff(project_dir, "main") == ""`.
-- `test_local_branch_error_falls_back_to_remote` (no marker, `MagicMock`
-  repo): `active_branch.name = "feature"`; iterating `repo.branches` raises
-  `GitCommandError("branch", 1)`; `repo.remotes` iterates to one remote named
-  `origin` whose `refs` hold a ref named `origin/main`;
-  `repo.git.diff.return_value = "DIFF"`. Assert
-  `_branch_diff(repo, "main", None, False) == "DIFF"` and that
-  `"origin/main...HEAD"` is among `repo.git.diff.call_args.args`.
+- The next two tests have no marker. Make them module-level functions,
+  outside the class-level `@pytest.mark.git_integration` `TestDiffOperations`:
+  - `test_branch_diff_not_a_repository_returns_empty` (opening a non-repo
+    spawns no git): parametrize over a plain folder / a missing path; call
+    `get_branch_diff(path, "main")`; assert `""`.
+  - `test_local_branch_error_falls_back_to_remote` (`MagicMock` repo):
+    `active_branch.name = "feature"`; iterating `repo.branches` raises
+    `GitCommandError("branch", 1)`; `repo.remotes` iterates to one remote
+    named `origin` whose `refs` hold a ref named `origin/main`;
+    `repo.git.diff.return_value = "DIFF"`. Assert
+    `_branch_diff(repo, "main", None, False) == "DIFF"` and that
+    `"origin/main...HEAD"` is among `repo.git.diff.call_args.args`.
+
+`tests/git_operations/test_compact_diffs.py`. The file has no module marker,
+so mark each test on its own:
+
+- `test_get_compact_diff_opens_repo_once` (`@pytest.mark.git_integration`):
+  with the same setup and patch, call `get_compact_diff(project_dir, base)`.
+  Assert that the result contains `"feature.py"` and that
+  `close.call_count == 1`.
+- `test_compact_diff_not_a_repository_returns_empty` (no marker,
+  module-level): parametrize over a plain folder / a missing path; call
+  `get_compact_diff(path, "main")`; assert `""`.
 
 ## DATA
 

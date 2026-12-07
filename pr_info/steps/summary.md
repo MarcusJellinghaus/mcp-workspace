@@ -57,7 +57,8 @@ elsewhere). No MCP tool API change.
 | `tests/git_operations/test_repo_close.py` | **new** — no-gc-on-close and folder-can-be-deleted tests |
 | `tests/git_operations/test_edge_cases.py` | modify — patch `core._NoGcRepo` |
 | `tests/git_operations/test_remotes.py` | modify — patch `core._NoGcRepo.clone_from`, assert close |
-| `tests/git_operations/test_diffs.py` | modify — new behaviour tests (step 4), GitPython-direct setup (step 5) |
+| `tests/git_operations/test_diffs.py` | modify — new behaviour and open-count tests (step 4), GitPython-direct setup (step 5) |
+| `tests/git_operations/test_compact_diffs.py` | modify — `get_compact_diff` open-count and not-a-repository tests (step 4) |
 
 ## Steps
 
