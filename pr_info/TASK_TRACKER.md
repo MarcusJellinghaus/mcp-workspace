@@ -49,9 +49,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 5: `test_diffs.py` — build the feature branch with GitPython directly ([step_5.md](./steps/step_5.md))
 
-- [ ] Implementation: `_add_feature_commit` + `feature_repo` fixture, rewrite branch-diff tests, drop unused imports, check `--durations=25` against the 30 s limit
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `_add_feature_commit` + `feature_repo` fixture, rewrite branch-diff tests, drop unused imports, check `--durations=25` against the 30 s limit
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

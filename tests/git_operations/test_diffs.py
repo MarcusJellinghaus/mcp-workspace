@@ -9,19 +9,12 @@ from git import Repo
 from git.exc import GitCommandError
 
 from mcp_workspace.git_operations import core
-from mcp_workspace.git_operations.branch_queries import (
-    branch_exists,
-    get_current_branch_name,
-)
-from mcp_workspace.git_operations.branches import (
-    create_branch,
-)
+from mcp_workspace.git_operations.branch_queries import branch_exists
 from mcp_workspace.git_operations.diffs import (
     _branch_diff,
     get_branch_diff,
     get_git_diff_for_commit,
 )
-from mcp_workspace.git_operations.workflows import commit_all_changes
 
 from .conftest import commit_files
 
@@ -30,17 +23,23 @@ _CLOSE_TARGET = "mcp_workspace.git_operations.core._close_repo_safely"
 _REAL_CLOSE = core._close_repo_safely  # pylint: disable=protected-access
 
 
-def _feature_branch_setup(repo: Repo) -> str:
-    """Put one commit adding feature.py on a new ``feature`` branch.
+def _add_feature_commit(repo: Repo) -> str:
+    """Branch ``feature`` off HEAD, commit feature.py on it, return the base branch name.
 
-    Returns:
-        The base branch name.
+    Built with GitPython directly: the code under test is not used for setup.
     """
-    repo.git.config("core.autocrlf", "false")
     base = repo.active_branch.name
+    repo.git.config("core.autocrlf", "false")
     repo.git.checkout("-b", "feature")
     commit_files(repo, {"feature.py": "# Feature file"}, "Add feature file")
     return base
+
+
+@pytest.fixture
+def feature_repo(git_repo_with_commit: tuple[Repo, Path]) -> tuple[Path, str]:
+    """Repo on ``feature`` with one commit over its base; returns (project_dir, base_branch)."""
+    repo, project_dir = git_repo_with_commit
+    return project_dir, _add_feature_commit(repo)
 
 
 @pytest.mark.git_integration
@@ -64,22 +63,10 @@ class TestDiffOperations:
         assert "test.py" in diff
         assert "def hello():" in diff
 
-    def test_get_branch_diff(self, git_repo_with_commit: tuple[Repo, Path]) -> None:
+    def test_get_branch_diff(self, feature_repo: tuple[Path, str]) -> None:
         """Test get_branch_diff returns diff between branches."""
-        _repo, project_dir = git_repo_with_commit
+        project_dir, base_branch = feature_repo
 
-        # Get base branch name
-        base_branch = get_current_branch_name(project_dir)
-
-        # Create feature branch and make changes
-        create_branch("feature-branch", project_dir)
-
-        # Add file on feature branch
-        feature_file = project_dir / "feature.py"
-        feature_file.write_text("# Feature file")
-        commit_all_changes("Add feature file", project_dir)
-
-        # Get diff between branches
         diff = get_branch_diff(project_dir, base_branch)
 
         assert diff != ""
@@ -87,23 +74,11 @@ class TestDiffOperations:
         assert "# Feature file" in diff
 
     def test_get_branch_diff_with_base_branch(
-        self, git_repo_with_commit: tuple[Repo, Path]
+        self, feature_repo: tuple[Path, str]
     ) -> None:
         """Test get_branch_diff with explicit base branch."""
-        _repo, project_dir = git_repo_with_commit
+        project_dir, base_branch = feature_repo
 
-        # Get current branch name
-        base_branch = get_current_branch_name(project_dir)
-
-        # Create feature branch (also checks it out)
-        create_branch("feature", project_dir)
-
-        # Add file
-        feature_file = project_dir / "feature.py"
-        feature_file.write_text("# Feature")
-        commit_all_changes("Add feature", project_dir)
-
-        # Get diff with explicit base branch
         diff = get_branch_diff(project_dir, base_branch=base_branch)
 
         assert diff != ""
@@ -115,27 +90,15 @@ class TestDiffOperations:
         """Test get_branch_diff falls back to remote ref when local branch missing."""
         repo, project_dir, _ = git_repo_with_remote
 
-        # Get initial branch name (main)
-        initial_branch = get_current_branch_name(project_dir)
-        assert initial_branch is not None
+        repo.git.push("-u", "origin", repo.active_branch.name)
+        base = _add_feature_commit(repo)
 
-        # Push main to remote
-        repo.git.push("-u", "origin", initial_branch)
+        # Delete the local base branch (simulating a CI checkout)
+        repo.git.branch("-D", base)
+        assert branch_exists(project_dir, base) is False
 
-        # Create feature branch with changes
-        create_branch("feature-branch", project_dir)
-        feature_file = project_dir / "feature.py"
-        feature_file.write_text("# Feature file")
-        commit_all_changes("Add feature file", project_dir)
-
-        # Delete local main branch (simulating CI environment)
-        repo.git.branch("-D", initial_branch)
-
-        # Verify local main doesn't exist
-        assert branch_exists(project_dir, initial_branch) is False
-
-        # get_branch_diff should still work using origin/main
-        diff = get_branch_diff(project_dir, initial_branch)
+        # get_branch_diff should still work using origin/<base>
+        diff = get_branch_diff(project_dir, base)
 
         assert diff != ""
         assert "feature.py" in diff
@@ -164,44 +127,29 @@ class TestDiffOperations:
         assert "base_branch is required" in caplog.text
 
     def test_get_branch_diff_ansi_false_returns_plain_text(
-        self, git_repo_with_commit: tuple[Repo, Path]
+        self, feature_repo: tuple[Path, str]
     ) -> None:
         """Default ansi=False returns a string without ANSI escape codes."""
-        _repo, project_dir = git_repo_with_commit
-
-        base_branch = get_current_branch_name(project_dir)
-        create_branch("feature-ansi-false", project_dir)
-
-        feature_file = project_dir / "ansi_test.py"
-        feature_file.write_text("# ansi test")
-        commit_all_changes("Add ansi test file", project_dir)
+        project_dir, base_branch = feature_repo
 
         diff = get_branch_diff(project_dir, base_branch)
         assert "\x1b[" not in diff
 
     def test_get_branch_diff_ansi_parameter_accepted(
-        self, git_repo_with_commit: tuple[Repo, Path]
+        self, feature_repo: tuple[Path, str]
     ) -> None:
         """ansi=True is accepted without error (smoke test — ANSI may or may not
         appear depending on git/terminal, but the call must not raise)."""
-        _repo, project_dir = git_repo_with_commit
-
-        base_branch = get_current_branch_name(project_dir)
-        create_branch("feature-ansi-true", project_dir)
-
-        feature_file = project_dir / "ansi_test2.py"
-        feature_file.write_text("# ansi test 2")
-        commit_all_changes("Add ansi test 2 file", project_dir)
+        project_dir, base_branch = feature_repo
 
         diff = get_branch_diff(project_dir, base_branch, ansi=True)
         assert isinstance(diff, str)
 
     def test_get_branch_diff_opens_repo_once(
-        self, git_repo_with_commit: tuple[Repo, Path]
+        self, feature_repo: tuple[Path, str]
     ) -> None:
         """get_branch_diff opens the repository exactly once."""
-        repo, project_dir = git_repo_with_commit
-        base = _feature_branch_setup(repo)
+        project_dir, base = feature_repo
 
         with patch(_CLOSE_TARGET, wraps=_REAL_CLOSE) as close:
             diff = get_branch_diff(project_dir, base)
@@ -214,7 +162,7 @@ class TestDiffOperations:
     ) -> None:
         """A detached HEAD gives an empty diff, not base...HEAD."""
         repo, project_dir = git_repo_with_commit
-        base = _feature_branch_setup(repo)
+        base = _add_feature_commit(repo)
         repo.git.checkout("--detach", "feature")
 
         assert get_branch_diff(project_dir, base) == ""
