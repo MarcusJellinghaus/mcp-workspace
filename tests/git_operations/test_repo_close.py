@@ -4,9 +4,7 @@ import gc
 import os
 import shutil
 import stat
-import sys
 import weakref
-from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
@@ -68,22 +66,15 @@ def test_close_runs_no_gc(opener: str, tmp_path: Path) -> None:
     assert ref() is None
 
 
-def _make_writable_and_retry(
-    func: Callable[[str], object], path: str, _exc: object
-) -> None:
-    """rmtree handler: git object files are read-only, which fails a plain rmtree on Windows."""
-    os.chmod(path, stat.S_IWRITE)
-    func(path)
-
-
 def _rmtree(path: Path) -> None:
-    """shutil.rmtree with _make_writable_and_retry: onexc on 3.12+, onerror on 3.11."""
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=_make_writable_and_retry)
-    else:
-        shutil.rmtree(  # pylint: disable=deprecated-argument
-            path, onerror=_make_writable_and_retry
-        )
+    """shutil.rmtree after making every file writable.
+
+    Git object files are read-only, which fails a plain rmtree on Windows.
+    """
+    for file in path.rglob("*"):
+        if file.is_file():
+            os.chmod(file, file.stat().st_mode | stat.S_IWRITE)
+    shutil.rmtree(path)
 
 
 def test_repo_folder_deletable_without_gc(tmp_path: Path) -> None:
