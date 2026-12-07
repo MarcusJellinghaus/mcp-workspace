@@ -227,6 +227,14 @@ def _close_repo_safely(repo: Repo) -> None:
         logger.debug("Error during repository cleanup (non-critical): %s", e)
 
 
+def _clone_without_gc(url: str, target_path: Path) -> None:
+    """Clone *url* into *target_path* as a ``_NoGcRepo`` and close it at once.
+
+    A failed clone propagates GitPython's ``GitCommandError`` unchanged.
+    """
+    _close_repo_safely(_NoGcRepo.clone_from(url, str(target_path)))
+
+
 @contextmanager
 def safe_repo_context(project_dir: Path) -> Iterator[Repo]:
     """Context manager for safely handling GitPython repository objects.
