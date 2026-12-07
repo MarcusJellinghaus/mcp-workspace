@@ -23,6 +23,23 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: Public `check_linked_branch` and `LinkedBranchCheck`
+
+See [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: tests in `tests/checks/test_linked_branch.py`, module `src/mcp_workspace/checks/linked_branch.py`, release-notes entry in `docs/release-notes.md`
+- [ ] Quality checks (format, pylint, mypy, pytest, tach, lint-imports, vulture) — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: `_collect_linked_branch_status` becomes a thin wrapper
+
+See [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation: delegate `_collect_linked_branch_status` in `checks/branch_status.py` to `check_linked_branch`; update query comment in `linked_branches_mixin.py` (existing tests unchanged)
+- [ ] Quality checks (format, pylint, mypy, pytest, tach, lint-imports, vulture, `branch_status.py` ≤ 750 lines) — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against `main` and address findings
+- [ ] PR summary prepared
