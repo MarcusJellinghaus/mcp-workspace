@@ -58,3 +58,17 @@ applied
 applied
 applied
 applied
+
+## Round 3 — 2026-12-08
+
+**Findings**:
+
+pr_info/steps/step_10.md:57 — medium — On Windows, the untracked-destination spelling step calls `os.listdir(parent)`, but the plan doesn't say what happens when the parent directory doesn't exist yet. That is the main use case: copying into a new `tools/` folder. The call raises `FileNotFoundError`, which is outside the read-`OSError`/render-`ValueError` handling, so the whole call fails in both dry and real runs. Acceptance test 1 would hit this on the Windows CI agents. Fix: when the parent is missing, use `rel` as given.
+
+**Decisions**:
+
+dismiss
+
+**Changes**:
+
+dismiss
