@@ -35,3 +35,26 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-08
+
+**Findings**:
+
+pr_info/steps/step_10.md:83 — medium — Step 8 says to "put a mode difference in `reason`", but `decide()` (step 9) already sets `reason`: `a real copy needs overwrite=True`, the read-only text, or `exists and differs (mode …)`, and the dry-run `needs_overwrite` path replaces that last one. The plan doesn't say how the reasons combine. So either the mode difference that acceptance criterion 5 requires is lost, or the exact `read-only — a real copy would be refused` reason that criterion 7 checks is overwritten. Specify one rule, e.g. the mode difference goes in item `notes`, or the reason strings are joined in a fixed order.
+pr_info/steps/step_11.md:40 — low — When staging fails (gitignored path refused by `git add`, or a safecrlf error) for an untracked, same-content item whose only action was staging (Windows, `core.fileMode=false`, no chmod), the item keeps outcome `mode_set` even though the index check shows nothing changed. The issue says `mode_set` only "if the mode was changed or staged, else `identical`". State whether the outcome is downgraded after the index check.
+pr_info/steps/step_8.md:92 — low — The "ref appears after the forced fetch" test can't tell the forced fetch from the first one. `read_sources` calls `fetch_if_stale` first, and that also calls the mocked `fetch_origin` when no fetch record exists. A mock that creates the tag on any call makes the tag resolve on the first attempt. Make the mock create the tag only on its second call, or seed a fresh fetch record first.
+
+**Decisions**:
+
+tasks
+
+- pr_info/steps/step_10.md (~line 83): define one rule for how the mode difference is reported next to `decide()`'s reason. Put the mode difference in the item's `notes` and leave `reason` unchanged, so the exact `read-only — a real copy would be refused` reason (criterion 7) is kept. Add tests that check both criterion 5 (mode difference reported) and criterion 7 (exact reason) on an item that has both.
+- pr_info/steps/step_11.md (~line 40): after the index check, change the outcome from `mode_set` to `identical` when nothing was chmodded and staging didn't take effect (index mode unchanged, e.g. `git add` refused a gitignored path or hit a safecrlf error). This follows the issue's rule: `mode_set` only if the mode was changed or staged. Add a test for that case.
+- pr_info/steps/step_8.md (~line 92): make the 'ref appears after the forced fetch' test tell the two fetches apart. The mocked `fetch_origin` should create the tag only on its second call, or the test should seed a fresh fetch record so `fetch_if_stale` skips the first fetch. Assert that the forced fetch is the call that made the ref resolve.
+
+**Changes**:
+
+applied
+applied
+applied
+applied
