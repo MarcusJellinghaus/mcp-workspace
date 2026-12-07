@@ -63,8 +63,8 @@ query($owner: String!, $repo: String!, $issueNumber: Int!) {
 """
 
 # Combined query returning both linked branches and open closing PRs for an
-# issue, so _collect_linked_branch_status can resolve its fallback state in
-# one request.
+# issue, so checks.linked_branch.check_linked_branch can resolve its fallback
+# state in one request.
 _LINKED_BRANCH_AND_CLOSING_PRS_QUERY = """
 query($owner: String!, $repo: String!, $issueNumber: Int!) {
   repository(owner: $owner, name: $repo) {

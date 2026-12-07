@@ -31,6 +31,7 @@ from mcp_workspace.checks.branch_status_rendering import (
     linked_branch_blocks,
 )
 from mcp_workspace.checks.branch_status_unstable import _recheck_unstable
+from mcp_workspace.checks.linked_branch import check_linked_branch
 from mcp_workspace.checks.pr_feedback import collect_pr_feedback
 from mcp_workspace.git_operations.base_branch import detect_base_branch
 from mcp_workspace.git_operations.branch_queries import (
@@ -314,18 +315,12 @@ def _collect_linked_branch_status(
 ) -> tuple[LinkedBranchStatus, tuple[str, ...], int | None, ClosingPRRef | None]:
     """Compare the issue's linked branches against the current branch.
 
-    The issue number is extracted from the branch name here and returned to
-    the caller, so it is derived once and the renderer never has to re-derive
-    it. Every failure is absorbed into ``UNKNOWN``: the outer handler in
+    The issue number is derived from the branch name and returned, so the
+    renderer never re-derives it. No number → NOT_CHECKED, no request.
+    Manager construction failure (e.g. ``ValueError`` when no token is
+    configured) → UNKNOWN: the outer handler in
     :func:`collect_branch_status` would otherwise discard the whole report.
-    ``IssueBranchManager(...)`` itself raises ``ValueError`` when no token is
-    configured.
-
-    A linked branch (``linkedBranches``) always wins over a closing PR, even
-    if stale or ambiguous — the fallback below is only ever reached when
-    ``linkedBranches`` is empty. If no branch is linked, an open PR that
-    would close the issue (``Closes #N``) and whose head matches the current
-    branch counts as a valid link too.
+    State rules: see :func:`check_linked_branch`.
 
     Args:
         project_dir: Path to the project directory.
@@ -333,11 +328,7 @@ def _collect_linked_branch_status(
 
     Returns:
         Tuple of (state, linked branch names, issue number, closing PR
-        candidate). The names tuple is empty for everything except OK,
-        MISMATCH and AMBIGUOUS sourced from a linked branch. The closing PR
-        candidate is non-None only for LINKED_VIA_PR and for a MISMATCH
-        sourced from exactly one non-matching closing PR. The issue number is
-        None only for NOT_CHECKED.
+        candidate). The issue number is None only for NOT_CHECKED.
     """
     issue_number = extract_issue_number_from_branch(branch_name)
     if issue_number is None:
@@ -345,33 +336,17 @@ def _collect_linked_branch_status(
 
     try:
         manager = IssueBranchManager(project_dir=project_dir)
-        result = manager.get_linked_branch_and_closing_prs_or_none(issue_number)
     except Exception:  # pylint: disable=broad-exception-caught
         logger.debug("Linked branch lookup failed", exc_info=True)
         return (LinkedBranchStatus.UNKNOWN, (), issue_number, None)
 
-    if result is None:
-        return (LinkedBranchStatus.UNKNOWN, (), issue_number, None)
-    branches, closing_prs = result
-
-    if len(branches) > 1:
-        return (LinkedBranchStatus.AMBIGUOUS, tuple(branches), issue_number, None)
-    if branches:
-        state = (
-            LinkedBranchStatus.OK
-            if branches[0] == branch_name
-            else LinkedBranchStatus.MISMATCH
-        )
-        return (state, tuple(branches), issue_number, None)
-
-    matches = [pr for pr in closing_prs if pr.head_ref_name == branch_name]
-    if matches:
-        return (LinkedBranchStatus.LINKED_VIA_PR, (), issue_number, matches[0])
-    if not closing_prs:
-        return (LinkedBranchStatus.NOT_LINKED, (), issue_number, None)
-    if len(closing_prs) == 1:
-        return (LinkedBranchStatus.MISMATCH, (), issue_number, closing_prs[0])
-    return (LinkedBranchStatus.MISMATCH, (), issue_number, None)
+    check = check_linked_branch(manager, issue_number, branch_name)
+    return (
+        check.state,
+        check.linked_branches,
+        issue_number,
+        check.closing_pr_candidate,
+    )
 
 
 def _marked_comment_context(
