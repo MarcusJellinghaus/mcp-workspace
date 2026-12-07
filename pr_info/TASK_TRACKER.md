@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: write `tests/checks/test_branch_status_poll_result.py`, add `BranchStatusPollResult` and `poll_branch_status` in `branch_status_polling.py`, have `async_poll_branch_status` call it, add the release-notes entry
-- [ ] Quality checks (pylint, mypy, pytest `-n auto`, tach, lint-imports): fix all issues, existing tests unmodified
-- [ ] Commit message prepared
+- [x] Implementation: write `tests/checks/test_branch_status_poll_result.py`, add `BranchStatusPollResult` and `poll_branch_status` in `branch_status_polling.py`, have `async_poll_branch_status` call it, add the release-notes entry
+- [x] Quality checks (pylint, mypy, pytest `-n auto`, tach, lint-imports): fix all issues, existing tests unmodified
+- [x] Commit message prepared
 
 ## Pull Request
 

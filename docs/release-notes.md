@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — branch-status polling returns data (#459)
+
+- New `poll_branch_status(project_dir, max_log_lines=300, ci_timeout=0, pr_timeout=0, *, target=None) -> BranchStatusPollResult` in `mcp_workspace.checks.branch_status_polling`: the same waits and collection as `async_poll_branch_status`, returning `report` (`BranchStatusReport`) and `wait_context` (`WaitContext | None`) instead of text.
+- `wait_context` is `None` when no wait ran: no timeout requested, no current branch, branch not on the remote (report carries "Push branch to remote…"), or the remote target's managers could not be built.
+- `async_poll_branch_status` and the `check_branch_status` tool output are unchanged.
+
 ## Next minor release — public linked-branch check (#457)
 
 - New `check_linked_branch(manager, issue_number, branch_name) -> LinkedBranchCheck` in `mcp_workspace.checks.linked_branch`: the linked-branch check of `check_branch_status` (no `issue` argument) for an explicit issue number and a caller-built `IssueBranchManager`. Never raises; a failed lookup → `UNKNOWN`. Never returns `NOT_CHECKED`.
