@@ -58,7 +58,8 @@ elsewhere). No MCP tool API change.
 | `tests/git_operations/test_edge_cases.py` | modify — patch `core._NoGcRepo` |
 | `tests/git_operations/test_remotes.py` | modify — patch `core._NoGcRepo.clone_from`, assert close |
 | `tests/git_operations/test_diffs.py` | modify — new behaviour and open-count tests (step 4), GitPython-direct setup (step 5) |
-| `tests/git_operations/test_compact_diffs.py` | modify — `get_compact_diff` open-count and not-a-repository tests (step 4) |
+| `tests/git_operations/test_compact_diffs_integration.py` | modify — `get_compact_diff` open-count test (step 4) |
+| `tests/git_operations/test_compact_diffs.py` | modify — `get_compact_diff` not-a-repository test (step 4) |
 
 ## Steps
 

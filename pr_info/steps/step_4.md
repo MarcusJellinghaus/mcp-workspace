@@ -4,7 +4,8 @@
 
 > Read `pr_info/steps/summary.md`, then implement `pr_info/steps/step_4.md`.
 > Steps 1–3 are done. TDD: add the tests below to
-> `tests/git_operations/test_diffs.py` and
+> `tests/git_operations/test_diffs.py`,
+> `tests/git_operations/test_compact_diffs_integration.py` and
 > `tests/git_operations/test_compact_diffs.py` first. Confirm that the
 > `_branch_diff` test and the two open-count tests fail, then implement. Public signatures and return values must not change.
 > Do not modify `branch_queries.py`. Run pylint, pytest (`-n auto`), mypy,
@@ -15,6 +16,7 @@
 - `src/mcp_workspace/git_operations/diffs.py`
 - `src/mcp_workspace/git_operations/compact_diffs.py`
 - `tests/git_operations/test_diffs.py`
+- `tests/git_operations/test_compact_diffs_integration.py`
 - `tests/git_operations/test_compact_diffs.py`
 
 ## WHAT
@@ -91,32 +93,45 @@ so `call_count` is the number of repos opened. Setup: `git_repo_with_commit`,
   `get_branch_diff(project_dir, base)`. Assert that the diff contains
   `"feature.py"` and that `close.call_count == 1`.
 - `test_get_branch_diff_detached_head_returns_empty` (`git_integration`,
-  inside `TestDiffOperations`): `git_repo_with_commit`,
-  `repo.git.checkout("--detach")`, assert
-  `get_branch_diff(project_dir, "main") == ""`.
+  inside `TestDiffOperations`): the setup above (base branch exists under
+  the name `base`, `feature` holds one commit over it), then
+  `repo.git.checkout("--detach", "feature")`. Assert
+  `get_branch_diff(project_dir, base) == ""`. Without the detached-HEAD
+  check, `base...HEAD` would contain `feature.py`, so the test fails if that
+  check is lost.
 - The next two tests have no marker. Make them module-level functions,
   outside the class-level `@pytest.mark.git_integration` `TestDiffOperations`:
   - `test_branch_diff_not_a_repository_returns_empty` (opening a non-repo
     spawns no git): parametrize over a plain folder / a missing path; call
     `get_branch_diff(path, "main")`; assert `""`.
   - `test_local_branch_error_falls_back_to_remote` (`MagicMock` repo):
-    `active_branch.name = "feature"`; iterating `repo.branches` raises
-    `GitCommandError("branch", 1)`; `repo.remotes` iterates to one remote
-    named `origin` whose `refs` hold a ref named `origin/main`;
-    `repo.git.diff.return_value = "DIFF"`. Assert
+    `repo.active_branch.name = "feature"`; iterating `repo.branches`
+    raises `GitCommandError("branch", 1)`
+    (`repo.branches.__iter__.side_effect`). Build `origin = MagicMock()`,
+    then `origin.name = "origin"`; `ref = MagicMock()`, then
+    `ref.name = "origin/main"` — assign `.name` after construction,
+    `MagicMock(name=...)` does not set it. Set both
+    `repo.remotes.__iter__.return_value = iter([origin])` (read by
+    `has_origin`) and `repo.remotes.origin.refs = [ref]` (read by the
+    fallback); `repo.git.diff.return_value = "DIFF"`. Assert
     `_branch_diff(repo, "main", None, False) == "DIFF"` and that
     `"origin/main...HEAD"` is among `repo.git.diff.call_args.args`.
 
-`tests/git_operations/test_compact_diffs.py`. The file has no module marker,
-so mark each test on its own:
+`tests/git_operations/test_compact_diffs_integration.py` (git repos; each
+class there is marked `@pytest.mark.git_integration`):
 
-- `test_get_compact_diff_opens_repo_once` (`@pytest.mark.git_integration`):
-  with the same setup and patch, call `get_compact_diff(project_dir, base)`.
-  Assert that the result contains `"feature.py"` and that
-  `close.call_count == 1`.
+- `test_get_compact_diff_opens_repo_once` (`@pytest.mark.git_integration`,
+  module-level or in a new marked class): with the same setup and patch,
+  call `get_compact_diff(project_dir, base)`. Assert that the result
+  contains `"feature.py"` and that `close.call_count == 1`.
+
+`tests/git_operations/test_compact_diffs.py` (synthetic inputs, no git
+repos):
+
 - `test_compact_diff_not_a_repository_returns_empty` (no marker,
   module-level): parametrize over a plain folder / a missing path; call
-  `get_compact_diff(path, "main")`; assert `""`.
+  `get_compact_diff(path, "main")`; assert `""`. Opening a non-repo spawns
+  no git and builds no repo.
 
 ## DATA
 
