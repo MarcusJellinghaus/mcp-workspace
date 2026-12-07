@@ -99,14 +99,17 @@ class TestCollectCIStatusRemoteHead:
         assert (status, details, failing) == (CIStatus.UNKNOWN, None, [])
         mock_stale.assert_not_called()
 
-    def test_run_without_commit_sha_is_not_stale(
-        self, project_dir: Path, mock_stale: MagicMock
+    @pytest.mark.parametrize("run_sha", [None, ""])
+    def test_run_without_commit_sha_is_pending(
+        self, project_dir: Path, mock_stale: MagicMock, run_sha: str | None
     ) -> None:
-        manager = _ci_manager({"conclusion": "success", "status": "completed"})
-        status, _, _ = _collect_ci_status(
+        manager = _ci_manager(
+            {"conclusion": "success", "status": "completed", "commit_sha": run_sha}
+        )
+        status, details, failing = _collect_ci_status(
             project_dir, "feature/x", 300, ci_manager=manager, head_sha=lambda: "abc"
         )
-        assert status == CIStatus.PASSED
+        assert (status, details, failing) == (CIStatus.PENDING, None, [])
         mock_stale.assert_not_called()
 
 
@@ -183,6 +186,35 @@ class TestWaitForCIRemoteHead:
                 head_sha=lambda: "new",
             )
         assert manager.get_latest_ci_status.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_run_without_commit_sha_keeps_polling(
+        self, project_dir: Path
+    ) -> None:
+        manager = MagicMock()
+        manager.get_latest_ci_status.side_effect = [
+            {"run": {"conclusion": "success", "commit_sha": ""}},
+            {"run": {"conclusion": "success"}},
+            {"run": {"conclusion": "success", "commit_sha": "abc"}},
+        ]
+        with (
+            patch(
+                f"{_POLL_MODULE}.CIResultsManager",
+                side_effect=AssertionError("CIResultsManager constructed"),
+            ),
+            patch(
+                f"{_POLL_MODULE}.asyncio.sleep", new_callable=AsyncMock
+            ) as mock_sleep,
+        ):
+            await _wait_for_ci(
+                project_dir,
+                "feature/x",
+                timeout=600,
+                ci_manager=manager,
+                head_sha=lambda: "abc",
+            )
+        assert manager.get_latest_ci_status.call_count == 3
+        assert mock_sleep.await_count == 2
 
 
 class TestWaitForPRManager:

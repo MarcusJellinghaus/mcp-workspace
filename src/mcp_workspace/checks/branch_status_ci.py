@@ -127,7 +127,8 @@ def _collect_ci_status(
         ci_manager: Manager to query instead of one built from
             ``project_dir`` (e.g. for another repository).
         head_sha: Returns the branch head SHA on the remote. When given,
-            a run for another commit is stale (``PENDING``) and an
+            a run for another commit, or without a commit SHA, is stale
+            (``PENDING``) and an
             unreadable head (``None``) gives ``UNKNOWN``; local refs are
             not consulted.
 
@@ -153,7 +154,9 @@ def _collect_ci_status(
             head = head_sha()
             if head is None:
                 return CIStatus.UNKNOWN, None, []
-            if run_sha and run_sha != head:
+            # A run without a commit SHA cannot be matched to the head:
+            # unverified, so never PASSED.
+            if run_sha != head:
                 return CIStatus.PENDING, None, []
         elif _is_stale_ci_run(project_dir, branch_name, run_sha):
             return CIStatus.PENDING, None, []

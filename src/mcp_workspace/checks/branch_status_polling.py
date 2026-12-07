@@ -57,7 +57,8 @@ async def _run_is_stale(
     head = await asyncio.to_thread(head_sha)
     if head is None:
         raise RuntimeError(f"head of branch {branch_name} could not be read")
-    return bool(run_sha) and run_sha != head
+    # A run without a commit SHA cannot be matched to the head: keep waiting.
+    return run_sha != head
 
 
 async def _wait_for_ci(
