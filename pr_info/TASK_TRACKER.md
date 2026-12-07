@@ -37,9 +37,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: Test — repo folder can be deleted without gc ([step_3.md](./steps/step_3.md))
 
-- [ ] Implementation: `test_repo_folder_deletable_without_gc` with `_rmtree` helpers in `test_repo_close.py`
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `test_repo_folder_deletable_without_gc` with `_rmtree` helpers in `test_repo_close.py`
+- [x] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 4: One repo open in `get_branch_diff` and `get_compact_diff` ([step_4.md](./steps/step_4.md))
 
