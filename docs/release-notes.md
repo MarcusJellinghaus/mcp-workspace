@@ -1,5 +1,12 @@
 # Release notes
 
+## Next minor release — public linked-branch check (#457)
+
+- New `check_linked_branch(manager, issue_number, branch_name) -> LinkedBranchCheck` in `mcp_workspace.checks.linked_branch`: the linked-branch check of `check_branch_status` (no `issue` argument) for an explicit issue number and a caller-built `IssueBranchManager`. Never raises; a failed lookup → `UNKNOWN`. Never returns `NOT_CHECKED`.
+- `LinkedBranchCheck` (frozen): `state` (`LinkedBranchStatus`, unchanged semantics), `linked_branches`, `closing_prs` (all open closing PRs), `matching_closing_pr` (first closing PR headed by `branch_name`), `closing_pr_candidate`.
+- Name-only data, as `check_branch_status` without `issue`: closing PRs are matched by head branch name and may include merged and fork PRs. `check_branch_status(issue=N)` uses a repository-aware lookup and can differ.
+- `check_branch_status` output unchanged.
+
 ## Next minor release — check_branch_status issue target (#456)
 
 - `check_branch_status(issue=N)` checks issue N's branch, taken from GitHub: its single linked branch, else the single open PR that closes it (target repository only). Ambiguous or unresolvable → `Error: …` listing the candidates and why each was ignored.

@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests in `tests/checks/test_linked_branch.py`, module `src/mcp_workspace/checks/linked_branch.py`, release-notes entry in `docs/release-notes.md`
-- [ ] Quality checks (format, pylint, mypy, pytest, tach, lint-imports, vulture) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests in `tests/checks/test_linked_branch.py`, module `src/mcp_workspace/checks/linked_branch.py`, release-notes entry in `docs/release-notes.md`
+- [x] Quality checks (format, pylint, mypy, pytest, tach, lint-imports, vulture) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: `_collect_linked_branch_status` becomes a thin wrapper
 
