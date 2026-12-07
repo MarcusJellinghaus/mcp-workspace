@@ -23,6 +23,37 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: `_NoGcRepo` — close repos without forced gc ([step_1.md](./steps/step_1.md))
+
+- [ ] Implementation: `test_repo_close.py` no-gc test, `test_edge_cases.py` patch target, `_NoGcRepo` + openers in `core.py`, `_close_repo_safely` trimmed, gitdb config (`pyproject.toml`, `.importlinter`, `docs/ARCHITECTURE.md`)
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, deptry, vulture) — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: `clone_repo` through `_NoGcRepo`, closed after cloning ([step_2.md](./steps/step_2.md))
+
+- [ ] Implementation: red `close` assertions in `TestCloneRepo`, then `clone_repo` via `_NoGcRepo.clone_from` + close and all six patches retargeted
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, deptry, vulture) — fix all issues
+- [ ] Commit message prepared
+
+### Step 3: Test — repo folder can be deleted without gc ([step_3.md](./steps/step_3.md))
+
+- [ ] Implementation: `test_repo_folder_deletable_without_gc` with `_rmtree` helpers in `test_repo_close.py`
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
+
+### Step 4: One repo open in `get_branch_diff` and `get_compact_diff` ([step_4.md](./steps/step_4.md))
+
+- [ ] Implementation: open-count, detached-HEAD, not-a-repository and remote-fallback tests; `_branch_diff` + `_local_branch_exists` in `diffs.py`; `get_compact_diff` opens once
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, vulture) — fix all issues
+- [ ] Commit message prepared
+
+### Step 5: `test_diffs.py` — build the feature branch with GitPython directly ([step_5.md](./steps/step_5.md))
+
+- [ ] Implementation: `_add_feature_commit` + `feature_repo` fixture, rewrite branch-diff tests, drop unused imports, check `--durations=25` against the 30 s limit
+- [ ] Quality checks (pylint, pytest `-n auto`, mypy) — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against `main`, address findings
+- [ ] PR summary prepared
