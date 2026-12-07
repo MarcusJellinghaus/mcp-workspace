@@ -67,6 +67,7 @@ External libraries are isolated to specific modules:
 |---------|---------|-----------|
 | `mcp` | server.py | Protocol implementation only |
 | `git` (GitPython) | git_operations/ | Git functionality isolated |
+| `gitdb` (via GitPython) | git_operations/core.py | Repo close without GitPython's forced gc |
 | `github` (PyGithub) | github_operations/ | GitHub API access isolated |
 | `requests` | github_operations/ | HTTP requests isolated |
 | `yaml` (PyYAML) | github_operations/security_rows.py | Local dependabot / CodeQL workflow checks |

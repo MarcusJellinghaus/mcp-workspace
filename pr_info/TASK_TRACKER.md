@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: `_NoGcRepo` — close repos without forced gc ([step_1.md](./steps/step_1.md))
 
-- [ ] Implementation: `test_repo_close.py` no-gc test, `test_edge_cases.py` patch target, `_NoGcRepo` + openers in `core.py`, `_close_repo_safely` trimmed, gitdb config (`pyproject.toml`, `.importlinter`, `docs/ARCHITECTURE.md`)
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, deptry, vulture) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `test_repo_close.py` no-gc test, `test_edge_cases.py` patch target, `_NoGcRepo` + openers in `core.py`, `_close_repo_safely` trimmed, gitdb config (`pyproject.toml`, `.importlinter`, `docs/ARCHITECTURE.md`)
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, deptry, vulture) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: `clone_repo` through `_NoGcRepo`, closed after cloning ([step_2.md](./steps/step_2.md))
 
