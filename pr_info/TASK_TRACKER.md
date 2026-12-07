@@ -35,9 +35,9 @@ See [step_1.md](./steps/step_1.md)
 
 See [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: delegate `_collect_linked_branch_status` in `checks/branch_status.py` to `check_linked_branch`; update query comment in `linked_branches_mixin.py` (existing tests unchanged)
-- [ ] Quality checks (format, pylint, mypy, pytest, tach, lint-imports, vulture, `branch_status.py` ≤ 750 lines) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: delegate `_collect_linked_branch_status` in `checks/branch_status.py` to `check_linked_branch`; update query comment in `linked_branches_mixin.py` (existing tests unchanged)
+- [x] Quality checks (format, pylint, mypy, pytest, tach, lint-imports, vulture, `branch_status.py` ≤ 750 lines) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
