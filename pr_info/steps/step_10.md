@@ -1,4 +1,4 @@
-# Step 10 — Phase 2: `apply_items`
+# Step 10 — Phase 2, evaluation and dry run: `apply_items(dry_run=True)`
 
 ## LLM prompt
 
@@ -8,7 +8,8 @@
 
 ## WHERE
 
-- `src/mcp_workspace/toolset/_reference_copy_run.py` (add `DestPlan`, `apply_items`)
+- `src/mcp_workspace/toolset/_reference_copy_run.py` (add `DestPlan`, `apply_items`,
+  and the per-item evaluation `_evaluate`)
 - New: `tests/toolset/test_reference_copy_run.py` (`@pytest.mark.git_integration`;
   test repos set `core.fileMode=false` unless a test covers the `true` path). Call
   `apply_items` directly with a `SourceBatch` built by `read_sources` (step 8) and plans
@@ -37,6 +38,10 @@ def apply_items(
     for whole-call errors (object format mismatch, open_checkout errors)."""
 ```
 
+In this step `apply_items` supports `dry_run=True` only; `dry_run=False` raises
+`NotImplementedError` (no caller yet — the tool arrives in step 12). Step 11 adds the
+real run.
+
 ## HOW
 
 - Lazy import: `from mcp_workspace.git_operations.checkout_render import open_checkout`.
@@ -46,12 +51,12 @@ def apply_items(
 - If both `batch.object_format` and `repo` are set and their formats differ →
   `ValueError` (whole call).
 - `index = repo.read_index()` once. Filter drivers come from two batches: first the
-  `.gitattributes` items, then the rest after those are written (only for items with a
-  blob and a git workspace).
+  `.gitattributes` items, then the rest after those are processed (step 11 writes them
+  in between in a real run). Only for items with a blob and a git workspace.
 - Spelling: `git_rel = index[fold_path(rel)].path` if tracked. Otherwise the disk
   spelling: on Windows, case-fold match the name in `os.listdir(parent)`; else `rel`.
   Use `git_rel` for every git call.
-- Per item (in `order`):
+- `_evaluate` per item (in `order`):
   1. Skip if `plan.refused` or the source was refused/failed, copying that into the
      item.
   2. Refuse a destination that is a directory or a symlink (`os.path.islink` /
@@ -62,43 +67,35 @@ def apply_items(
      - blob and repo → `R = repo.render(blob, git_rel)`, and
        `round_trips = repo.hash_bytes_at(R, git_rel) == blob`; when False, warn "blob
        can't round-trip: git status will show this file modified after the copy";
-     - otherwise `R = data`, and for a folder read add the note "read from folder:
-       copied as-is, no line-ending conversion, no blob id".
-  5. Compare: `current = abs.read_bytes()` if it exists. Then
+     - otherwise `R = data` and `round_trips = False`; for a folder read add the note
+       "read from folder: copied as-is, no line-ending conversion, no blob id".
+  5. Compare: `current = abs.read_bytes()` if it exists. An `OSError` from that read
+     (e.g. `PermissionError`) → the item is `failed` with `f"cannot read destination:
+     {exc}"` in `reason`; the other items continue. Otherwise
      `content_same = current == R or (round_trips and repo.hash_worktree(git_rel) == blob)`.
      In the hash case, note "line endings differ from what checkout would write".
   6. Mode: `disk_mode` from `os.stat` on POSIX only ("100755" if any x bit, else
      "100644"). `current_mode = destination_mode(...)`. When it is None, the destination
      exists and the source has a mode, note "untracked, mode unknown".
+     `mode_settable = repo is None or supports_exec_bit() or not repo.file_mode`.
   7. Build the `DestState` and call `decide()` (step 9).
-  8. Real run:
-     - `"write"` → `write_bytes_atomically(abs, R, executable=src_mode == "100755")`;
-     - `"mode"` → `set_executable(abs, ...)` where supported;
-     - then, if `stage_needed`, `repo.stage_mode(git_rel, ...)`. Put its stderr into
-       `warnings`, plus "git add --chmod stages content as well as mode; replaced any
-       partial staging of this path";
-     - Windows with `file_mode` true and source `100755` → warning "mode 100755 not
-       applied: this platform can't set the executable bit";
-     - an `OSError` → outcome `failed` with the error in `reason`.
-  9. Dry run: for `would_overwrite` with a current file, take `diff` and line-ending
+  8. Dry run: for `would_overwrite` with a current file, take `diff` and line-ending
      notes from `describe_difference(R, current, rel)` (step 7). Put a mode difference
      in `reason`.
-  10. If the batch contains a `.gitattributes` destination and `dry_run`, add the
-      top-level note "this batch changes .gitattributes; items were rendered with the
-      attributes on disk".
-- After the loop, if anything was staged: `index2 = repo.read_index()`, and set
-  `staged = index2.get(fold(rel)).mode == source_mode` for those items. Then
-  `cap_diffs(items, ctx.read_max_lines)` when `dry_run`.
+- If the batch contains a `.gitattributes` destination and `dry_run`, add the
+  top-level note "this batch changes .gitattributes; items were rendered with the
+  attributes on disk".
 - Any `ValueError` from `render` or a hash call → that item is `failed` with the message
   in `reason`; the rest continue.
+- After the loop: `cap_diffs(items, ctx.read_max_lines)`.
 
 ## ALGORITHM
 
 ```
+if not dry_run: raise NotImplementedError
 with open_checkout(...) as repo: check formats; index = read_index()
-for i in order: item[i] = process(i)          # .gitattributes first, filters batched per group
-if staged_any: index2 = read_index(); confirm staged
-if dry_run: cap_diffs(items, ctx.read_max_lines)
+for i in order: item[i] = to_dict(_evaluate(i))   # .gitattributes first, filters batched per group
+cap_diffs(items, ctx.read_max_lines)
 return items, notes
 ```
 
@@ -107,25 +104,27 @@ return items, notes
 Item dict keys:
 `source, destination, outcome, reason, blob, mode, staged, warnings, notes`, plus
 `diff` only when `dry_run`. `blob` and `mode` are the source's (None for folder reads).
-`staged` is `True`, `False` or `None` (no staging attempted).
+`staged` is `None` in a dry run.
 
 ## Tests
 
-- A `100755` source into an untracked destination with `core.fileMode=false` →
-  `created`, `staged` True, the index mode is `100755`, and `git hash-object --path`
-  equals the blob.
-- An LF `.bat` blob with `*.bat text eol=crlf` in the workspace → the file is written
-  with CRLF. A second dry run → `identical` with no line-ending note.
+- An LF `.bat` blob with `*.bat text eol=crlf` in the workspace, missing destination →
+  `would_create`. A destination already holding the CRLF bytes → `identical` with no
+  line-ending note.
 - An LF file on disk at that path, tracked → `identical` with the "line endings differ"
   note.
-- A `.gitattributes` item in the same batch is processed first, and later items are
-  rendered with the new attributes (real run).
+- A non-round-trippable blob (CRLF blob at a `text eol=lf` path) → the round-trip
+  warning; identity is decided on rendered bytes.
 - A directory destination → refused. A `filter=lfs` destination → refused. A conflict
   entry → refused.
-- A write error (mock `write_bytes_atomically` to raise `OSError`) → `failed`, and other
-  items complete.
-- Dry run: no file, no index change, no new objects in `ws/.git/objects`; a would_create
-  and a would_overwrite item with a diff.
-- Non-git workspace → raw bytes written, top-level note, `staged` None.
-- Object format mismatch (monkeypatch the batch's `object_format` to `sha256`) →
-  `ValueError`.
+- An unreadable destination (monkeypatch `Path.read_bytes` to raise `PermissionError`
+  for that one path) → `failed` with `cannot read destination` in `reason`; the other
+  items in the call still get their outcomes.
+- Dry run: no file, no index change, no new objects in `ws/.git/objects`; a
+  `would_create` and a `would_overwrite` item with a diff; a `.gitattributes` item adds
+  the top-level note.
+- `cap_diffs` is applied: with `read_max_lines` small, a later item carries the
+  `diff truncated` warning.
+- Object format mismatch (`dataclasses.replace` the batch's `object_format` to
+  `sha256`) → `ValueError`.
+- `dry_run=False` → `NotImplementedError`.

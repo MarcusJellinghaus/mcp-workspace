@@ -42,11 +42,17 @@ toolset/reference_copy.py  copy_reference_files (async, group workspace.referenc
   `identical`, with a note that the line endings differ from what checkout would write.
   This is equivalent to the issue's identity definition, with fewer git calls.
 - **One full index read** (`ls-files -s -z`, no pathspec, parsed by the existing
-  `parse_ls_files_u_z`). It is keyed by folded path (case-folded on Windows), so case
+  `parse_ls_files_u_z`). It is keyed by folded path (`fold_path`, case-folded on Windows; `path_utils._folded`
+  calls it too, so there is one folding rule), so case
   variants map to the index spelling without pathspec tricks. It also gives tracked
   status, index mode and conflict stages. A second read after staging confirms `staged`.
 - **The outcome decision is a pure function** (`decide()` plus `destination_mode()`)
-  with table-driven unit tests. Git and disk I/O stay in `apply_items`.
+  with table-driven unit tests. Git and disk I/O stay in `apply_items`. A tracked
+  destination's mode is its Destination-mode value only (index mode under
+  `core.fileMode=false`); a mode change Windows can't apply (`core.fileMode=true`) is
+  `refused`, never `mode_set`.
+- **`read_object_format` never guesses:** rc != 0 or unknown output → `ValueError`, a
+  whole-call error.
 - **Forced fetch** is a `force=` flag on the existing `fetch_if_stale`: one code path,
   the same lock and fetch record.
 - **No helper moves.** `_create_diff` becomes `create_diff` and `_is_binary` becomes
@@ -100,6 +106,7 @@ toolset/reference_copy.py  copy_reference_files (async, group workspace.referenc
 | `src/mcp_workspace/git_operations/ref_snapshot.py` | `RefEntry`, `NotAFileError`, `RefNotFoundError`, `read_entry`, `common_dir`, `object_format`, `open_ref_snapshot(..., ref=None)` |
 | `src/mcp_workspace/git_operations/core.py` | `read_object_format(repo)` |
 | `src/mcp_workspace/utils/git_paths.py` | `fold_path` |
+| `src/mcp_workspace/file_tools/path_utils.py` | `_folded` calls `fold_path` |
 | `src/mcp_workspace/toolset/_reference_freshness.py` | `fetch_if_stale(..., force=False)` |
 | `src/mcp_workspace/toolset/reference.py` | `_notes` → `reference_notes`; module docstring; `usage` string |
 | `src/mcp_workspace/file_tools/edit_file.py` | `_create_diff` → `create_diff` |
@@ -121,6 +128,8 @@ toolset/reference_copy.py  copy_reference_files (async, group workspace.referenc
 7. Diff report (`create_diff` / `is_binary` made public)
 8. Phase 1: `read_sources`
 9. Pure decision: `destination_mode`, `decide`
-10. Phase 2: `apply_items`
-11. The tool, registration, acceptance tests
-12. Docs
+10. Phase 2, evaluation and dry run: `apply_items(dry_run=True)` (spelling, filters,
+    render/round trip, compare, diff and cap)
+11. Phase 2, real run: write, chmod, stage, index confirmation
+12. The tool, registration, acceptance tests
+13. Docs

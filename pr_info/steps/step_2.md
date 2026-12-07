@@ -17,8 +17,13 @@
 ```python
 # core.py
 def read_object_format(repo: Repo) -> str:
-    """Return "sha1" or "sha256" (rev-parse --show-object-format); "sha1" if git
-    prints anything else (old git echoes the option)."""
+    """Return "sha1" or "sha256" (rev-parse --show-object-format).
+
+    Raises ValueError (naming git's stderr or the output) when rc != 0 or the
+    output is anything else. No silent fallback: a wrong guess would hide a
+    SHA-1/SHA-256 mismatch. Callers turn the ValueError into a whole-call error
+    (open_checkout in step 5, read_sources in step 8).
+    """
 
 # ref_snapshot.py
 class NotAFileError(ValueError):
@@ -77,3 +82,8 @@ Use a synthetic repo with an `origin` remote. Copy the setup from the existing
   message.
 - Missing → `FileNotFoundError`; directory and root → `IsADirectoryError`.
 - `common_dir` is the repo's `.git` directory; `object_format == "sha1"`.
+- `read_object_format` (unit tests, `run_git_raw` mocked):
+  - rc 128 → `ValueError` carrying the stderr;
+  - rc 0 with output that is neither `sha1` nor `sha256` (e.g. the echoed
+    `--show-object-format`) → `ValueError`;
+  - rc 0 with `sha256` → `"sha256"`.

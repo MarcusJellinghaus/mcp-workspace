@@ -10,6 +10,9 @@
 
 - New: `src/mcp_workspace/git_operations/checkout_render.py`
 - `src/mcp_workspace/utils/git_paths.py` (`fold_path`)
+- `src/mcp_workspace/file_tools/path_utils.py`: `_folded` calls `fold_path` per segment
+  (`[fold_path(x) for x in segments]`), so only one folding rule exists. `file_tools`
+  already imports from `utils.git_paths`.
 - New: `tests/git_operations/test_checkout_render.py` (`@pytest.mark.git_integration`;
   `fold_path` tests in `tests/utils/` are unit tests)
 
@@ -94,3 +97,5 @@ filter_drivers: fields = out.split(b"\0"); for i in range(0, len-2, 3): path, _,
 - `filter_drivers`: `*.bin filter=lfs` → `{"a.bin": "lfs"}`; `-filter` / `filter`
   (set) / no attribute → absent; a path with `*` and spaces is matched literally.
 - `fold_path`: unit test with `os.name` monkeypatched.
+- The existing `ref_relative_path` / `path_utils` tests still pass after `_folded`
+  calls `fold_path`.
