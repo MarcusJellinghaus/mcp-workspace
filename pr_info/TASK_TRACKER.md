@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: `clone_repo` through `_NoGcRepo`, closed after cloning ([step_2.md](./steps/step_2.md))
 
-- [ ] Implementation: red `close` assertions in `TestCloneRepo`, then `clone_repo` via `_NoGcRepo.clone_from` + close and all six patches retargeted
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, deptry, vulture) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: red `close` assertions in `TestCloneRepo`, then `clone_repo` via `_NoGcRepo.clone_from` + close and all six patches retargeted
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, deptry, vulture) — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: Test — repo folder can be deleted without gc ([step_3.md](./steps/step_3.md))
 

@@ -588,7 +588,7 @@ class TestGetRemoteUrl:
 class TestCloneRepo:
     """Tests for clone_repo function."""
 
-    @patch("mcp_workspace.git_operations.remotes.git.Repo.clone_from")
+    @patch("mcp_workspace.git_operations.core._NoGcRepo.clone_from")
     def test_clone_success(self, mock_clone_from: Any) -> None:
         """Test successful clone calls Repo.clone_from with correct args."""
         target = Path("/tmp/test-clone")
@@ -597,8 +597,9 @@ class TestCloneRepo:
         mock_clone_from.assert_called_once_with(
             "https://github.com/org/repo.git", str(target)
         )
+        mock_clone_from.return_value.close.assert_called_once_with()
 
-    @patch("mcp_workspace.git_operations.remotes.git.Repo.clone_from")
+    @patch("mcp_workspace.git_operations.core._NoGcRepo.clone_from")
     def test_clone_into_empty_existing_dir(
         self, mock_clone_from: Any, tmp_path: Path
     ) -> None:
@@ -608,8 +609,9 @@ class TestCloneRepo:
         mock_clone_from.assert_called_once_with(
             "https://github.com/org/repo.git", str(tmp_path)
         )
+        mock_clone_from.return_value.close.assert_called_once_with()
 
-    @patch("mcp_workspace.git_operations.remotes.git.Repo.clone_from")
+    @patch("mcp_workspace.git_operations.core._NoGcRepo.clone_from")
     def test_clone_target_non_empty_dir(
         self, mock_clone_from: Any, tmp_path: Path
     ) -> None:
@@ -619,7 +621,7 @@ class TestCloneRepo:
             clone_repo("https://github.com/org/repo.git", tmp_path)
         mock_clone_from.assert_not_called()
 
-    @patch("mcp_workspace.git_operations.remotes.git.Repo.clone_from")
+    @patch("mcp_workspace.git_operations.core._NoGcRepo.clone_from")
     def test_clone_target_is_file(self, mock_clone_from: Any, tmp_path: Path) -> None:
         """Test raises ValueError when target path is an existing file."""
         target = tmp_path / "file.txt"
@@ -635,7 +637,7 @@ class TestCloneRepo:
             ["git", "clone", url], 128, stderr=f"fatal: could not read {url}"
         )
         with patch(
-            "mcp_workspace.git_operations.remotes.git.Repo.clone_from",
+            "mcp_workspace.git_operations.core._NoGcRepo.clone_from",
             side_effect=error,
         ):
             with pytest.raises(ValueError, match="Failed to clone") as exc_info:
@@ -647,7 +649,7 @@ class TestCloneRepo:
         assert exc_info.value.__context__ is None
 
     @patch(
-        "mcp_workspace.git_operations.remotes.git.Repo.clone_from",
+        "mcp_workspace.git_operations.core._NoGcRepo.clone_from",
         side_effect=GitCommandError("clone", "fatal: repository not found"),
     )
     def test_clone_git_error(self, mock_clone_from: Any) -> None:
