@@ -43,9 +43,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 4: One repo open in `get_branch_diff` and `get_compact_diff` ([step_4.md](./steps/step_4.md))
 
-- [ ] Implementation: open-count, detached-HEAD, not-a-repository and remote-fallback tests; `_branch_diff` + `_local_branch_exists` in `diffs.py`; `get_compact_diff` opens once
-- [ ] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, vulture) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: open-count, detached-HEAD, not-a-repository and remote-fallback tests; `_branch_diff` + `_local_branch_exists` in `diffs.py`; `get_compact_diff` opens once
+- [x] Quality checks (pylint, pytest `-n auto`, mypy, lint-imports, vulture) — fix all issues
+- [x] Commit message prepared
 
 ### Step 5: `test_diffs.py` — build the feature branch with GitPython directly ([step_5.md](./steps/step_5.md))
 

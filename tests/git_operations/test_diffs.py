@@ -2,10 +2,13 @@
 
 import logging
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 from git import Repo
+from git.exc import GitCommandError
 
+from mcp_workspace.git_operations import core
 from mcp_workspace.git_operations.branch_queries import (
     branch_exists,
     get_current_branch_name,
@@ -14,10 +17,30 @@ from mcp_workspace.git_operations.branches import (
     create_branch,
 )
 from mcp_workspace.git_operations.diffs import (
+    _branch_diff,
     get_branch_diff,
     get_git_diff_for_commit,
 )
 from mcp_workspace.git_operations.workflows import commit_all_changes
+
+from .conftest import commit_files
+
+# safe_repo_context calls _close_repo_safely once per open: call_count = repos opened
+_CLOSE_TARGET = "mcp_workspace.git_operations.core._close_repo_safely"
+_REAL_CLOSE = core._close_repo_safely  # pylint: disable=protected-access
+
+
+def _feature_branch_setup(repo: Repo) -> str:
+    """Put one commit adding feature.py on a new ``feature`` branch.
+
+    Returns:
+        The base branch name.
+    """
+    repo.git.config("core.autocrlf", "false")
+    base = repo.active_branch.name
+    repo.git.checkout("-b", "feature")
+    commit_files(repo, {"feature.py": "# Feature file"}, "Add feature file")
+    return base
 
 
 @pytest.mark.git_integration
@@ -172,3 +195,53 @@ class TestDiffOperations:
 
         diff = get_branch_diff(project_dir, base_branch, ansi=True)
         assert isinstance(diff, str)
+
+    def test_get_branch_diff_opens_repo_once(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """get_branch_diff opens the repository exactly once."""
+        repo, project_dir = git_repo_with_commit
+        base = _feature_branch_setup(repo)
+
+        with patch(_CLOSE_TARGET, wraps=_REAL_CLOSE) as close:
+            diff = get_branch_diff(project_dir, base)
+
+        assert "feature.py" in diff
+        assert close.call_count == 1
+
+    def test_get_branch_diff_detached_head_returns_empty(
+        self, git_repo_with_commit: tuple[Repo, Path]
+    ) -> None:
+        """A detached HEAD gives an empty diff, not base...HEAD."""
+        repo, project_dir = git_repo_with_commit
+        base = _feature_branch_setup(repo)
+        repo.git.checkout("--detach", "feature")
+
+        assert get_branch_diff(project_dir, base) == ""
+
+
+@pytest.mark.parametrize("kind", ["plain_folder", "missing_path"])
+def test_branch_diff_not_a_repository_returns_empty(tmp_path: Path, kind: str) -> None:
+    """A plain folder or a missing path gives an empty diff."""
+    path = tmp_path / kind
+    if kind == "plain_folder":
+        path.mkdir()
+
+    assert get_branch_diff(path, "main") == ""
+
+
+def test_local_branch_error_falls_back_to_remote() -> None:
+    """An error listing local branches falls through to origin/<base>."""
+    repo = MagicMock()
+    repo.active_branch.name = "feature"
+    repo.branches.__iter__.side_effect = GitCommandError("branch", 1)
+    origin = MagicMock()
+    origin.name = "origin"
+    ref = MagicMock()
+    ref.name = "origin/main"
+    repo.remotes.__iter__.return_value = iter([origin])
+    repo.remotes.origin.refs = [ref]
+    repo.git.diff.return_value = "DIFF"
+
+    assert _branch_diff(repo, "main", None, False) == "DIFF"
+    assert "origin/main...HEAD" in repo.git.diff.call_args.args
