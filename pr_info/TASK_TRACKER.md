@@ -23,6 +23,15 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: Extract `poll_branch_status` / `BranchStatusPollResult`
+
+See [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: write `tests/checks/test_branch_status_poll_result.py`, add `BranchStatusPollResult` and `poll_branch_status` in `branch_status_polling.py`, have `async_poll_branch_status` call it, add the release-notes entry
+- [ ] Quality checks (pylint, mypy, pytest `-n auto`, tach, lint-imports): fix all issues, existing tests unmodified
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: check the full branch diff against `summary.md`, and confirm `async_poll_branch_status` output is unchanged
+- [ ] PR summary prepared
