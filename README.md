@@ -55,7 +55,7 @@ read-only   /.mcp.json
 - `get_reference_projects`: Discover available reference projects
 - `list_reference_directory`: List files in reference projects, as of their `origin/<default>` branch (auto-fetched)
 - `read_reference_file`: Read a reference-project file at `origin/<default>`, or a line slice via start_line/end_line. Full reads are cut at the same limit as `read_file`, with the same continuation note; explicit ranges are returned in full.
-- Cross-repo GitHub access: the GitHub issue, pull request, search and label read tools accept `reference_name`; issues can also be created, edited, commented on and have their workflow status changed
+- Cross-repo GitHub access: the GitHub issue, pull request, search and label read tools and `check_branch_status` (with `issue`) accept `reference_name`; issues can also be created, edited, commented on and have their workflow status changed
 - `Structured Logging`: Comprehensive logging system with both human-readable and JSON formats
 
 ## Installation
@@ -379,6 +379,7 @@ The server exposes the following MCP tools:
 | `git_push` | Pushes the current branch to `origin` with `-u`; refused on the default branch (modifies the remote) | "Push this branch" |
 | `git_push_force` | Force-pushes the current branch with `--force-with-lease --force-if-includes` after a rebase; refused on the default branch (modifies the remote) | "Force-push the rebased branch" |
 | `check_file_size` | Reports files whose line count exceeds a threshold; `show_allowlisted=True` lists allowlisted files with their sizes | "Which files in this project are too long?" |
+| `check_branch_status` | Reports CI, PR, rebase, task tracker and issue status of the current branch; with `issue` (and `reference_name`) checks that issue's branch from GitHub, also when not checked out | "Is issue 42's branch ready to merge?" |
 
 `github_issue_view` lists only PRs linked by `Closes #N` or by hand. Older GitHub Enterprise Server versions whose GraphQL schema lacks these fields get `PR: unknown (lookup failed)`.
 
@@ -542,7 +543,7 @@ get_reference_projects()
 # Returns: {
 #   "count": 3,
 #   "projects": [{"name": "docs", "url": "https://github.com/org/docs"}, ...],
-#   "usage": "Pass a name as reference_name to the reference file tools, git(), and the GitHub read tools; issues can also be created, edited and commented on"
+#   "usage": "Pass a name as reference_name to the reference file tools, git(), the GitHub read tools and check_branch_status (with issue); issues can also be created, edited and commented on"
 # }
 ```
 

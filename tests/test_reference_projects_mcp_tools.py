@@ -69,8 +69,8 @@ class TestReferenceProjectMCPTools:
             ],
             "usage": (
                 "Pass a name as reference_name to the reference file tools, git(), "
-                "and the GitHub read tools; issues can also be created, edited and "
-                "commented on"
+                "the GitHub read tools and check_branch_status (with issue); issues "
+                "can also be created, edited and commented on"
             ),
         }
         assert result == expected
@@ -111,8 +111,8 @@ class TestReferenceProjectMCPTools:
                 "projects": [{"name": "proj1", "url": None}],
                 "usage": (
                     "Pass a name as reference_name to the reference file tools, git(), "
-                    "and the GitHub read tools; issues can also be created, edited and "
-                    "commented on"
+                    "the GitHub read tools and check_branch_status (with issue); "
+                    "issues can also be created, edited and commented on"
                 ),
             }
             assert result == expected
