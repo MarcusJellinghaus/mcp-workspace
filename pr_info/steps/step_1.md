@@ -47,6 +47,15 @@ Tests (assert on the returned `BranchStatusPollResult`):
    - that collector was called with `(project_dir, target, 300)`;
    - `result.wait_context == WaitContext(ci_elapsed=5.0, ci_timeout=30, pr_elapsed=None, pr_timeout=0)`;
    - `get_current_branch_name` is not called.
+5. **Local, no current branch.** `get_current_branch_name` returns `None`, `ci_timeout=30` →
+   - `result.wait_context is None`;
+   - `result.report is collected_report` (unchanged, no added recommendation);
+   - neither wait helper nor `remote_branch_exists` is called.
+6. **Remote target, managers cannot be built.** Remote target with `CIResultsManager`
+   patched to raise (`side_effect=RuntimeError(...)`), `ci_timeout=30` →
+   - `result.wait_context is None`;
+   - `result.report is` the `collect_remote_branch_status` return value (unchanged);
+   - neither wait helper is called.
 
 ## 2. Implementation
 
