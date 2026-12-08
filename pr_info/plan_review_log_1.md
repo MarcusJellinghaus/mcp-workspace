@@ -19,3 +19,20 @@ tasks
 applied
 applied
 applied
+
+## Round 2 — 2026-12-08
+
+**Findings**:
+
+`pr_info/steps/summary.md:44` — low — The Files list names only the "Test 2.1 smoke steps" for `tests/LLM_Test.md`, but `step_3.md:32-36` also adds step 6 to Test 1.13 (the `reference_name` check). The summary and step 3 disagree on what changes in that file.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/summary.md:44, change the `tests/LLM_Test.md` entry in the Files list so it names both changes: the Test 2.1 smoke steps and the new step 6 in Test 1.13 (the `reference_name` check from step_3.md:32-36).
+
+**Changes**:
+
+applied
+applied
