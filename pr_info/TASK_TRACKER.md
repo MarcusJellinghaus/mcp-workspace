@@ -23,6 +23,25 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: `describe` command — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: tests (`test_arg_validation.py`, `test_git_path_args.py`, new `test_read_describe_reflog.py`) + `DESCRIBE_ALLOWED_FLAGS`, `describe` handler, tool description
+- [ ] Quality checks: format, pylint, pytest, mypy, ruff, tach, lint-imports, `check_file_size(max_lines=750)` — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: reflog via `log -g` / `--walk-reflogs`, with credential scrub — [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation: tests (`test_arg_validation.py`, `test_arg_validation_clusters.py`, extend `test_read_describe_reflog.py`) + `-g`/`--walk-reflogs` in `LOG_ALLOWED_FLAGS`, scrub in `git_log`, docstrings, tool description
+- [ ] Quality checks: format, pylint, pytest, mypy, ruff, tach, lint-imports, `check_file_size(max_lines=750)` — fix all issues
+- [ ] Commit message prepared
+
+### Step 3: Documentation — [step_3.md](./steps/step_3.md)
+
+- [ ] Implementation: `README.md`, `SECURITY.md`, `.claude/CLAUDE.md`, `tests/LLM_Test.md` (Tests 2.1, 1.13), `docs/release-notes.md`
+- [ ] Quality checks: pylint, pytest, mypy — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review full branch diff against `main`, address findings
+- [ ] PR summary prepared
