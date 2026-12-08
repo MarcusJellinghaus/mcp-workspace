@@ -105,7 +105,9 @@ def test_flag_values_are_not_paths(args: list[str]) -> None:
     validate_path_args("log", args, None)
 
 
-@pytest.mark.parametrize("command", ["fetch", "rev_parse", "merge_base", "ls_remote"])
+@pytest.mark.parametrize(
+    "command", ["fetch", "rev_parse", "describe", "merge_base", "ls_remote"]
+)
 def test_commands_without_paths_are_not_checked(command: str) -> None:
     validate_path_args(command, ["refs/heads/x"], None)
 

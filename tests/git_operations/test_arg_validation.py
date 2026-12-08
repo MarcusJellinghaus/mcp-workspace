@@ -229,6 +229,39 @@ class TestValidateArgsRevParseAllowed:
         validate_args("rev_parse", ["--verify"])
 
 
+class TestValidateArgsDescribeAllowed:
+    """Allowed describe flags pass through silently."""
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["--tags"],
+            ["--all"],
+            ["--long"],
+            ["--always"],
+            ["--abbrev=7"],
+            ["--exact-match"],
+            ["--first-parent"],
+            ["--contains"],
+            ["--candidates=5"],
+            ["--match=v*"],
+            ["--match", "v*"],
+            ["--exclude=rc*"],
+        ],
+    )
+    def test_allowed(self, args: list[str]) -> None:
+        validate_args("describe", args)
+
+
+class TestValidateArgsDescribeRejected:
+    """describe flags that write or run other commands are refused."""
+
+    @pytest.mark.parametrize("flag", ["--dirty", "--dirty=-x", "--broken", "--debug"])
+    def test_rejected(self, flag: str) -> None:
+        with pytest.raises(ValueError, match="not in the security allowlist"):
+            validate_args("describe", [flag])
+
+
 class TestValidateArgsLsTreeAllowed:
     """Allowed ls-tree flags pass through silently."""
 

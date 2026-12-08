@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: `describe` command — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests (`test_arg_validation.py`, `test_git_path_args.py`, new `test_read_describe_reflog.py`) + `DESCRIBE_ALLOWED_FLAGS`, `describe` handler, tool description
-- [ ] Quality checks: format, pylint, pytest, mypy, ruff, tach, lint-imports, `check_file_size(max_lines=750)` — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests (`test_arg_validation.py`, `test_git_path_args.py`, new `test_read_describe_reflog.py`) + `DESCRIBE_ALLOWED_FLAGS`, `describe` handler, tool description
+- [x] Quality checks: format, pylint, pytest, mypy, ruff, tach, lint-imports, `check_file_size(max_lines=750)` — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: reflog via `log -g` / `--walk-reflogs`, with credential scrub — [step_2.md](./steps/step_2.md)
 

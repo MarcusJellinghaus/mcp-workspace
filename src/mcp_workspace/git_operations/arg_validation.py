@@ -216,6 +216,22 @@ REV_PARSE_ALLOWED_FLAGS: frozenset[str] = frozenset(
     }
 )
 
+DESCRIBE_ALLOWED_FLAGS: frozenset[str] = frozenset(
+    {
+        "--tags",
+        "--all",
+        "--long",
+        "--always",
+        "--abbrev",
+        "--exact-match",
+        "--first-parent",
+        "--contains",
+        "--candidates",
+        "--match",
+        "--exclude",
+    }
+)
+
 LS_TREE_ALLOWED_FLAGS: frozenset[str] = frozenset(
     {
         "-r",
@@ -280,6 +296,7 @@ _ALLOWLISTS: dict[str, frozenset[str]] = {
     "show": SHOW_ALLOWED_FLAGS,
     "branch": BRANCH_ALLOWED_FLAGS,
     "rev_parse": REV_PARSE_ALLOWED_FLAGS,
+    "describe": DESCRIBE_ALLOWED_FLAGS,
     "ls_tree": LS_TREE_ALLOWED_FLAGS,
     "ls_files": LS_FILES_ALLOWED_FLAGS,
     "ls_remote": LS_REMOTE_ALLOWED_FLAGS,

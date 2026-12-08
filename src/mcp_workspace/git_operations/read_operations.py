@@ -3,7 +3,7 @@
 Thin wrappers around GitPython that validate arguments against
 security allowlists, inject safety flags, and apply output
 filtering/truncation.  The unified :func:`git` dispatcher routes
-to all 12 supported sub-commands.
+to all 13 supported sub-commands.
 """
 
 import logging
@@ -65,7 +65,7 @@ def _run_simple_command(
     """Run a simple git command with validation, safety flags, and truncation.
 
     Generic helper for commands that follow the validate→execute→truncate
-    pattern (fetch, rev_parse, ls_tree, ls_files, ls_remote).
+    pattern (fetch, rev_parse, describe, ls_tree, ls_files, ls_remote).
 
     Args:
         git_method: GitPython method name (e.g. ``"fetch"``, ``"ls_tree"``).
@@ -669,6 +669,15 @@ def git(
             "rev_parse",
             project_dir,
             "rev_parse",
+            list_args,
+            None,
+            resolved_max_lines,
+            use_safety_flags=False,
+        ),
+        "describe": lambda: _run_simple_command(
+            "describe",
+            project_dir,
+            "describe",
             list_args,
             None,
             resolved_max_lines,
