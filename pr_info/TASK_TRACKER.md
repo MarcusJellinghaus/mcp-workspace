@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Rewrite "Code quality checks" in `.claude/CLAUDE.md` — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: check preconditions, replace the "Code quality checks" section with the target text
-- [ ] Quality checks: run the new pytest recipes (targeted unit, targeted `git_integration`, full unit suite) and review the diff against Done-when — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: check preconditions, replace the "Code quality checks" section with the target text
+- [x] Quality checks: run the new pytest recipes (targeted unit, targeted `git_integration`, full unit suite) and review the diff against Done-when — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
