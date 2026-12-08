@@ -1,8 +1,26 @@
 """Path spelling rules shared by the file tools and the git tool."""
 
+import os
 import re
 
 _SEPARATORS = re.compile(r"[\\/]")
+
+
+def fold_path(path: str) -> str:
+    """Fold a path for comparison the way the local filesystem would.
+
+    Windows filesystems are case-insensitive, so two spellings that differ only
+    in case name the same file there; elsewhere they are distinct files.
+
+    Args:
+        path: A path or a single path component.
+
+    Returns:
+        The path casefolded on Windows, unchanged elsewhere.
+    """
+    if os.name == "nt":
+        return path.casefold()
+    return path
 
 
 def _canonical_component(name: str) -> str:

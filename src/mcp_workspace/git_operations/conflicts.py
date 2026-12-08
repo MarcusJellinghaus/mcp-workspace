@@ -47,7 +47,7 @@ def list_unmerged_paths(project_dir: Path) -> list[str]:
     return list(dict.fromkeys(entry.path for entry in parse_ls_files_u_z(stdout)))
 
 
-def _is_binary(data: bytes) -> bool:
+def is_binary(data: bytes) -> bool:
     """Return True if ``data`` looks binary (NUL byte near the start)."""
     return b"\0" in data[:_BINARY_SNIFF_BYTES]
 
@@ -120,7 +120,7 @@ def get_conflict_blob_info(project_dir: Path) -> ConflictBlobInfoResult:
                         blob_err,
                     )
                 stages.setdefault(entry.path, []).append(entry.stage)
-                binary[entry.path] = binary.get(entry.path, False) or _is_binary(data)
+                binary[entry.path] = binary.get(entry.path, False) or is_binary(data)
     except (InvalidGitRepositoryError, NoSuchPathError):
         logger.debug("Not a git repository: %s", project_dir)
         return _blob_info_failure(f"Not a git repository: {project_dir}")
@@ -225,7 +225,7 @@ def read_conflict_stage(
             returncode,
             stderr,
         )
-    if _is_binary(data):
+    if is_binary(data):
         return _stage_result(True, None, returncode, stderr, is_binary=True)
     return _stage_result(
         True, None, returncode, stderr, content=data.decode("utf-8", "replace")

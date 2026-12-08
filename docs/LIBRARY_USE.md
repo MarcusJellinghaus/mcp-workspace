@@ -35,7 +35,7 @@ tools["read_file"].fn("README.md")
 - `group`: one of the groups below
 - `read_only`: `True` for tools that only read. Exception: `github_issue_view` with `body_file` writes one project file (`save_file` path rules).
 
-Library consumers have no client allowlist, so filter on `spec.read_only` to exclude the git-write and GitHub-write tools.
+Library consumers have no client allowlist, so filter on `spec.read_only` to exclude the git-write and GitHub-write tools and `copy_reference_files`, which writes and stages workspace files.
 
 ## Groups
 
@@ -51,8 +51,9 @@ Library consumers have no client allowlist, so filter on `spec.read_only` to exc
 | `workspace.github` | `github_issue_create`, `github_issue_edit`, `github_issue_set_status`, `github_subissue_add`, `github_subissue_remove`, `github_issue_blocked_by_add`, `github_issue_blocked_by_remove`, `github_issue_comment`, `github_review_comment_reply`, `github_review_thread_resolve`, `github_pr_create` | no |
 | `workspace.checks` | `check_file_size`, `check_branch_status`, `get_base_branch` | yes |
 | `workspace.reference` | `get_reference_projects`, `read_reference_file`, `list_reference_directory`, `search_reference_files` | yes |
+| `workspace.reference` | `copy_reference_files` | no |
 
 ## TLS and global state
 
-- `tool_specs` has no global side effects. The `mcp-workspace` entry point activates the OS trust store (`truststore`) and labels [GitHub traffic log](../README.md#github-traffic-log) lines with its command name. The traffic log itself follows `config.toml` for library callers too, with an empty command field. Library callers that enable `workspace.github`, `workspace.checks` or `workspace.git` must set up TLS and network access themselves; `workspace.git` pushes, runs `ls-remote`, fetches `origin` for `git_branch(update=True)`, and `git_branch_delete` calls the GitHub API; `git` with `reference_name` fetches that reference project's `origin`. `workspace.reference` clones missing reference projects and, by default, runs `git fetch origin` over the network before reading (`reference_fetch_interval_minutes=0` turns the fetch off). `workspace.read` and `workspace.write` need no network.
+- `tool_specs` has no global side effects. The `mcp-workspace` entry point activates the OS trust store (`truststore`) and labels [GitHub traffic log](../README.md#github-traffic-log) lines with its command name. The traffic log itself follows `config.toml` for library callers too, with an empty command field. Library callers that enable `workspace.github`, `workspace.checks` or `workspace.git` must set up TLS and network access themselves; `workspace.git` pushes, runs `ls-remote`, fetches `origin` for `git_branch(update=True)`, and `git_branch_delete` calls the GitHub API; `git` with `reference_name` fetches that reference project's `origin`. `workspace.reference` clones missing reference projects and, by default, runs `git fetch origin` over the network before reading (`reference_fetch_interval_minutes=0` turns the fetch off); `copy_reference_files` also fetches once, ahead of the interval, when its `ref` is not found (never when the fetch is off). `copy_reference_files` writes workspace files and takes the same file locks and `git_write_lock` as the write and git write tools. `workspace.read` and `workspace.write` need no network.
 - Settings, file locks and the `git_write_lock` belong to one `tool_specs(...)` call; two calls never share them. `git_write_lock` serialises the git write tools, so a `git_commit` and a `git_push` issued together run in order. Reference-project clone locks, the clone-failure cache and the fetch throttle (fetch locks and last-fetch records) also belong to one `tool_specs(...)` call, keyed by reference name; there are no module globals to reset.

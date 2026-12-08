@@ -55,6 +55,7 @@ read-only   /.mcp.json
 - `get_reference_projects`: Discover available reference projects
 - `list_reference_directory`: List files in reference projects, as of their `origin/<default>` branch (auto-fetched)
 - `read_reference_file`: Read a reference-project file at `origin/<default>`, or a line slice via start_line/end_line. Full reads are cut at the same limit as `read_file`, with the same continuation note; explicit ranges are returned in full.
+- `copy_reference_files`: Copy reference-project files into the workspace as `git checkout` would write them, with the executable bit applied and staged; `dry_run` reports a diff instead of writing
 - Cross-repo GitHub access: the GitHub issue, pull request, search and label read tools and `check_branch_status` (with `issue`) accept `reference_name`; issues can also be created, edited, commented on and have their workflow status changed
 - `Structured Logging`: Comprehensive logging system with both human-readable and JSON formats
 
@@ -241,10 +242,11 @@ Reference projects allow you to provide AI assistants with read-only *file* acce
 
 ### Features
 
-- **Read-only file access**: Reference project *files* can only be browsed and read from, never modified. Their GitHub issues are a separate matter — see [Cross-Repo GitHub Access](#cross-repo-github-access)
+- **Read-only file access**: Reference project *files* can only be browsed and read from, never modified. `copy_reference_files` writes copies into the workspace, never into the reference project. Their GitHub issues are a separate matter — see [Cross-Repo GitHub Access](#cross-repo-github-access)
 - **Multiple projects**: Configure multiple reference projects simultaneously
 - **Auto-discovery**: LLM can discover available reference projects
-- **Upstream content**: A git reference project is read at its `origin/<default>` branch, auto-fetched, whatever state its local working tree is in — see [Reading at origin/\<default\>](docs/reference-projects.md#reading-at-origindefault)
+- **Upstream content**: A git reference project is read at its `origin/<default>` branch, auto-fetched, whatever state its local working tree is in — see [Reading at origin/\<default\>](docs/reference-projects.md#reading-at-origindefault). `copy_reference_files` takes a `ref` to read any branch, tag or commit in the reference clone instead
+- **Copying files**: `copy_reference_files` writes reference files into the workspace as a checkout would — see [Copying files into the workspace](docs/reference-projects.md#copying-files-into-the-workspace)
 - **Security**: Paths are confined to the reference project; `.git` and `..` are refused. At the ref only tracked content exists; the local gitignore rules and `.mcp-file-access` apply only when the local folder is read
 - **Flexible paths**: Supports both relative and absolute paths
 
@@ -356,6 +358,7 @@ The server exposes the following MCP tools:
 | `get_reference_projects` | Lists available reference projects | "What reference projects are available?" |
 | `list_reference_directory` | Lists files in a reference project at `origin/<default>` | "List files in the docs reference project" |
 | `read_reference_file` | Reads files from reference projects at `origin/<default>` | "Show me the README from the examples project" |
+| `copy_reference_files` | Copies reference-project files into the workspace as `git checkout` would write them, applies and stages the executable bit; `dry_run` shows a diff, `ref` reads another commit — see [Copy Reference Files](#copy-reference-files) (modifies workspace files and the index) | "Copy the CI workflow from the template project" |
 | `github_issue_view` | Shows a GitHub issue with its comments, its PRs and how it was closed, and `Blocked by:` / `Blocking:` lines for native dependency links; `body_file` saves the raw body for read-modify-write | "Show me issue 12 in the mcp-config project" |
 | `github_issue_list` | Lists GitHub issues with optional filters; `blocked` filters on native dependency links only, not the `blocked` label | "List the open issues assigned to me" |
 | `github_pr_view` | Shows a GitHub pull request with its reviews and comments | "Show me pull request 42" |
@@ -543,7 +546,7 @@ get_reference_projects()
 # Returns: {
 #   "count": 3,
 #   "projects": [{"name": "docs", "url": "https://github.com/org/docs"}, ...],
-#   "usage": "Pass a name as reference_name to the reference file tools, git(), the GitHub read tools and check_branch_status (with issue); issues can also be created, edited and commented on"
+#   "usage": "Pass a name as reference_name to the reference file tools, git(), the GitHub read tools and check_branch_status (with issue); copy_reference_files copies its files into the workspace; issues can also be created, edited and commented on"
 # }
 ```
 
@@ -617,6 +620,16 @@ read_reference_file("config", "settings/production.yml")
 - "Invalid path" - for security violations or path traversal attempts
 - "Permission denied" - for access issues
 
+#### Copy Reference Files
+Copies files from a reference project into the workspace with the bytes `git checkout` of the workspace would write. Modifies workspace files and, under `core.fileMode=false`, the index. Details: [Copying files into the workspace](docs/reference-projects.md#copying-files-into-the-workspace).
+
+**Parameters:**
+- `reference_name` (string): Name of the reference project
+- `files` (list): `{"source": ..., "destination": ...}` items — a path in the reference project and a workspace path
+- `dry_run` (boolean, optional): Write nothing; report each outcome and a diff for each differing file
+- `overwrite` (boolean, optional): Replace a destination whose content or mode differs
+- `ref` (string, optional): Branch, tag or commit SHA in the reference clone; defaults to `origin/<default>`
+
 #### Cross-Repo GitHub Access
 The GitHub tools that take an optional `reference_name` act on the workspace repository without it, and on the named reference project with it. Issues, pull requests, searches and labels can be read there; issues can also be created, edited, commented on and have their workflow status changed.
 
@@ -674,13 +687,13 @@ Runs a read-only git command on the workspace, or with `reference_name` on a ref
 ## Security Features
 
 - All paths are normalized and validated to ensure they remain within the project directory
-- Reference projects are read at `origin/<default>` with lexical path checks (tracked content only), or as a local folder with the same path validation and gitignore rules
+- Reference projects are read at `origin/<default>` (or, for `copy_reference_files`, at a given `ref` in the clone) with lexical path checks (tracked content only), or as a local folder with the same path validation and gitignore rules
 - Paths made read-only by `.mcp-file-access` refuse every write tool; see [Access rules](#access-rules-mcp-file-access)
 - Path traversal attacks are prevented for both main project and reference projects
 - The `git` tool checks flags, paths and remotes before running git; see [SECURITY.md](SECURITY.md#intended-restrictions)
 - Files are written atomically to prevent data corruption
 - Delete operations are restricted to the project directory for safety
-- Reference project *files* are strictly read-only to prevent accidental modifications
+- Reference project *files* are strictly read-only to prevent accidental modifications; `copy_reference_files` writes only workspace destinations, under the same access rules as `save_file`
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 

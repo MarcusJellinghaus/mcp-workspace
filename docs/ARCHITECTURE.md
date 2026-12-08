@@ -215,7 +215,8 @@ toolset/_context.check_readable / check_writable    enforcement
 
 `read_reference_file`, `list_reference_directory` and `search_reference_files`
 read a reference project's `origin/<default>` from git objects, not its working
-tree. Every call goes through `toolset/reference._reference_call`:
+tree; `copy_reference_files` reads the same way, at `origin/<default>` or a
+given `ref`. Every read-tool call goes through `toolset/reference._reference_call`:
 
 ```
 toolset/reference._reference_call
@@ -254,6 +255,55 @@ toolset/reference._reference_call
   keeping server startup free of GitPython.
 - `git(..., reference_name=...)` (`toolset/git.py`) uses the same
   `fetch_if_stale` before running its command.
+- `copy_reference_files` reads through the same `fetch_if_stale` and
+  `open_ref_snapshot`, and is the one reference tool that writes, to the
+  workspace (see [Reference Copies](#9-reference-copies)).
+
+### 9. Reference Copies
+
+`copy_reference_files` (`toolset/reference_copy.py`, group
+`workspace.reference`, `read_only=False`) writes reference files into the
+workspace with the bytes `git checkout` would write. It runs in two phases:
+
+```
+toolset/reference_copy.copy_reference_files
+  validate files, plan destinations (no git, no locks):
+    normalize_path, check_readable / check_writable, duplicates (fold_path),
+    inside-a-reference refusal, order (.gitattributes first)
+  phase 1  asyncio.to_thread(read_sources)              no locks
+           toolset/_reference_copy_source.py
+             fetch_if_stale → open_ref_snapshot(ref) → RefSnapshot.read_entry
+             unresolved ref → fetch_if_stale(force=True) → one retry
+             local folder → raw bytes under the reference's access layer
+  phase 2  real run: file locks (deduped, sorted), then git_write_lock
+           dry run: no locks
+           asyncio.to_thread(apply_items)
+           toolset/_reference_copy_run.py
+             git_operations/checkout_render.open_checkout → CheckoutRepo | None (non-git)
+             per item: render → compare → decide() → write / chmod / stage
+             one confirming index read for staged items
+           toolset/_reference_copy_diff.py    dry-run diffs, capped across items
+```
+
+- Phase 1 reads every source at one commit before any lock is taken, so a
+  slow fetch never blocks the workspace write tools.
+- `git_operations/checkout_render.py` owns the workspace-side git calls:
+  `core.fileMode`, the object format, one full index read (`ls-files -s -z`,
+  keyed by `fold_path`), the `filter` attribute, rendering
+  (`cat-file --filters --path=<dest>`, reading the reference's objects through
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`), hashing (`hash-object --path`) and
+  staging (`git add --chmod`). Git failures leave it as `ValueError`.
+- `decide()` and `destination_mode()` are pure: the outcome for one item is
+  table-tested without git or disk. Git and disk I/O stay in `apply_items`.
+- `file_tools/byte_writer.py` writes bytes atomically and sets the executable
+  bit; it does not import GitPython.
+- `utils/git_paths.fold_path` is the one path-folding rule (case-folded on
+  Windows); `file_tools/path_utils._folded` calls it, so the access layer and
+  the copy key paths the same way.
+- Layering is unchanged: the toolset modules import `git_operations` only
+  inside functions, and `is_binary` (`git_operations/conflicts.py`) is
+  imported inside the diff function, so `tool_specs(...)` still loads no
+  GitPython.
 
 ## Architecture Enforcement Tools
 

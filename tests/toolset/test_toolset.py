@@ -33,6 +33,7 @@ EXPECTED: dict[str, tuple[str, bool]] = {
     "read_reference_file": ("workspace.reference", True),
     "list_reference_directory": ("workspace.reference", True),
     "search_reference_files": ("workspace.reference", True),
+    "copy_reference_files": ("workspace.reference", False),
     "git": ("workspace.git", True),
     "git_branch": ("workspace.git", False),
     "git_branch_delete": ("workspace.git", False),
@@ -73,6 +74,7 @@ ASYNC_TOOLS = {
     "read_reference_file",
     "list_reference_directory",
     "search_reference_files",
+    "copy_reference_files",
 }
 
 OUTSIDE_TEXT = "OUTSIDE=1\n"

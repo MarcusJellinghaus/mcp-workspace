@@ -23,6 +23,7 @@ from mcp_workspace.toolset import (
     move,
     read,
     reference,
+    reference_copy,
     write,
 )
 from mcp_workspace.toolset._context import WorkspaceContext
@@ -36,6 +37,7 @@ _GROUPS: tuple[Callable[[ToolSink, WorkspaceContext], None], ...] = (
     delete.register,
     move.register,
     reference.register,
+    reference_copy.register,
     git.register,
     git_write.register,
     github_read.register,

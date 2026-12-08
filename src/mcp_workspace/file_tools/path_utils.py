@@ -6,7 +6,7 @@ from pathlib import Path, PureWindowsPath
 
 from mcp_coder_utils.fs import check_path_within
 
-from mcp_workspace.utils.git_paths import is_path_in_git_dir
+from mcp_workspace.utils.git_paths import fold_path, is_path_in_git_dir
 
 logger = logging.getLogger(__name__)
 
@@ -179,9 +179,7 @@ def _folded(segments: list[str]) -> list[str]:
     Returns:
         The segments casefolded on Windows, unchanged elsewhere.
     """
-    if os.name == "nt":
-        return [x.casefold() for x in segments]
-    return segments
+    return [fold_path(x) for x in segments]
 
 
 def ref_relative_path(path: str, root: Path) -> str:

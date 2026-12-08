@@ -73,7 +73,7 @@ def edit_file(
             modified_content,
             newline=target_newline(raw, rel_path, project_dir),
         )
-        return _create_diff(original_content, modified_content, file_path)
+        return create_diff(original_content, modified_content, file_path)
 
     # Check if old_string exists in content
     if old_string in original_content:
@@ -101,7 +101,7 @@ def edit_file(
             modified_content,
             newline=target_newline(raw, rel_path, project_dir),
         )
-        return _create_diff(original_content, modified_content, file_path)
+        return create_diff(original_content, modified_content, file_path)
 
     # old_string not found — check contextual already-applied
     if _is_edit_already_applied(original_content, old_string, new_string):
@@ -150,7 +150,7 @@ def _truncate(text: str, max_len: int = 50) -> str:
     return text[: max_len - 3] + "..."
 
 
-def _create_diff(original: str, modified: str, filename: str) -> str:
+def create_diff(original: str, modified: str, filename: str) -> str:
     """Create unified diff between original and modified content.
 
     Returns:

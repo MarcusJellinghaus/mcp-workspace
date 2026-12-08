@@ -17,6 +17,7 @@ DICT_RETURNING_TOOLS = [
     "search_files",
     "search_reference_files",
     "get_reference_projects",
+    "copy_reference_files",
 ]
 
 

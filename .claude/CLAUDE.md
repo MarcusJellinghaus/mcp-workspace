@@ -1,6 +1,6 @@
 ## About this repo
 
-`mcp-workspace` is an MCP server providing workspace file operations (read, write, edit, list, search) and read-only file access to reference projects (whose GitHub issues are writable — see below). Source code is in `src/mcp_workspace/`, tests in `tests/`. Python 3.11+ required.
+`mcp-workspace` is an MCP server providing workspace file operations (read, write, edit, list, search) and read-only file access to reference projects (whose GitHub issues are writable — see below), plus `copy_reference_files` to copy reference files into the workspace. Source code is in `src/mcp_workspace/`, tests in `tests/`. Python 3.11+ required.
 
 ## MCP Tools — mandatory
 
@@ -34,6 +34,7 @@ If you can't name the gap, use the MCP tool. Exempt: the approved commands under
 | Read reference project | `mcp__mcp-workspace__read_reference_file` |
 | List reference dir | `mcp__mcp-workspace__list_reference_directory` |
 | Get reference projects | `mcp__mcp-workspace__get_reference_projects` |
+| Copy files from a reference project | `mcp__mcp-workspace__copy_reference_files` |
 | Run pytest | `mcp__mcp-tools-py__run_pytest_check` |
 | Run pylint | `mcp__mcp-tools-py__run_pylint_check` |
 | Run mypy | `mcp__mcp-tools-py__run_mypy_check` |

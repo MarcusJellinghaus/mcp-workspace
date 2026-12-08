@@ -1,4 +1,9 @@
-"""Tool group workspace.reference: read-only access to reference projects."""
+"""Tool group workspace.reference: read access to reference projects.
+
+Every tool here only reads. The group's one writing tool,
+copy_reference_files (in reference_copy.py), writes reference files into the
+workspace, never into a reference project.
+"""
 
 import asyncio
 import logging
@@ -73,7 +78,7 @@ async def reference_project_path(ctx: WorkspaceContext, name: str) -> Path:
     return project.path
 
 
-def _notes(
+def reference_notes(
     ctx: WorkspaceContext, name: str, where: str | None, no_default: bool
 ) -> list[str]:
     """Return the notes for one reference read, fetch-failure first.
@@ -128,15 +133,15 @@ def _run_reference_read(
     try:
         with open_ref_snapshot(path, name) as snap:
             if isinstance(snap, RefSnapshot):
-                notes = _notes(ctx, name, snap.where, no_default=False)
+                notes = reference_notes(ctx, name, snap.where, no_default=False)
                 result = at_ref(snap)
             else:
-                notes = _notes(
+                notes = reference_notes(
                     ctx, name, None, no_default=snap is RefFallback.NO_DEFAULT
                 )
                 result = local(path)
     except Exception as exc:  # pylint: disable=broad-exception-caught  # re-raised with the notes
-        notes = notes or _notes(ctx, name, None, no_default=False)
+        notes = notes or reference_notes(ctx, name, None, no_default=False)
         if not notes:
             raise
         error = with_notes(exc, notes)
@@ -246,6 +251,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 "usage": (
                     "Pass a name as reference_name to the reference file tools, git(), "
                     "the GitHub read tools and check_branch_status (with issue); "
+                    "copy_reference_files copies its files into the workspace; "
                     "issues can also be created, edited and commented on"
                 ),
             }

@@ -1,0 +1,57 @@
+{
+  "$defs": {
+    "CopyItem": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "destination"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "dry_run": {
+      "default": false,
+      "type": "boolean"
+    },
+    "files": {
+      "items": {
+        "$ref": "#/$defs/CopyItem"
+      },
+      "type": "array"
+    },
+    "overwrite": {
+      "default": false,
+      "type": "boolean"
+    },
+    "ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "reference_name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "reference_name",
+    "files"
+  ],
+  "type": "object"
+}
