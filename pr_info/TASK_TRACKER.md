@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: reflog via `log -g` / `--walk-reflogs`, with credential scrub — [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: tests (`test_arg_validation.py`, `test_arg_validation_clusters.py`, extend `test_read_describe_reflog.py`) + `-g`/`--walk-reflogs` in `LOG_ALLOWED_FLAGS`, scrub in `git_log`, docstrings, tool description
-- [ ] Quality checks: format, pylint, pytest, mypy, ruff, tach, lint-imports, `check_file_size(max_lines=750)` — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests (`test_arg_validation.py`, `test_arg_validation_clusters.py`, extend `test_read_describe_reflog.py`) + `-g`/`--walk-reflogs` in `LOG_ALLOWED_FLAGS`, scrub in `git_log`, docstrings, tool description
+- [x] Quality checks: format, pylint, pytest, mypy, ruff, tach, lint-imports, `check_file_size(max_lines=750)` — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: Documentation — [step_3.md](./steps/step_3.md)
 

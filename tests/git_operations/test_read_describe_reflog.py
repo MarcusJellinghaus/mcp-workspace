@@ -47,3 +47,42 @@ def test_describe_without_tags_raises(
 
     with pytest.raises(GitCommandError):
         git("describe", project_dir, args=["HEAD"])
+
+
+@pytest.mark.parametrize("flag", ["-g", "--walk-reflogs"])
+def test_log_walks_reflog(git_repo_with_commit: tuple[Repo, Path], flag: str) -> None:
+    """log -g / --walk-reflogs lists HEAD reflog entries."""
+    repo, project_dir = git_repo_with_commit
+    commit_files(repo, {"a.txt": "a"}, "second")
+    commit_files(repo, {"b.txt": "b"}, "third")
+
+    out = git("log", project_dir, args=[flag, "--oneline", "-n", "8"])
+
+    assert "HEAD@{0}" in out
+    assert "HEAD@{1}" in out
+
+
+def test_log_walks_remote_tracking_reflog(
+    git_repo_with_remote: tuple[Repo, Path, Path],
+) -> None:
+    """log -g on a remote-tracking ref lists that ref's reflog."""
+    repo, project_dir, _ = git_repo_with_remote
+    repo.git.push("origin", "main")
+
+    out = git("log", project_dir, args=["-g", "--oneline", "origin/main"])
+
+    assert "@{0}" in out
+
+
+def test_log_g_scrubs_url_credentials(
+    git_repo_with_commit: tuple[Repo, Path],
+) -> None:
+    """Reflog subjects keep URLs as typed, so log -g removes their credentials."""
+    repo, project_dir = git_repo_with_commit
+    commit_files(repo, {"a.txt": "a"}, "pull https://user:token@host/r")
+    assert "user:token@" in repo.git.log("-g", "--format=%gs")
+
+    out = git("log", project_dir, args=["-g", "--format=%gs"])
+
+    assert "token" not in out
+    assert "https://host/r" in out

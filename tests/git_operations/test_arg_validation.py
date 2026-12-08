@@ -28,6 +28,10 @@ class TestValidateArgsLogAllowed:
     def test_multiple_flags(self) -> None:
         validate_args("log", ["--oneline", "--graph", "--all", "-n10"])
 
+    @pytest.mark.parametrize("flag", ["-g", "--walk-reflogs"])
+    def test_reflog_walk(self, flag: str) -> None:
+        validate_args("log", [flag, "--oneline", "-n", "8"])
+
 
 class TestValidateArgsLogPickaxe:
     """Pickaxe flags take an attached value; the separate form is refused."""

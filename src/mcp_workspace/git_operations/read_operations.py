@@ -147,6 +147,9 @@ def git_log(
     if not output:
         return "No commits found."
 
+    if "-g" in safe_args or "--walk-reflogs" in safe_args:
+        output = scrub_credentials(output)
+
     if search:
         output = filter_log_output(output, search)
 
@@ -591,8 +594,8 @@ def git(
         max_lines: Maximum output lines.  Per-command default when *None*.
         compact: If True, apply compact diff rendering where supported.
 
-    Credentials embedded in URLs are removed from ``fetch`` and
-    ``ls_remote`` output and from git error messages.
+    Credentials embedded in URLs are removed from ``fetch``, ``ls_remote``
+    and ``log -g`` output and from git error messages.
 
     Returns:
         Command output with optional warning prefix.
@@ -722,7 +725,7 @@ def git(
         )
 
     # Remote URLs (ls_remote --get-url, fetch errors) can carry a token.
-    # Other commands' output is file content and history, left unchanged.
+    # ``log -g`` is scrubbed in git_log; other output is left unchanged.
     scrubbed_error: str | None = None
     try:
         output: str = handler()  # type: ignore[operator]

@@ -36,7 +36,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 description=(
                     "Git subcommand (log, diff, status, merge_base, fetch, "
                     "show, branch, rev_parse, describe, ls_tree, ls_files, "
-                    "ls_remote, check_ignore)."
+                    "ls_remote, check_ignore; reflog: use log -g)."
                 )
             ),
         ],

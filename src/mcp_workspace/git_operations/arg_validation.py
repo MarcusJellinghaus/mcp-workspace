@@ -53,6 +53,8 @@ LOG_ALLOWED_FLAGS: frozenset[str] = frozenset(
         "-U",
         "--no-ext-diff",
         "--no-textconv",
+        "-g",
+        "--walk-reflogs",
         "-S",
         "-G",
         "--pickaxe-regex",
