@@ -26,8 +26,14 @@ Change the command list to `(log, diff, status, merge_base, show, branch, fetch,
 
 Append two steps. Section 2 is local and has no network, so these are the After-merge calls without `reference_name`:
 
-9. `` `git(command="describe", args=["--tags", "--long", "HEAD"])` — expect `<tag>-<n>-g<sha>` ``
+9. `` `git(command="describe", args=["--tags", "--long", "--always", "HEAD"])` — expect `<tag>-<n>-g<sha>`, or a short SHA if no tag is reachable ``
 10. `` `git(command="log", args=["-g", "--oneline", "-n", "8"])` — expect up to 8 lines with `HEAD@{n}` selectors ``
+
+### `tests/LLM_Test.md`, Test 1.13
+
+This test has network access. Append one step that checks the acceptance criterion "Both commands work with `reference_name`":
+
+6. `` Both commands work with `reference_name` (skip if `get_reference_projects()` lists no `mcp-workspace`): `git(command="describe", args=["--tags", "--long", "--always", "HEAD"], reference_name="mcp-workspace")` — expect `<tag>-<n>-g<sha>` or a short SHA; then `git(command="log", args=["-g", "--oneline", "-n", "8"], reference_name="mcp-workspace")` — expect up to 8 lines with `HEAD@{n}` selectors from the reference clone's own reflog ``
 
 ### `docs/release-notes.md`
 
