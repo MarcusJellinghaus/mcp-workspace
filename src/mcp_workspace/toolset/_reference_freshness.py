@@ -45,7 +45,9 @@ def mark_fetched(ctx: WorkspaceContext, name: str) -> None:
     ctx.reference_state.fetch_records[name] = FetchRecord(time.monotonic(), None)
 
 
-def fetch_if_stale(ctx: WorkspaceContext, name: str, path: Path) -> None:
+def fetch_if_stale(
+    ctx: WorkspaceContext, name: str, path: Path, force: bool = False
+) -> None:
     """Fetch ``origin`` of a reference project if the last fetch is too old.
 
     The per-project lock is held for the fetch and its retry; readers queued
@@ -58,12 +60,16 @@ def fetch_if_stale(ctx: WorkspaceContext, name: str, path: Path) -> None:
         ctx: Context holding the interval, fetch locks and fetch records.
         name: Reference project name.
         path: Local folder of the reference project.
+        force: Skip the staleness throttle and fetch now. Still never
+            fetches when auto-fetch is off (interval 0).
     """
-    if ctx.reference_fetch_interval_minutes == 0 or not _is_stale(ctx, name):
+    if ctx.reference_fetch_interval_minutes == 0:
+        return
+    if not force and not _is_stale(ctx, name):
         return
     state = ctx.reference_state
     with state.fetch_locks.setdefault(name, threading.Lock()):
-        if not _is_stale(ctx, name):
+        if not force and not _is_stale(ctx, name):
             return
         # Lazy import: keeps GitPython off the server startup import path
         from mcp_workspace.git_operations.origin_fetch import fetch_origin

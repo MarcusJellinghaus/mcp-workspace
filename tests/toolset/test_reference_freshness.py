@@ -138,6 +138,29 @@ class TestFetchIfStale:
         assert fetch_failure_note(ctx, NAME, None) is None
         assert ctx.reference_state.fetch_records[NAME] == FetchRecord(clock.now, None)
 
+    def test_force_fetches_despite_fresh_record(
+        self, tmp_path: Path, clock: _Clock
+    ) -> None:
+        ctx = _ctx(tmp_path)
+        path = tmp_path / NAME
+        with patch(_FETCH_TARGET, return_value=FetchOutcome(True, None)) as fetch:
+            fetch_if_stale(ctx, NAME, path)
+            assert fetch.call_count == 1
+
+            clock.now += 1
+            fetch_if_stale(ctx, NAME, path, force=True)
+            assert fetch.call_count == 2
+        assert ctx.reference_state.fetch_records[NAME] == FetchRecord(clock.now, None)
+
+    def test_force_with_interval_zero_never_fetches(
+        self, tmp_path: Path, clock: _Clock
+    ) -> None:
+        ctx = _ctx(tmp_path, interval=0)
+        with patch(_FETCH_TARGET) as fetch:
+            fetch_if_stale(ctx, NAME, tmp_path / NAME, force=True)
+        fetch.assert_not_called()
+        assert NAME not in ctx.reference_state.fetch_records
+
     def test_queued_readers_fetch_once(self, tmp_path: Path) -> None:
         ctx = _ctx(tmp_path)
         calls: list[Path] = []
