@@ -68,9 +68,9 @@ See [step_6.md](./steps/step_6.md)
 ### Step 7: Diff report (`create_diff` / `is_binary` made public)
 See [step_7.md](./steps/step_7.md)
 
-- [ ] Implementation: tests + renames, `_reference_copy_diff.py` (`line_ending_label`, `describe_difference`, `cap_diffs`)
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + renames, `_reference_copy_diff.py` (`line_ending_label`, `describe_difference`, `cap_diffs`)
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 8: Phase 1: `read_sources`
 See [step_8.md](./steps/step_8.md)

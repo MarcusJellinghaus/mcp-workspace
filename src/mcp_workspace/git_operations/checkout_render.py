@@ -258,7 +258,7 @@ def open_checkout(
     Raises:
         ValueError: For an invalid ``core.fileMode`` or a failing
             ``git config`` / ``rev-parse``.
-    """
+    """  # noqa: DOC502  # ValueError propagates from _read_file_mode / read_object_format
     repo = open_repo_if_any(project_dir)
     if repo is None:
         yield None
