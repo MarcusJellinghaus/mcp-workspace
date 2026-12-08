@@ -41,7 +41,7 @@ Modified:
 - `README.md`: the `#### Git` Features bullets.
 - `SECURITY.md`: the `git` tool block and the credentials paragraph.
 - `.claude/CLAUDE.md`: the git command list.
-- `tests/LLM_Test.md`: Test 2.1 smoke steps.
+- `tests/LLM_Test.md`: Test 2.1 smoke steps, and a new step 6 in Test 1.13 that checks both commands with `reference_name`.
 - `docs/release-notes.md`.
 
 ## Steps
