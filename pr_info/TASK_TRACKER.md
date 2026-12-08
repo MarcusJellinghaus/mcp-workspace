@@ -75,9 +75,9 @@ See [step_7.md](./steps/step_7.md)
 ### Step 8: Phase 1: `read_sources`
 See [step_8.md](./steps/step_8.md)
 
-- [ ] Implementation: tests + `_notes` → `reference_notes`, `_reference_copy_source.py` (`SourceItem`, `SourceBatch`, `read_sources`)
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + `_notes` → `reference_notes`, `_reference_copy_source.py` (`SourceItem`, `SourceBatch`, `read_sources`)
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 9: Pure decision: `destination_mode`, `decide`
 See [step_9.md](./steps/step_9.md)
