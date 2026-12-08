@@ -89,9 +89,9 @@ See [step_9.md](./steps/step_9.md)
 ### Step 10: Phase 2, evaluation and dry run: `apply_items(dry_run=True)`
 See [step_10.md](./steps/step_10.md)
 
-- [ ] Implementation: tests + `DestPlan`, `_evaluate`, `apply_items` (dry run only)
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + `DestPlan`, `_evaluate`, `apply_items` (dry run only)
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 11: Phase 2, real run: write, chmod, stage, confirm
 See [step_11.md](./steps/step_11.md)
