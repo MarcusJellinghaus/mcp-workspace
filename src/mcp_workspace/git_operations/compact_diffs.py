@@ -5,7 +5,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .diffs import get_branch_diff
+from .core import safe_repo_context
+from .diffs import _branch_diff
 
 logger = logging.getLogger(__name__)
 
@@ -567,7 +568,9 @@ def get_compact_diff(
     base_branch: str,
     exclude_paths: list[str] | None = None,
 ) -> str:
-    """Obtain a compact diff by running get_branch_diff() twice and rendering.
+    """Obtain a compact diff: a plain and an ANSI branch diff, then render.
+
+    Both diffs run on one open repository.
 
     Args:
         project_dir: Path to the project directory containing git repository
@@ -576,7 +579,7 @@ def get_compact_diff(
 
     Returns:
         Compact diff string with moved blocks suppressed, or empty string
-        if there are no changes.
+        if there are no changes or on any error.
     """
     logger.debug(
         "Getting compact diff for %s (base: %s, excludes: %s)",
@@ -585,20 +588,15 @@ def get_compact_diff(
         exclude_paths,
     )
 
-    plain_diff = get_branch_diff(
-        project_dir=project_dir,
-        base_branch=base_branch,
-        exclude_paths=exclude_paths,
-        ansi=False,
-    )
-    if not plain_diff:
+    try:
+        with safe_repo_context(project_dir) as repo:
+            plain_diff = _branch_diff(repo, base_branch, exclude_paths, False)
+            if not plain_diff:
+                return ""
+            ansi_diff = _branch_diff(repo, base_branch, exclude_paths, True)
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logger.error("Could not get branch diff for %s: %s", project_dir, e)
         return ""
 
-    ansi_diff = get_branch_diff(
-        project_dir=project_dir,
-        base_branch=base_branch,
-        exclude_paths=exclude_paths,
-        ansi=True,
-    )
-
+    # Rendering is pure Python: done after the repository is closed
     return render_compact_diff(plain_diff, ansi_diff)

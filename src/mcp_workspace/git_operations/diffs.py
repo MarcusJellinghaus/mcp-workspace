@@ -3,10 +3,9 @@
 from pathlib import Path
 
 from git import Repo
-from git.exc import GitCommandError, InvalidGitRepositoryError
+from git.exc import GitCommandError, InvalidGitRepositoryError, NoSuchPathError
 
-from .branch_queries import branch_exists, get_current_branch_name, remote_branch_exists
-from .core import PLACEHOLDER_HASH, logger, safe_repo_context
+from .core import PLACEHOLDER_HASH, has_origin, logger, safe_repo_context
 from .repository_status import is_git_repository
 
 
@@ -120,11 +119,6 @@ def get_branch_diff(
         exclude_paths,
     )
 
-    # Validate repository
-    if not is_git_repository(project_dir):
-        logger.error("Directory %s is not a git repository", project_dir)
-        return ""
-
     # Require explicit base branch - no auto-detection
     if base_branch is None:
         logger.error(
@@ -135,86 +129,132 @@ def get_branch_diff(
 
     try:
         with safe_repo_context(project_dir) as repo:
-            # Get current branch for validation
-            current_branch = get_current_branch_name(project_dir)
-            if current_branch is None:
-                logger.error("Could not determine current branch")
+            return _branch_diff(repo, base_branch, exclude_paths, ansi)
+    except (InvalidGitRepositoryError, NoSuchPathError):
+        logger.error("Directory %s is not a git repository", project_dir)
+        return ""
+    except Exception as e:  # pylint: disable=broad-exception-caught  # TODO: narrow to GitCommandError
+        logger.error("Unexpected error generating diff: %s", e)
+        return ""
+
+
+def _local_branch_exists(repo: Repo, name: str) -> bool:
+    """Check whether a local branch ``name`` exists.
+
+    Returns:
+        True if it exists. False on any error, so the caller falls back to
+        ``origin/<name>``.
+    """
+    if not name or not name.strip():
+        return False
+    try:
+        return name in [branch.name for branch in repo.branches]
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logger.debug("Error checking local branch '%s': %s", name, e)
+        return False
+
+
+def _branch_diff(
+    repo: Repo, base_branch: str, exclude_paths: list[str] | None, ansi: bool
+) -> str:
+    """Diff HEAD against base_branch on an open repo; "" on any failure.
+
+    Args:
+        repo: Open repository
+        base_branch: Local branch to compare against; ``origin/<base_branch>``
+            is used when no local branch of that name exists
+        exclude_paths: Paths to exclude from the diff
+        ansi: Prepend --color=always and --color-moved=dimmed-zebra
+
+    Returns:
+        The ``base...HEAD`` diff, or "" on a detached HEAD, when HEAD is the
+        base branch, when the base branch is missing, or on a git error.
+    """
+    try:
+        try:
+            current_branch = repo.active_branch.name
+        except TypeError:
+            logger.error("Could not determine current branch (detached HEAD)")
+            return ""
+
+        # Check if current branch is the base branch
+        if current_branch == base_branch:
+            logger.debug("Current branch is the base branch, no diff to show")
+            return ""
+
+        # Verify base branch exists (local or remote)
+        if not _local_branch_exists(repo, base_branch):
+            remote_ref = f"origin/{base_branch}"
+            if (
+                base_branch.strip()
+                and has_origin(repo)
+                and remote_ref in [ref.name for ref in repo.remotes.origin.refs]
+            ):
+                logger.debug(
+                    "Local branch '%s' not found, using remote ref '%s'",
+                    base_branch,
+                    remote_ref,
+                )
+                base_branch = remote_ref
+            else:
+                logger.error(
+                    "Base branch '%s' does not exist locally or on remote",
+                    base_branch,
+                )
                 return ""
 
-            # Check if current branch is the base branch
-            if current_branch == base_branch:
-                logger.debug("Current branch is the base branch, no diff to show")
-                return ""
+        # Build git diff command
+        if exclude_paths:
+            # When using exclusions, we need to construct the command differently
+            # git diff base...HEAD -- . ':!excluded_path'
+            diff_args = [
+                "-M",
+                "-C90%",
+                f"{base_branch}...HEAD",
+                "--unified=5",
+                "--no-prefix",
+                "--",
+                ".",
+            ]
+            for path in exclude_paths:
+                # Use pathspec magic to exclude paths
+                diff_args.append(f":!{path}")
+        else:
+            # Simple diff without exclusions
+            diff_args = [
+                "-M",
+                "-C90%",
+                f"{base_branch}...HEAD",
+                "--unified=5",
+                "--no-prefix",
+            ]
 
-            # Verify base branch exists (local or remote)
-            if not branch_exists(project_dir, base_branch):
-                # Try remote ref as fallback
-                if remote_branch_exists(project_dir, base_branch):
-                    logger.debug(
-                        "Local branch '%s' not found, using remote ref 'origin/%s'",
-                        base_branch,
-                        base_branch,
-                    )
-                    base_branch = f"origin/{base_branch}"
-                else:
-                    logger.error(
-                        "Base branch '%s' does not exist locally or on remote",
-                        base_branch,
-                    )
-                    return ""
+        # Prepend ANSI colour flags when requested
+        if ansi:
+            diff_args = [
+                "--color=always",
+                "--color-moved=dimmed-zebra",
+            ] + diff_args
 
-            # Build git diff command
-            if exclude_paths:
-                # When using exclusions, we need to construct the command differently
-                # git diff base...HEAD -- . ':!excluded_path'
-                diff_args = [
-                    "-M",
-                    "-C90%",
-                    f"{base_branch}...HEAD",
-                    "--unified=5",
-                    "--no-prefix",
-                    "--",
-                    ".",
-                ]
-                for path in exclude_paths:
-                    # Use pathspec magic to exclude paths
-                    diff_args.append(f":!{path}")
-            else:
-                # Simple diff without exclusions
-                diff_args = [
-                    "-M",
-                    "-C90%",
-                    f"{base_branch}...HEAD",
-                    "--unified=5",
-                    "--no-prefix",
-                ]
+        # Execute git diff; on non-Windows set LC_ALL so git outputs UTF-8.
+        # Use custom_environment() to pass the variable only to the git
+        # subprocess, without touching the current process environment.
+        import os
 
-            # Prepend ANSI colour flags when requested
-            if ansi:
-                diff_args = [
-                    "--color=always",
-                    "--color-moved=dimmed-zebra",
-                ] + diff_args
-
-            # Execute git diff; on non-Windows set LC_ALL so git outputs UTF-8.
-            # Use custom_environment() to pass the variable only to the git
-            # subprocess, without touching the current process environment.
-            import os
-
-            if os.name != "nt":
-                with repo.git.custom_environment(LC_ALL="C.UTF-8"):
-                    diff_output = repo.git.diff(*diff_args)
-            else:
+        if os.name != "nt":
+            with repo.git.custom_environment(LC_ALL="C.UTF-8"):
                 diff_output = repo.git.diff(*diff_args)
+        else:
+            diff_output = repo.git.diff(*diff_args)
 
-            logger.debug(
-                "Generated diff between %s and %s (%d bytes)",
-                base_branch,
-                current_branch,
-                len(diff_output),
-            )
+        logger.debug(
+            "Generated diff between %s and %s (%d bytes)",
+            base_branch,
+            current_branch,
+            len(diff_output),
+        )
 
-            return str(diff_output)
+        return str(diff_output)
 
     except GitCommandError as e:
         logger.error("Git command error generating diff: %s", e)

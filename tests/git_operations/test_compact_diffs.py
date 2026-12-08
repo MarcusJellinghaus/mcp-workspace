@@ -1,5 +1,9 @@
 """Unit tests for compact_diffs.py — all synthetic string inputs, no git repos."""
 
+from pathlib import Path
+
+import pytest
+
 from mcp_workspace.git_operations.compact_diffs import (
     MIN_BLOCK_LINES,
     MIN_CONTENT_LENGTH,
@@ -11,6 +15,7 @@ from mcp_workspace.git_operations.compact_diffs import (
     extract_moved_blocks_ansi,
     find_moved_lines,
     format_moved_summary,
+    get_compact_diff,
     is_moved_line,
     is_significant_line,
     parse_diff,
@@ -19,6 +24,17 @@ from mcp_workspace.git_operations.compact_diffs import (
     render_hunk,
     strip_ansi,
 )
+
+
+@pytest.mark.parametrize("kind", ["plain_folder", "missing_path"])
+def test_compact_diff_not_a_repository_returns_empty(tmp_path: Path, kind: str) -> None:
+    """A plain folder or a missing path gives an empty compact diff."""
+    path = tmp_path / kind
+    if kind == "plain_folder":
+        path.mkdir()
+
+    assert get_compact_diff(path, "main") == ""
+
 
 # ---------------------------------------------------------------------------
 # TestParseHunkHeader

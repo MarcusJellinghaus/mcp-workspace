@@ -188,6 +188,10 @@ known_first_party = ["mcp_workspace"]
 # a renamed or removed extra only produces a deptry warning, not a failure.
 optional_dependencies_dev_groups = ["dev", "typecheck"]
 
+[tool.deptry.per_rule_ignores]
+# gitdb: imported by git_operations.core; GitPython depends on it, so it is always installed.
+DEP003 = ["gitdb"]
+
 [tool.mcp-coder.install]
 # Extras `mcp-coder install` passes to `uv` when provisioning this repo.
 extras = "dev"
@@ -243,6 +247,10 @@ disallow_untyped_decorators = true
 [[tool.mypy.overrides]]
 module = ["pytest.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["gitdb", "gitdb.*"]
+ignore_missing_imports = true  # gitdb ships no type information
 
 [[tool.mypy.overrides]]
 module = ["tests.*"]

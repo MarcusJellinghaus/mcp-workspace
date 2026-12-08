@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import git
 from git import Repo
 from git.exc import GitCommandError, InvalidGitRepositoryError, NoSuchPathError
 
@@ -20,6 +19,7 @@ from .core import (
     GitResult,
     RemoteBranchesResult,
     RemoteHeadResult,
+    _clone_without_gc,
     is_option_like,
     logger,
     run_git_raw,
@@ -84,7 +84,7 @@ def clone_repo(url: str, target_path: Path) -> None:
 
     error_msg: str | None = None
     try:
-        git.Repo.clone_from(url, str(target_path))
+        _clone_without_gc(url, target_path)
     except GitCommandError as e:
         error_msg = (
             f"Failed to clone '{scrub_credentials(url)}': {scrub_credentials(str(e))}"

@@ -4,14 +4,40 @@ Tests exercise the full pipeline: real git operations → get_compact_diff → a
 """
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from git import Repo
 
+from mcp_workspace.git_operations import core
 from mcp_workspace.git_operations.branch_queries import (
     get_current_branch_name,
 )
 from mcp_workspace.git_operations.compact_diffs import get_compact_diff
+
+from .conftest import commit_files
+
+# safe_repo_context calls _close_repo_safely once per open: call_count = repos opened
+_CLOSE_TARGET = "mcp_workspace.git_operations.core._close_repo_safely"
+_REAL_CLOSE = core._close_repo_safely  # pylint: disable=protected-access
+
+
+@pytest.mark.git_integration
+def test_get_compact_diff_opens_repo_once(
+    git_repo_with_commit: tuple[Repo, Path],
+) -> None:
+    """get_compact_diff opens the repository once for both diff passes."""
+    repo, project_dir = git_repo_with_commit
+    repo.git.config("core.autocrlf", "false")
+    base = repo.active_branch.name
+    repo.git.checkout("-b", "feature")
+    commit_files(repo, {"feature.py": "# Feature file"}, "Add feature file")
+
+    with patch(_CLOSE_TARGET, wraps=_REAL_CLOSE) as close:
+        result = get_compact_diff(project_dir, base)
+
+    assert "feature.py" in result
+    assert close.call_count == 1
 
 
 @pytest.mark.git_integration

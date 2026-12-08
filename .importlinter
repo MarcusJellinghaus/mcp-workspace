@@ -118,6 +118,8 @@ ignore_imports =
 # Contract: GitPython Library Isolation
 # -----------------------------------------------------------------------------
 # The 'git' package should only be used by git_operations module.
+# The 'gitdb' package should only be used by git_operations.core
+# (repo close without GitPython's forced gc).
 # -----------------------------------------------------------------------------
 [importlinter:contract:gitpython_isolation]
 name = GitPython Library Isolation
@@ -126,8 +128,10 @@ source_modules =
     mcp_workspace
 forbidden_modules =
     git
+    gitdb
 ignore_imports =
     mcp_workspace.git_operations.* -> git
+    mcp_workspace.git_operations.core -> gitdb
 
 # -----------------------------------------------------------------------------
 # Contract: Structlog Library Isolation
