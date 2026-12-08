@@ -630,27 +630,6 @@ Copies files from a reference project into the workspace with the bytes `git che
 - `overwrite` (boolean, optional): Replace a destination whose content or mode differs
 - `ref` (string, optional): Branch, tag or commit SHA in the reference clone; defaults to `origin/<default>`
 
-**Returns:** Dict with `ref`, `commit` (full SHA; `null` for a folder read), `notes` and `items` in input order. Each item has `source`, `destination`, `outcome`, `reason`, `blob`, `mode`, `staged`, `warnings`, `notes`, and `diff` in a dry run.
-
-**Outcomes:** `created`, `overwritten`, `mode_set`, `identical`, `refused`, `failed`; a dry run reports `would_create`, `would_overwrite` and `would_set_mode` instead of the first three. One item's refusal or failure never stops the others.
-
-**Example:**
-```python
-# Check whether the workspace copies have drifted from the template
-copy_reference_files(
-    "template",
-    [{"source": ".github/workflows/ci.yml", "destination": ".github/workflows/ci.yml"}],
-    dry_run=True,
-)
-```
-
-**Features:**
-- All sources come from one commit; an unknown `ref` triggers one forced fetch before it is reported
-- Line endings and filters follow the workspace's `.gitattributes`; `.gitattributes` items are written first, so the rest of the batch uses them
-- The executable bit follows the source; under `core.fileMode=false` the mode is staged with `git add --chmod`, only for the call's own destinations, never with `-f`
-- A destination is refused when it differs and `overwrite` is not set, when `.mcp-file-access` makes it read-only, when it has conflict stages, when it is a symlink or a directory, when a `filter=` attribute would pass it through the workspace's smudge filter, or when it lies inside a reference project
-- A reference read as a local folder (not a git repository, or no usable origin default branch), or a non-git workspace, is copied as raw bytes with nothing staged
-
 #### Cross-Repo GitHub Access
 The GitHub tools that take an optional `reference_name` act on the workspace repository without it, and on the named reference project with it. Issues, pull requests, searches and labels can be read there; issues can also be created, edited, commented on and have their workflow status changed.
 

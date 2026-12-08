@@ -25,6 +25,8 @@ How the reference tools read a reference project, and what to expect. Features a
 - **`dry_run`**: writes nothing and takes no locks. Outcomes become `would_create`, `would_overwrite` and `would_set_mode`; each differing file gets a unified diff (capped across the call; `binary, differs` for binary files), and a read-only destination keeps its outcome with the reason `read-only — a real copy would be refused`. Every item `identical` means the workspace copies have not drifted from the reference: use it as a drift check.
 - **`ref`**: a branch, tag or commit SHA in the reference clone; `main` also finds `origin/main`. An unknown ref triggers one forced fetch (none when auto-fetch is off), then is an error. `ref` on a folder that is not a git repository is an error.
 - **Raw bytes**: a reference read as a local folder (not a git repository, or no usable origin default branch), or a non-git workspace, is copied as raw bytes, compared byte for byte, with nothing staged.
+- **Result**: a dict with `ref`, `commit` (full SHA; `null` for a folder read), `notes` and `items` in input order. Each item has `source`, `destination`, `outcome`, `reason`, `blob`, `mode`, `staged`, `warnings`, `notes`, and `diff` in a dry run.
+- **Outcomes**: `created`, `overwritten`, `mode_set`, `identical`, `refused`, `failed`; a dry run reports `would_create`, `would_overwrite` and `would_set_mode` instead of the first three.
 
 ## Known Limitations
 
