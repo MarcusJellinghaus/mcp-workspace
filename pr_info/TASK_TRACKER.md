@@ -61,9 +61,9 @@ See [step_5.md](./steps/step_5.md)
 ### Step 6: `checkout_render.py`: render, hash, stage
 See [step_6.md](./steps/step_6.md)
 
-- [ ] Implementation: tests + `render`, `hash_bytes_at`, `hash_worktree`, `stage_mode`
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + `render`, `hash_bytes_at`, `hash_worktree`, `stage_mode`
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 7: Diff report (`create_diff` / `is_binary` made public)
 See [step_7.md](./steps/step_7.md)

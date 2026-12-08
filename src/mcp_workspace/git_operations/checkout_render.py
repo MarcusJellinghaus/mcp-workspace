@@ -3,10 +3,13 @@
 ``open_checkout`` opens the workspace repository with the settings a copy
 needs (``core.fileMode``, the object format, the reference's object directory)
 and yields a ``CheckoutRepo`` that reads the index and the ``filter``
-attribute. No GitPython exception type leaves this module; git failures are
+attribute, renders and hashes blobs as checkout and add would, and stages a
+file's mode. No GitPython exception type leaves this module; git failures are
 ``ValueError`` naming git's stderr.
 """
 
+import os
+import tempfile
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -109,6 +112,113 @@ class CheckoutRepo:
                 if value not in _NO_DRIVER:
                     drivers[fields[i].decode("utf-8", errors="replace")] = value
         return drivers
+
+    def render(self, blob: str, dest: str) -> bytes:
+        """Return the bytes ``git checkout`` would write for ``blob`` at ``dest``.
+
+        Runs ``cat-file --filters`` with the workspace's attributes for
+        ``dest``; the reference's objects are reachable through
+        ``GIT_ALTERNATE_OBJECT_DIRECTORIES``. The output keeps its trailing
+        newline.
+
+        Args:
+            blob: Full blob id.
+            dest: Repo-relative forward-slash destination path.
+
+        Raises:
+            ValueError: If git fails, naming its stderr.
+        """
+        env = (
+            {"GIT_ALTERNATE_OBJECT_DIRECTORIES": self.alternates}
+            if self.alternates
+            else None
+        )
+        returncode, out, err = run_git_raw(
+            self.repo,
+            "cat_file",
+            "--filters",
+            f"--path={dest}",
+            blob,
+            env=env,
+            strip_newline=False,
+        )
+        if returncode != 0:
+            raise ValueError(f"Git could not render {dest}: {err.strip()}")
+        return out
+
+    def hash_bytes_at(self, data: bytes, dest: str) -> str:
+        """Return the blob id ``data`` would get if added at ``dest``.
+
+        The bytes go to a temporary file in the system temp directory, outside
+        the repository, hashed with ``hash-object --path``; no object is
+        written. The temporary file is always removed.
+
+        Args:
+            data: File content as it would sit in the workspace.
+            dest: Repo-relative forward-slash path whose attributes apply.
+
+        Raises:
+            ValueError: If git fails, naming its stderr.
+        """
+        fd, tmp = tempfile.mkstemp()
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            returncode, out, err = run_git_raw(
+                self.repo,
+                "hash_object",
+                f"--path={dest}",
+                "--",
+                tmp,
+                literal_paths=True,
+            )
+        finally:
+            os.unlink(tmp)
+        if returncode != 0:
+            raise ValueError(f"Git could not hash content for {dest}: {err.strip()}")
+        return out.decode("utf-8", errors="replace").strip()
+
+    def hash_worktree(self, dest: str) -> str:
+        """Return the blob id of the workspace file ``dest``, with its attributes.
+
+        No object is written.
+
+        Args:
+            dest: Repo-relative forward-slash path of an existing file.
+
+        Raises:
+            ValueError: If git fails, naming its stderr.
+        """
+        returncode, out, err = run_git_raw(
+            self.repo, "hash_object", "--", dest, literal_paths=True
+        )
+        if returncode != 0:
+            raise ValueError(f"Git could not hash {dest}: {err.strip()}")
+        return out.decode("utf-8", errors="replace").strip()
+
+    def stage_mode(self, dest: str, executable: bool) -> tuple[bool, str]:
+        """Stage ``dest`` with ``git add --chmod=+x`` or ``--chmod=-x``.
+
+        Ignored paths are not forced (no ``-f``), so git refuses them. The
+        caller confirms the result with ``read_index``.
+
+        Args:
+            dest: Repo-relative forward-slash path.
+            executable: True for ``+x``, False for ``-x``.
+
+        Returns:
+            ``(succeeded, stderr)``; stderr also carries git's warnings, such
+            as ``core.safecrlf``. Never raises for a git failure.
+        """
+        returncode, _, err = run_git_raw(
+            self.repo,
+            "add",
+            f"--chmod={'+x' if executable else '-x'}",
+            "--",
+            dest,
+            literal_paths=True,
+        )
+        return returncode == 0, err
 
 
 def _read_file_mode(repo: Repo) -> bool:
