@@ -683,6 +683,8 @@ Runs a read-only git command on the workspace, or with `reference_name` on a ref
 - With `reference_name`, `origin` is fetched first when the last fetch is older than `--reference-fetch-interval-minutes`, as for the reference file tools. A failed fetch adds a trailing `[reference <name>: fetch failed (<reason>)]` line
 - `git log` pickaxe: `-S<text>` finds commits that change the number of occurrences of a string, `-G<regex>` commits whose diff matches a regex. The value must be attached (`-SLINKED_VIA_PR`); a separate `-S`, `LINKED_VIA_PR` is refused. `--pickaxe-regex` and `--pickaxe-all` are accepted
 - `git show <ref>:<path>` prints a file at any ref, e.g. a reference project's file on another branch
+- `git describe` names the nearest tag of a commit: `describe --tags --long <sha>` → `<tag>-<n>-g<sha>`. `--tags` includes lightweight tags, `--always` falls back to a short SHA, `--match`/`--exclude` filter tags. `--dirty` and `--broken` are not available
+- Reflog: `log -g` (or `--walk-reflogs`), e.g. `log -g --oneline -n 8` for `git reflog -8`, `log -g origin/main` for a remote-tracking ref after a fetch. There is no `reflog` command
 
 ## Security Features
 

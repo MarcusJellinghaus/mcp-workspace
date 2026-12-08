@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — git describe and reflog (#470)
+
+- `git` tool: new command `describe` (`--tags`, `--all`, `--long`, `--always`, `--abbrev`, `--exact-match`, `--first-parent`, `--contains`, `--candidates`, `--match`, `--exclude`). `--dirty` and `--broken` are not allowed. Failures raise like `rev_parse`.
+- `git log` accepts `-g` / `--walk-reflogs`: `log -g --oneline -n 8` replaces `git reflog -8`. There is no `reflog` command.
+- URL credentials are removed from `log -g` output.
+
 ## Next minor release — branch-status polling returns data (#459)
 
 - New `poll_branch_status(project_dir, max_log_lines=300, ci_timeout=0, pr_timeout=0, *, target=None) -> BranchStatusPollResult` in `mcp_workspace.checks.branch_status_polling`: the same waits and collection as `async_poll_branch_status`, returning `report` (`BranchStatusReport`) and `wait_context` (`WaitContext | None`) instead of text.

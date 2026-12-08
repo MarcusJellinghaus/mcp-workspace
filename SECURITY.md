@@ -46,6 +46,7 @@ File tools:
 - For commands that take paths, operands and pathspecs must be relative, stay inside the repository, and not name a `.git` entry. Git's own object store is readable, so anything committed can be shown. `status` and `ls_files` can show the names of gitignored files, not their content.
 - `fetch` and `ls_remote` accept only configured remote names, not URLs or paths. `fetch` refspecs cannot name a destination or force an update, and shallow-history flags are refused, so a fetch updates only remote-tracking refs, tags and `FETCH_HEAD`.
 - `branch` only lists: a name is accepted only with a flag that puts git in list mode.
+- `log -g` shows reflog entries: commits no longer reachable from a branch, and local reflog messages, in the workspace or a reference clone.
 
 Git write tools (`git_branch`, `git_branch_delete`, `git_commit`, `git_push`, `git_push_force`):
 
@@ -73,7 +74,7 @@ The GitHub token comes from the `GITHUB_TOKEN` environment variable, otherwise f
 
 The API host comes from the repository's `origin` remote. The token is sent only to `github.com`, `*.ghe.com` and hosts listed in `[github] enterprise_hosts`.
 
-Credentials embedded in remote URLs (`https://user:token@host/...`) are removed from `get_reference_projects`, `git fetch`, `ls_remote`, `git_push`/`git_push_force`, `git_branch(update=True)`'s fetch and `git_branch_delete`'s `ls-remote` output, and from error messages.
+Credentials embedded in remote URLs (`https://user:token@host/...`) are removed from `get_reference_projects`, `git fetch`, `ls_remote`, `log -g`, `git_push`/`git_push_force`, `git_branch(update=True)`'s fetch and `git_branch_delete`'s `ls-remote` output, and from error messages.
 
 ## Scope
 

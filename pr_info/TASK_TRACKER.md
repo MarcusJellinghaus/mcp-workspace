@@ -37,9 +37,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: Documentation — [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation: `README.md`, `SECURITY.md`, `.claude/CLAUDE.md`, `tests/LLM_Test.md` (Tests 2.1, 1.13), `docs/release-notes.md`
-- [ ] Quality checks: pylint, pytest, mypy — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `README.md`, `SECURITY.md`, `.claude/CLAUDE.md`, `tests/LLM_Test.md` (Tests 2.1, 1.13), `docs/release-notes.md`
+- [x] Quality checks: pylint, pytest, mypy — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

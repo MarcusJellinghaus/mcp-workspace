@@ -120,6 +120,7 @@ Needs network. Skip the whole test if `get_reference_projects()` returns `count:
 3. `git(command="log", args=["-S<symbol>", "--oneline", "origin/main"], reference_name=<name>)` (use the reference's default branch) — expect the upstream commit that added it
 4. `git(command="log", args=["-S", "<symbol>"], reference_name=<name>)` — expect an error saying `'-S' needs its value attached`, not a security-allowlist error
 5. Pick a reference project that is a plain folder, not a git repository; skip if none is configured. `list_reference_directory(reference_name=<that name>)` and `read_reference_file` on one listed file — expect a normal listing and content, with no note
+6. Both commands work with `reference_name` (skip if `get_reference_projects()` lists no `mcp-workspace`): `git(command="describe", args=["--tags", "--long", "--always", "HEAD"], reference_name="mcp-workspace")` — expect `<tag>-<n>-g<sha>` or a short SHA; then `git(command="log", args=["-g", "--oneline", "-n", "8"], reference_name="mcp-workspace")` — expect up to 8 lines with `HEAD@{n}` selectors from the reference clone's own reflog
 
 ---
 
@@ -137,6 +138,8 @@ Needs network. Skip the whole test if `get_reference_projects()` returns `count:
 6. `git(command="ls_files", args=["src/"])` — expect tracked files under `src/`
 7. `git(command="diff", args=["HEAD", "--stat"], compact=False)` — on a clean tree expect literal `"No changes found"`; otherwise expect a file-change summary
 8. `git(command="diff", args=["HEAD~1..HEAD", "--stat"], compact=False)` — expect file-change summary for the latest commit (**requires ≥2 commits**)
+9. `git(command="describe", args=["--tags", "--long", "--always", "HEAD"])` — expect `<tag>-<n>-g<sha>`, or a short SHA if no tag is reachable
+10. `git(command="log", args=["-g", "--oneline", "-n", "8"])` — expect up to 8 lines with `HEAD@{n}` selectors
 
 ---
 
