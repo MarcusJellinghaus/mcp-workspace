@@ -86,20 +86,27 @@ Sibling repos are readable in full via the reference tools, `git` with `referenc
 After making code changes, run:
 
 ```
-mcp__mcp-tools-py__run_pylint_check
-mcp__mcp-tools-py__run_pytest_check
 mcp__mcp-tools-py__run_mypy_check
+mcp__mcp-tools-py__run_ruff_check
+mcp__mcp-tools-py__run_pytest_check
 ```
 
-All checks must pass before proceeding.
+All must pass. Pylint only when CI reports a finding or the user asks. Never call `ruff` directly.
 
-**Ruff:** use `mcp__mcp-tools-py__run_ruff_check`. Do not call `ruff` directly.
+**Pytest:** while working, run the changed modules' unit and `git_integration` tests; run the unit suite once before you finish. `github_integration` only for GitHub API changes. Use `markers=` (not `-m`) and relative paths (an absolute one runs the whole suite). `addopts` sets `-n auto` and `--tb=short`.
 
-**Pytest:** always use `extra_args: ["-n", "auto"]` for parallel execution.
+```python
+# Changed module: unit tests, then the same path with markers=["git_integration"]
+mcp__mcp-tools-py__run_pytest_check(markers=["not git_integration and not github_integration"], extra_args=["tests/toolset/test_git_commit.py"])
+# Unit suite
+mcp__mcp-tools-py__run_pytest_check(markers=["not git_integration and not github_integration"])
+```
 
-**Performance tests** skip themselves under xdist. Run them as a second, serial pytest call: `run_pytest_check(markers=["performance"], extra_args=["-n", "0"])`.
+Markers: `git_integration`, `github_integration`, `performance`, registered in `pyproject.toml`. A new integration marker ends in `integration` and goes into the filter above, this line, the `unit-tests` job in `ci.yml`, `GROUP_MARKERS` in `tests/_guards.py` and `tests/README.md`.
 
-When debugging test failures, add `"-v", "-s", "--tb=short"` to extra_args.
+**Performance tests:** only when startup or performance-sensitive code changes, serially: `run_pytest_check(markers=["performance"], extra_args=["-n", "0"])`.
+
+Debugging: add `"-v", "-s"` to extra_args.
 
 ## Scratch probes
 
@@ -116,7 +123,7 @@ Never use `python -c` via Bash. If you reason instead of running, label the conc
 
 ## Git operations
 
-**Prefer MCP tools** for read-only git operations: use `mcp__mcp-workspace__git` with the `command` parameter (log, diff, status, merge_base, show, branch, fetch, rev_parse, describe, ls_tree, ls_files, ls_remote; reflog: log -g). These run without permission prompts.
+**Prefer MCP tools** for read-only git operations: `mcp__mcp-workspace__git` (commands: see its description). No permission prompts.
 
 **Compact diff:** `mcp__mcp-workspace__git` with command `"diff"` includes compact diff by default — detects moved code, collapses unchanged blocks. Use `compact=False` for raw output.
 
