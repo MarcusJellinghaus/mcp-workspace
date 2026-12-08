@@ -23,6 +23,13 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: Rewrite "Code quality checks" in `.claude/CLAUDE.md` — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: check preconditions, replace the "Code quality checks" section with the target text
+- [ ] Quality checks: run the new pytest recipes (targeted unit, targeted `git_integration`, full unit suite) and review the diff against Done-when — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review all changes on the branch against the issue and plan
+- [ ] PR summary prepared
