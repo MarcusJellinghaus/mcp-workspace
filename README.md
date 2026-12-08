@@ -683,13 +683,13 @@ Runs a read-only git command on the workspace, or with `reference_name` on a ref
 - With `reference_name`, `origin` is fetched first when the last fetch is older than `--reference-fetch-interval-minutes`, as for the reference file tools. A failed fetch adds a trailing `[reference <name>: fetch failed (<reason>)]` line
 - `git log` pickaxe: `-S<text>` finds commits that change the number of occurrences of a string, `-G<regex>` commits whose diff matches a regex. The value must be attached (`-SLINKED_VIA_PR`); a separate `-S`, `LINKED_VIA_PR` is refused. `--pickaxe-regex` and `--pickaxe-all` are accepted
 - `git show <ref>:<path>` prints a file at any ref, e.g. a reference project's file on another branch
+- `git describe` names the nearest tag of a commit: `describe --tags --long <sha>` → `<tag>-<n>-g<sha>`. `--tags` includes lightweight tags, `--always` falls back to a short SHA, `--match`/`--exclude` filter tags. `--dirty` and `--broken` are not available. Reflog: `log -g` (or `--walk-reflogs`), e.g. `log -g --oneline -n 8` for `git reflog -8`, `log -g origin/main` for a remote-tracking ref after a fetch. There is no `reflog` command
 
 ## Security Features
 
-- All paths are normalized and validated to ensure they remain within the project directory
+- All paths are normalized and validated to ensure they remain within the project directory; path traversal is prevented for both main project and reference projects
 - Reference projects are read at `origin/<default>` (or, for `copy_reference_files`, at a given `ref` in the clone) with lexical path checks (tracked content only), or as a local folder with the same path validation and gitignore rules
 - Paths made read-only by `.mcp-file-access` refuse every write tool; see [Access rules](#access-rules-mcp-file-access)
-- Path traversal attacks are prevented for both main project and reference projects
 - The `git` tool checks flags, paths and remotes before running git; see [SECURITY.md](SECURITY.md#intended-restrictions)
 - Files are written atomically to prevent data corruption
 - Delete operations are restricted to the project directory for safety

@@ -3,7 +3,7 @@
 Thin wrappers around GitPython that validate arguments against
 security allowlists, inject safety flags, and apply output
 filtering/truncation.  The unified :func:`git` dispatcher routes
-to all 12 supported sub-commands.
+to all 13 supported sub-commands.
 """
 
 import logging
@@ -65,7 +65,7 @@ def _run_simple_command(
     """Run a simple git command with validation, safety flags, and truncation.
 
     Generic helper for commands that follow the validate→execute→truncate
-    pattern (fetch, rev_parse, ls_tree, ls_files, ls_remote).
+    pattern (fetch, rev_parse, describe, ls_tree, ls_files, ls_remote).
 
     Args:
         git_method: GitPython method name (e.g. ``"fetch"``, ``"ls_tree"``).
@@ -146,6 +146,9 @@ def git_log(
 
     if not output:
         return "No commits found."
+
+    if "-g" in safe_args or "--walk-reflogs" in safe_args:
+        output = scrub_credentials(output)
 
     if search:
         output = filter_log_output(output, search)
@@ -591,8 +594,8 @@ def git(
         max_lines: Maximum output lines.  Per-command default when *None*.
         compact: If True, apply compact diff rendering where supported.
 
-    Credentials embedded in URLs are removed from ``fetch`` and
-    ``ls_remote`` output and from git error messages.
+    Credentials embedded in URLs are removed from ``fetch``, ``ls_remote``
+    and ``log -g`` output and from git error messages.
 
     Returns:
         Command output with optional warning prefix.
@@ -674,6 +677,15 @@ def git(
             resolved_max_lines,
             use_safety_flags=False,
         ),
+        "describe": lambda: _run_simple_command(
+            "describe",
+            project_dir,
+            "describe",
+            list_args,
+            None,
+            resolved_max_lines,
+            use_safety_flags=False,
+        ),
         "ls_tree": lambda: _run_simple_command(
             "ls_tree",
             project_dir,
@@ -713,7 +725,7 @@ def git(
         )
 
     # Remote URLs (ls_remote --get-url, fetch errors) can carry a token.
-    # Other commands' output is file content and history, left unchanged.
+    # ``log -g`` is scrubbed in git_log; other output is left unchanged.
     scrubbed_error: str | None = None
     try:
         output: str = handler()  # type: ignore[operator]

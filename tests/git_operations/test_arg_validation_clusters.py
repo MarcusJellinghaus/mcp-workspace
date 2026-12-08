@@ -306,7 +306,9 @@ def test_flags_with_external_effects_refused_on_real_repo(
     assert sorted(p.name for p in project_dir.iterdir()) == before
 
 
-@pytest.mark.parametrize("command", ["tag", "remote", "stash", "push", "config"])
+@pytest.mark.parametrize(
+    "command", ["tag", "remote", "stash", "push", "config", "reflog"]
+)
 def test_other_subcommands_refused(command: str, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Unknown git command"):
         git(command, tmp_path, args=["-d", "x"])
