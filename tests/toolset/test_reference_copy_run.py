@@ -2,6 +2,7 @@
 
 import dataclasses
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -111,13 +112,6 @@ def _plans(
     ]
 
 
-def _order(plans: list[DestPlan]) -> list[int]:
-    """Indices with the ``.gitattributes`` destinations first."""
-    return sorted(
-        range(len(plans)), key=lambda i: (plans[i].rel or "") != ".gitattributes"
-    )
-
-
 def _apply(  # pylint: disable=too-many-arguments
     ws_path: Path,
     ref_path: Path,
@@ -131,9 +125,7 @@ def _apply(  # pylint: disable=too-many-arguments
     ctx = _ctx(ws_path, ref_path, max_lines)
     batch = _read(ctx, ref_path, [source for source, _ in pairs])
     plans = _plans(pairs, read_only)
-    return apply_items(
-        ctx, batch, plans, _order(plans), overwrite=overwrite, dry_run=dry_run
-    )
+    return apply_items(ctx, batch, plans, overwrite=overwrite, dry_run=dry_run)
 
 
 def _index_line(ws_path: Path, rel: str) -> str:
@@ -239,7 +231,7 @@ class TestRefusals:
             DestPlan("plain.txt", "dup.txt", None, True, "duplicate destination"),
             DestPlan("missing.txt", "missing.txt", "missing.txt", True, None),
         ]
-        items, _ = apply_items(ctx, batch, plans, [0, 1], overwrite=False, dry_run=True)
+        items, _ = apply_items(ctx, batch, plans, overwrite=False, dry_run=True)
         assert (items[0]["outcome"], items[0]["reason"]) == (
             "refused",
             "duplicate destination",
@@ -264,9 +256,7 @@ class TestRefusals:
             return original(self)
 
         with patch.object(Path, "read_bytes", fake_read_bytes):
-            items, _ = apply_items(
-                ctx, batch, plans, [0, 1], overwrite=False, dry_run=True
-            )
+            items, _ = apply_items(ctx, batch, plans, overwrite=False, dry_run=True)
         assert items[0]["outcome"] == "failed"
         assert "cannot read destination" in items[0]["reason"]
         assert "denied" in items[0]["reason"]
@@ -340,7 +330,7 @@ class TestWholeCall:
         )
         plans = _plans([("plain.txt", "plain.txt")])
         with pytest.raises(ValueError, match="Object format mismatch"):
-            apply_items(ctx, batch, plans, [0], overwrite=False, dry_run=True)
+            apply_items(ctx, batch, plans, overwrite=False, dry_run=True)
 
     def test_non_git_workspace(self, tmp_path: Path, ref: Path) -> None:
         """A plain workspace compares raw bytes and says so."""
@@ -416,6 +406,25 @@ class TestRealRunWrite:
         assert items[1]["staged"] is True
         assert _index_line(ws, "run.sh").startswith("100755 ")
 
+    @pytest.mark.skipif(
+        sys.platform != "win32", reason="case-insensitive Windows paths"
+    )
+    def test_case_variant_keeps_index_spelling(self, ws: Path, ref: Path) -> None:
+        """``X.sh`` for a tracked ``x.sh``: staged, and the file keeps its name."""
+        (ws / "x.sh").write_bytes(b"#!/bin/sh\necho old\n")
+        _git(ws, "add", "--", "x.sh")
+
+        items, _ = _apply(ws, ref, [("run.sh", "X.sh")], dry_run=False, overwrite=True)
+
+        item = items[0]
+        assert item["outcome"] == "overwritten"
+        assert item["staged"] is True
+        assert _index_line(ws, "x.sh").startswith("100755 ")
+        names = os.listdir(ws)
+        assert "x.sh" in names
+        assert "X.sh" not in names
+        assert (ws / "x.sh").read_bytes() == b"#!/bin/sh\necho new\n"
+
     def test_tracked_without_overwrite_is_refused(self, ws: Path, ref: Path) -> None:
         """Without overwrite a differing tracked file is left alone."""
         (ws / "plain.txt").write_bytes(b"old\n")
@@ -426,7 +435,7 @@ class TestRealRunWrite:
 
 
 class TestRealRunStagingRefused:
-    """git add refuses an ignored path; the index check reports it."""
+    """git add refuses a path (ignored, safecrlf); the index check reports it."""
 
     def test_ignored_untracked_is_written_not_staged(self, ws: Path, ref: Path) -> None:
         """The file is created, not staged, and the other item completes."""
@@ -442,6 +451,7 @@ class TestRealRunStagingRefused:
         assert item["staged"] is False
         assert (ws / "ignored.sh").read_bytes() == b"#!/bin/sh\necho new\n"
         assert NOT_ADDED_WARNING in item["warnings"]
+        assert STAGE_WARNING not in item["warnings"]
         assert any("ignored" in w and w != NOT_ADDED_WARNING for w in item["warnings"])
         assert _index_line(ws, "ignored.sh") == ""
         assert items[1]["outcome"] == "created"
@@ -457,7 +467,32 @@ class TestRealRunStagingRefused:
         assert item["outcome"] == "identical"
         assert item["staged"] is False
         assert NOT_ADDED_WARNING in item["warnings"]
+        assert STAGE_WARNING not in item["warnings"]
         assert _index_line(ws, "ignored.sh") == ""
+
+    def test_tracked_mode_only_staging_failure_is_failed(
+        self, ws: Path, ref: Path
+    ) -> None:
+        """core.safecrlf=true makes git add die: the mode-only item fails."""
+        dest = ws / "tool.bat"
+        dest.write_bytes(b"#!/bin/sh\necho new\n")  # LF at an eol=crlf path
+        _git(ws, "add", "--", "tool.bat")
+        _git(ws, "config", "core.safecrlf", "true")
+        # A changed mtime makes git add re-read the file, so the check runs
+        mtime = dest.stat().st_mtime + 10
+        os.utime(dest, (mtime, mtime))
+
+        items, _ = _apply(
+            ws, ref, [("run.sh", "tool.bat")], dry_run=False, overwrite=True
+        )
+
+        item = items[0]
+        assert item["outcome"] == "failed"
+        assert item["reason"] == "the mode change to 100755 could not be staged"
+        assert item["staged"] is False
+        assert STAGE_WARNING not in item["warnings"]
+        assert any("CRLF" in w for w in item["warnings"])
+        assert _index_line(ws, "tool.bat").startswith("100644 ")
 
 
 class TestRealRunModes:

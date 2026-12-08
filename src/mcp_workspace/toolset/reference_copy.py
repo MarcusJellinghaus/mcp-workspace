@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import AsyncExitStack
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Annotated, Any
 
 from mcp_coder_utils.log_utils import log_function_call
@@ -19,8 +19,6 @@ from mcp_workspace.toolset._reference_copy_run import DestPlan, apply_items
 from mcp_workspace.toolset._reference_copy_source import read_sources
 from mcp_workspace.toolset.reference import reference_project_path
 from mcp_workspace.utils.git_paths import fold_path
-
-_GITATTRIBUTES = ".gitattributes"
 
 
 class CopyItem(BaseModel):
@@ -91,25 +89,14 @@ def _plan_one(
     return DestPlan(item.source, dest, rel, writable, None)
 
 
-def _plan(
-    ctx: WorkspaceContext, items: list[CopyItem]
-) -> tuple[list[DestPlan], list[int]]:
+def _plan(ctx: WorkspaceContext, items: list[CopyItem]) -> list[DestPlan]:
     """Plan every destination of one call, without git and without locks.
 
     Returns:
-        ``(plans, order)``: one plan per item in input order, and the
-        processing order, ``.gitattributes`` destinations first, each part in
-        input order.
+        One plan per item, in input order.
     """
     seen: dict[str, int] = {}
-    plans = [_plan_one(ctx, item, seen, i) for i, item in enumerate(items)]
-    first = [
-        i
-        for i, plan in enumerate(plans)
-        if plan.rel is not None and PurePosixPath(plan.rel).name == _GITATTRIBUTES
-    ]
-    rest = [i for i in range(len(plans)) if i not in first]
-    return plans, first + rest
+    return [_plan_one(ctx, item, seen, i) for i, item in enumerate(items)]
 
 
 def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
@@ -197,7 +184,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         if not items:
             raise ValueError("files must not be empty")
         path = await reference_project_path(ctx, reference_name)
-        plans, order = _plan(ctx, items)
+        plans = _plan(ctx, items)
         batch = await asyncio.to_thread(
             read_sources,
             ctx,
@@ -225,7 +212,6 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 ctx,
                 batch,
                 plans,
-                order,
                 overwrite=overwrite,
                 dry_run=dry_run,
             )

@@ -494,13 +494,15 @@ def _decide_item(  # pylint: disable=too-many-arguments,too-many-positional-argu
 def _act(run: _Run, i: int, ev: _Evaluation) -> bool:
     """Carry out item ``i``'s action in a real run: write or chmod, then stage.
 
-    An ``OSError`` turns the item into ``failed``; it never aborts the call.
+    The file is written at the spelling git knows it by, so on Windows a case
+    variant of an existing file keeps that file's name. An ``OSError`` turns
+    the item into ``failed``; it never aborts the call.
 
     Returns:
         True when ``stage_mode`` was called, so the index check covers the item.
     """
     src = run.batch.items[i]
-    abs_path = run.ctx.project_dir / (run.plans[i].rel or "")
+    abs_path = run.ctx.project_dir / run.git_rels[i]
     executable = src.mode == _EXEC_MODE
     try:
         if ev.action == "write":
@@ -521,7 +523,6 @@ def _act(run: _Run, i: int, ev: _Evaluation) -> bool:
         return False
     if err.strip():
         ev.warnings.append(err.strip())
-    ev.warnings.append(_WARN_STAGE_CONTENT)
     return True
 
 
@@ -530,9 +531,10 @@ def _confirm_staging(
 ) -> None:
     """Re-read the index once and record whether each staged item has its mode.
 
-    A ``"mode"`` item that changed neither the disk mode nor the index is
-    reported ``identical``: ``mode_set`` only when the mode was changed or
-    staged.
+    A ``"mode"`` item whose staging failed is ``failed`` when tracked: its
+    mode is the index mode, which is unchanged. An untracked one that changed
+    neither the disk mode nor the index is ``identical``; ``mode_set`` only
+    when the mode was changed or staged.
 
     Raises:
         ValueError: If git fails to read the index, naming its stderr.
@@ -542,15 +544,24 @@ def _confirm_staging(
     index = run.repo.read_index()
     for i in staged_items:
         ev, src_mode = evaluations[i], run.batch.items[i].mode
-        entry = index.get(fold_path(run.git_rels[i]))
+        key = fold_path(run.git_rels[i])
+        entry = index.get(key)
         ev.staged = entry is not None and entry.mode == src_mode
-        if entry is None:
+        if ev.staged:
+            ev.warnings.append(_WARN_STAGE_CONTENT)
+        elif entry is None:
             ev.warnings.append(_WARN_NOT_ADDED)
-        elif not ev.staged:
+        else:
             ev.warnings.append(
                 f"not staged: the index shows mode {entry.mode}, not {src_mode}"
             )
-        if ev.action == "mode" and not ev.mode_changed and not ev.staged:
+        if ev.action != "mode" or ev.staged:
+            continue
+        before = run.index.get(key)
+        if before is not None and 0 in before.stages:
+            ev.outcome = "failed"
+            ev.reason = f"the mode change to {src_mode} could not be staged"
+        elif not ev.mode_changed:
             ev.outcome = "identical"
 
 
@@ -579,30 +590,28 @@ def _to_dict(
     return item
 
 
-def apply_items(  # pylint: disable=too-many-arguments
+def apply_items(
     ctx: WorkspaceContext,
     batch: SourceBatch,
     plans: list[DestPlan],
-    order: list[int],
     *,
     overwrite: bool,
     dry_run: bool,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Evaluate every destination of one call and, in a real run, copy it (sync).
 
-    Run it in a worker thread. Items are processed in ``order``, the
-    ``.gitattributes`` destinations first; each group's filter drivers are
-    read before the group is evaluated, so in a real run the remaining items
-    are rendered with the attributes just written. A real run writes or
-    chmods each item, stages its mode where needed, then reads the index once
-    to confirm what was staged. Per-item problems become the item's outcome;
-    they never abort the call.
+    Run it in a worker thread. The ``.gitattributes`` destinations are
+    processed first, then the others, each part in input order; each group's
+    filter drivers are read before the group is evaluated, so in a real run
+    the remaining items are rendered with the attributes just written. A real
+    run writes or chmods each item, stages its mode where needed, then reads
+    the index once to confirm what was staged. Per-item problems become the
+    item's outcome; they never abort the call.
 
     Args:
         ctx: Context holding the workspace directory and the diff line cap.
         batch: The sources, read in phase 1; same order as ``plans``.
         plans: The destinations, planned before phase 2.
-        order: Processing order, a permutation of the item indices.
         overwrite: The caller allowed replacing a destination that differs.
         dry_run: Report what a real run would do instead of doing it.
 
@@ -644,8 +653,8 @@ def apply_items(  # pylint: disable=too-many-arguments
         run.git_rels = {
             i: run.spell(plan.rel) for i, plan in enumerate(plans) if plan.rel
         }
-        attributes = [i for i in order if _is_gitattributes(plans[i].rel)]
-        rest = [i for i in order if not _is_gitattributes(plans[i].rel)]
+        attributes = [i for i, plan in enumerate(plans) if _is_gitattributes(plan.rel)]
+        rest = [i for i, plan in enumerate(plans) if not _is_gitattributes(plan.rel)]
         if attributes and dry_run:
             notes.append(_NOTE_GITATTRIBUTES)
         for group in (attributes, rest):
