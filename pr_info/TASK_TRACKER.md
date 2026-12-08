@@ -96,9 +96,9 @@ See [step_10.md](./steps/step_10.md)
 ### Step 11: Phase 2, real run: write, chmod, stage, confirm
 See [step_11.md](./steps/step_11.md)
 
-- [ ] Implementation: tests + real run in `apply_items` (write, chmod, stage, index confirmation)
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + real run in `apply_items` (write, chmod, stage, index confirmation)
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 12: The tool `copy_reference_files`, registration, acceptance tests
 See [step_12.md](./steps/step_12.md)

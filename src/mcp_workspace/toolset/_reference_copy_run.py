@@ -1,8 +1,8 @@
-"""Phase 2 of copy_reference_files: evaluate each destination and decide its outcome.
+"""Phase 2 of copy_reference_files: evaluate each destination, decide and act.
 
 Synchronous: ``apply_items`` runs in a worker thread. The decision itself
 (``destination_mode``, ``decide``) is pure; git and disk I/O stay in
-``apply_items`` and ``_evaluate``.
+``apply_items``, ``_evaluate`` and ``_act``.
 """
 
 import os
@@ -10,7 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from mcp_workspace.file_tools.byte_writer import supports_exec_bit
+from mcp_workspace.file_tools.byte_writer import (
+    set_executable,
+    supports_exec_bit,
+    write_bytes_atomically,
+)
 from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset._reference_copy_diff import cap_diffs, describe_difference
 from mcp_workspace.toolset._reference_copy_source import SourceBatch, SourceItem
@@ -42,6 +46,11 @@ _NOTE_MODE_UNKNOWN = "untracked, mode unknown"
 _WARN_ROUND_TRIP = (
     "blob can't round-trip: git status will show this file modified after the copy"
 )
+_WARN_STAGE_CONTENT = (
+    "git add --chmod stages content as well as mode; "
+    "replaced any partial staging of this path"
+)
+_WARN_NOT_ADDED = "not staged: git add did not add this path (gitignored?)"
 
 
 def destination_mode(
@@ -221,14 +230,24 @@ class DestPlan:
 
 
 @dataclass
-class _Evaluation:
-    """What the evaluation found for one item, before it becomes a result dict."""
+class _Evaluation:  # pylint: disable=too-many-instance-attributes
+    """What the evaluation found for one item, before it becomes a result dict.
+
+    ``action``, ``rendered``, ``stage_needed`` and ``mode_unapplied`` feed the
+    real run; ``mode_changed`` and ``staged`` record what it did.
+    """
 
     outcome: str = ""
     reason: str | None = None
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     diff: str | None = None
+    action: Action = "none"
+    rendered: bytes = b""  # R, the bytes a checkout writes
+    stage_needed: bool = False
+    mode_unapplied: bool = False  # a write here can't apply the source mode
+    mode_changed: bool = False  # set_executable changed the disk mode
+    staged: bool | None = None  # None = staging not attempted
 
 
 @dataclass
@@ -394,6 +413,7 @@ def _evaluate(run: _Run, i: int) -> _Evaluation:
     except ValueError as exc:
         return _Evaluation("failed", str(exc))
 
+    ev.rendered = rendered
     _decide_item(run, plan, src, ev, current, disk_mode, content_same)
     if run.dry_run and ev.outcome == "would_overwrite" and current is not None:
         ev.diff, line_notes = describe_difference(rendered, current, rel)
@@ -453,9 +473,85 @@ def _decide_item(  # pylint: disable=too-many-arguments,too-many-positional-argu
         mode_settable=run.repo is None or run.posix or not run.repo.file_mode,
     )
     decision = decide(state, overwrite=run.overwrite, dry_run=run.dry_run)
-    ev.outcome, ev.reason = decision.outcome, decision.reason
+    ev.action, ev.outcome, ev.reason = (
+        decision.action,
+        decision.outcome,
+        decision.reason,
+    )
+    ev.stage_needed = stage_needed
+    ev.mode_unapplied = (
+        not state.mode_settable
+        and src_mode is not None
+        and (
+            (tracked and index_mode != src_mode)
+            or (not tracked and src_mode == _EXEC_MODE)
+        )
+    )
     if current_mode is not None and src_mode is not None and current_mode != src_mode:
         ev.notes.append(f"mode {current_mode} → {src_mode}")
+
+
+def _act(run: _Run, i: int, ev: _Evaluation) -> bool:
+    """Carry out item ``i``'s action in a real run: write or chmod, then stage.
+
+    An ``OSError`` turns the item into ``failed``; it never aborts the call.
+
+    Returns:
+        True when ``stage_mode`` was called, so the index check covers the item.
+    """
+    src = run.batch.items[i]
+    abs_path = run.ctx.project_dir / (run.plans[i].rel or "")
+    executable = src.mode == _EXEC_MODE
+    try:
+        if ev.action == "write":
+            write_bytes_atomically(abs_path, ev.rendered, executable=executable)
+            if ev.mode_unapplied:
+                ev.warnings.append(
+                    f"mode {src.mode} not applied: "
+                    "this platform can't set the executable bit"
+                )
+        elif run.posix:
+            ev.mode_changed = set_executable(abs_path, executable)
+        if not ev.stage_needed or run.repo is None:
+            return False
+        _, err = run.repo.stage_mode(run.git_rels[i], executable)
+    except OSError as exc:
+        verb = "write" if ev.action == "write" else "set the mode of"
+        ev.outcome, ev.reason = "failed", f"cannot {verb} destination: {exc}"
+        return False
+    if err.strip():
+        ev.warnings.append(err.strip())
+    ev.warnings.append(_WARN_STAGE_CONTENT)
+    return True
+
+
+def _confirm_staging(
+    run: _Run, staged_items: list[int], evaluations: dict[int, _Evaluation]
+) -> None:
+    """Re-read the index once and record whether each staged item has its mode.
+
+    A ``"mode"`` item that changed neither the disk mode nor the index is
+    reported ``identical``: ``mode_set`` only when the mode was changed or
+    staged.
+
+    Raises:
+        ValueError: If git fails to read the index, naming its stderr.
+    """  # noqa: DOC502  # ValueError propagates from read_index
+    if run.repo is None:
+        return
+    index = run.repo.read_index()
+    for i in staged_items:
+        ev, src_mode = evaluations[i], run.batch.items[i].mode
+        entry = index.get(fold_path(run.git_rels[i]))
+        ev.staged = entry is not None and entry.mode == src_mode
+        if entry is None:
+            ev.warnings.append(_WARN_NOT_ADDED)
+        elif not ev.staged:
+            ev.warnings.append(
+                f"not staged: the index shows mode {entry.mode}, not {src_mode}"
+            )
+        if ev.action == "mode" and not ev.mode_changed and not ev.staged:
+            ev.outcome = "identical"
 
 
 def _to_dict(
@@ -474,7 +570,7 @@ def _to_dict(
         "reason": ev.reason,
         "blob": src.blob,
         "mode": src.mode,
-        "staged": None,
+        "staged": ev.staged,
         "warnings": ev.warnings,
         "notes": ev.notes,
     }
@@ -492,12 +588,15 @@ def apply_items(  # pylint: disable=too-many-arguments
     overwrite: bool,
     dry_run: bool,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Evaluate every destination of one call against the workspace (sync).
+    """Evaluate every destination of one call and, in a real run, copy it (sync).
 
     Run it in a worker thread. Items are processed in ``order``, the
     ``.gitattributes`` destinations first; each group's filter drivers are
-    read before the group is evaluated. Per-item problems become the item's
-    outcome; they never abort the call.
+    read before the group is evaluated, so in a real run the remaining items
+    are rendered with the attributes just written. A real run writes or
+    chmods each item, stages its mode where needed, then reads the index once
+    to confirm what was staged. Per-item problems become the item's outcome;
+    they never abort the call.
 
     Args:
         ctx: Context holding the workspace directory and the diff line cap.
@@ -512,20 +611,18 @@ def apply_items(  # pylint: disable=too-many-arguments
         top-level notes.
 
     Raises:
-        NotImplementedError: For ``dry_run=False``; only the dry run exists.
         ValueError: For whole-call errors: the reference and the workspace use
             different object formats, or git fails to open the workspace or
             read its index or attributes.
     """  # noqa: DOC502  # ValueError also propagates from open_checkout / read_index
-    if not dry_run:
-        raise NotImplementedError("copy_reference_files supports dry_run only")
     # Lazy import: keeps GitPython off the server startup import path
     from mcp_workspace.git_operations.checkout_render import (  # pylint: disable=import-outside-toplevel
         open_checkout,
     )
 
     notes: list[str] = []
-    results: dict[int, dict[str, Any]] = {}
+    evaluations: dict[int, _Evaluation] = {}
+    staged_items: list[int] = []
     with open_checkout(ctx.project_dir, batch.alternates) as repo:
         if repo is None:
             notes.append(_NOTE_NOT_GIT)
@@ -555,8 +652,19 @@ def apply_items(  # pylint: disable=too-many-arguments
             run.read_drivers(group)
             for i in group:
                 evaluation = _evaluate(run, i)
-                results[i] = _to_dict(plans[i], batch.items[i], evaluation, dry_run)
+                evaluations[i] = evaluation
+                if (
+                    not dry_run
+                    and evaluation.action != "none"
+                    and _act(run, i, evaluation)
+                ):
+                    staged_items.append(i)
+        if staged_items:
+            _confirm_staging(run, staged_items, evaluations)
 
-    items = [results[i] for i in range(len(plans))]
+    items = [
+        _to_dict(plans[i], batch.items[i], evaluations[i], dry_run)
+        for i in range(len(plans))
+    ]
     cap_diffs(items, ctx.read_max_lines)
     return items, notes

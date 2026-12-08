@@ -1,6 +1,7 @@
-"""Tests for phase 2 of ``copy_reference_files``: ``apply_items`` in a dry run."""
+"""Tests for phase 2 of ``copy_reference_files``: ``apply_items``."""
 
 import dataclasses
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from unittest.mock import patch
 import git
 import pytest
 
+from mcp_workspace.file_tools.byte_writer import write_bytes_atomically
 from mcp_workspace.git_operations.origin_fetch import FetchOutcome
 from mcp_workspace.reference_projects import ReferenceProject
 from mcp_workspace.toolset._context import WorkspaceContext
@@ -32,6 +34,15 @@ NOT_GIT_NOTE = (
     "workspace is not a git repository: raw bytes copied, no hash check, no staging"
 )
 WS_ATTRIBUTES = b"*.bat text eol=crlf\n*.txt text eol=lf\n*.lfs filter=lfs\n"
+STAGE_WARNING = (
+    "git add --chmod stages content as well as mode; "
+    "replaced any partial staging of this path"
+)
+NOT_ADDED_WARNING = "not staged: git add did not add this path (gitignored?)"
+NOT_APPLIED_WARNING = (
+    "mode 100755 not applied: this platform can't set the executable bit"
+)
+_RUN_MODULE = "mcp_workspace.toolset._reference_copy_run"
 
 
 def _git(path: Path, *args: str) -> str:
@@ -115,13 +126,19 @@ def _apply(  # pylint: disable=too-many-arguments
     read_only: tuple[str, ...] = (),
     max_lines: int | None = None,
     dry_run: bool = True,
+    overwrite: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     ctx = _ctx(ws_path, ref_path, max_lines)
     batch = _read(ctx, ref_path, [source for source, _ in pairs])
     plans = _plans(pairs, read_only)
     return apply_items(
-        ctx, batch, plans, _order(plans), overwrite=False, dry_run=dry_run
+        ctx, batch, plans, _order(plans), overwrite=overwrite, dry_run=dry_run
     )
+
+
+def _index_line(ws_path: Path, rel: str) -> str:
+    """The ``ls-files -s`` line of ``rel``; empty when it isn't in the index."""
+    return _git(ws_path, "ls-files", "-s", "--", rel)
 
 
 def _snapshot(path: Path) -> dict[str, bytes]:
@@ -325,11 +342,6 @@ class TestWholeCall:
         with pytest.raises(ValueError, match="Object format mismatch"):
             apply_items(ctx, batch, plans, [0], overwrite=False, dry_run=True)
 
-    def test_real_run_not_implemented(self, ws: Path, ref: Path) -> None:
-        """Only the dry run exists so far."""
-        with pytest.raises(NotImplementedError):
-            _apply(ws, ref, [("plain.txt", "plain.txt")], dry_run=False)
-
     def test_non_git_workspace(self, tmp_path: Path, ref: Path) -> None:
         """A plain workspace compares raw bytes and says so."""
         plain = tmp_path / "plainws"
@@ -341,3 +353,179 @@ class TestWholeCall:
         (plain / "run.bat").write_bytes(b"@echo off\necho hi\n")
         items, _ = _apply(plain, ref, [("run.bat", "run.bat")])
         assert items[0]["outcome"] == "identical"
+
+
+class TestRealRunWrite:
+    """A real run writes what checkout would write and stages the mode."""
+
+    def test_executable_into_untracked_is_staged(self, ws: Path, ref: Path) -> None:
+        """A 100755 source under core.fileMode=false is created and staged +x."""
+        items, notes = _apply(ws, ref, [("run.sh", "run.sh")], dry_run=False)
+        item = items[0]
+        assert notes == []
+        assert "diff" not in item
+        assert item["outcome"] == "created"
+        assert item["staged"] is True
+        assert STAGE_WARNING in item["warnings"]
+        assert (ws / "run.sh").read_bytes() == b"#!/bin/sh\necho new\n"
+        assert _index_line(ws, "run.sh").startswith("100755 ")
+        assert _git(ws, "hash-object", "--path=run.sh", "--", "run.sh") == item["blob"]
+
+    def test_bat_written_with_crlf(self, ws: Path, ref: Path) -> None:
+        """An LF blob at an ``eol=crlf`` path is written CRLF; a dry run is identical."""
+        items, _ = _apply(ws, ref, [("run.bat", "run.bat")], dry_run=False)
+        assert items[0]["outcome"] == "created"
+        assert items[0]["staged"] is None
+        assert (ws / "run.bat").read_bytes() == b"@echo off\r\necho hi\r\n"
+
+        items, _ = _apply(ws, ref, [("run.bat", "run.bat")])
+        assert items[0]["outcome"] == "identical"
+        assert LINE_ENDINGS_NOTE not in items[0]["notes"]
+
+    def test_gitattributes_written_first(self, ws: Path, ref: Path) -> None:
+        """Later items are rendered with the ``.gitattributes`` the batch wrote."""
+        items, notes = _apply(
+            ws,
+            ref,
+            [("run.bat", "run.bat"), (".gitattributes", ".gitattributes")],
+            dry_run=False,
+            overwrite=True,
+        )
+        assert notes == []
+        assert [item["outcome"] for item in items] == ["created", "overwritten"]
+        assert (ws / ".gitattributes").read_bytes() == b"# reference attributes\n"
+        assert (ws / "run.bat").read_bytes() == b"@echo off\necho hi\n"
+
+    def test_tracked_overwrite_and_mode(self, ws: Path, ref: Path) -> None:
+        """Different content is overwritten; a mode-only difference is staged."""
+        (ws / "plain.txt").write_bytes(b"old\n")
+        (ws / "run.sh").write_bytes(b"#!/bin/sh\necho new\n")
+        _git(ws, "add", "--", "plain.txt", "run.sh")
+
+        items, _ = _apply(
+            ws,
+            ref,
+            [("plain.txt", "plain.txt"), ("run.sh", "run.sh")],
+            dry_run=False,
+            overwrite=True,
+        )
+        assert items[0]["outcome"] == "overwritten"
+        assert items[0]["staged"] is None
+        assert (ws / "plain.txt").read_bytes() == b"one\ntwo\nthree\n"
+        assert items[1]["outcome"] == "mode_set"
+        assert items[1]["staged"] is True
+        assert _index_line(ws, "run.sh").startswith("100755 ")
+
+    def test_tracked_without_overwrite_is_refused(self, ws: Path, ref: Path) -> None:
+        """Without overwrite a differing tracked file is left alone."""
+        (ws / "plain.txt").write_bytes(b"old\n")
+        _git(ws, "add", "--", "plain.txt")
+        items, _ = _apply(ws, ref, [("plain.txt", "plain.txt")], dry_run=False)
+        assert items[0]["outcome"] == "refused"
+        assert (ws / "plain.txt").read_bytes() == b"old\n"
+
+
+class TestRealRunStagingRefused:
+    """git add refuses an ignored path; the index check reports it."""
+
+    def test_ignored_untracked_is_written_not_staged(self, ws: Path, ref: Path) -> None:
+        """The file is created, not staged, and the other item completes."""
+        (ws / ".gitignore").write_bytes(b"ignored.sh\n")
+        items, _ = _apply(
+            ws,
+            ref,
+            [("run.sh", "ignored.sh"), ("plain.txt", "plain.txt")],
+            dry_run=False,
+        )
+        item = items[0]
+        assert item["outcome"] == "created"
+        assert item["staged"] is False
+        assert (ws / "ignored.sh").read_bytes() == b"#!/bin/sh\necho new\n"
+        assert NOT_ADDED_WARNING in item["warnings"]
+        assert any("ignored" in w and w != NOT_ADDED_WARNING for w in item["warnings"])
+        assert _index_line(ws, "ignored.sh") == ""
+        assert items[1]["outcome"] == "created"
+        assert (ws / "plain.txt").read_bytes() == b"one\ntwo\nthree\n"
+
+    def test_ignored_identical_is_not_mode_set(self, ws: Path, ref: Path) -> None:
+        """Nothing chmodded and nothing staged: identical, not mode_set."""
+        (ws / ".gitignore").write_bytes(b"ignored.sh\n")
+        (ws / "ignored.sh").write_bytes(b"#!/bin/sh\necho new\n")
+        with patch(f"{_RUN_MODULE}.supports_exec_bit", return_value=False):
+            items, _ = _apply(ws, ref, [("run.sh", "ignored.sh")], dry_run=False)
+        item = items[0]
+        assert item["outcome"] == "identical"
+        assert item["staged"] is False
+        assert NOT_ADDED_WARNING in item["warnings"]
+        assert _index_line(ws, "ignored.sh") == ""
+
+
+class TestRealRunModes:
+    """Executable bits on disk and modes a platform can't apply."""
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX executable bit")
+    def test_posix_file_mode_true_writes_755(self, ws: Path, ref: Path) -> None:
+        """core.fileMode=true: the file is 0o755 under umask 022, nothing staged."""
+        _git(ws, "config", "core.fileMode", "true")
+        old_umask = os.umask(0o022)
+        try:
+            items, _ = _apply(ws, ref, [("run.sh", "run.sh")], dry_run=False)
+        finally:
+            os.umask(old_umask)
+        assert items[0]["outcome"] == "created"
+        assert items[0]["staged"] is None
+        assert os.stat(ws / "run.sh").st_mode & 0o777 == 0o755
+
+    def test_windows_file_mode_true_warns(self, ws: Path, ref: Path) -> None:
+        """No exec bit and core.fileMode=true: a 100755 create warns, 100644 not."""
+        _git(ws, "config", "core.fileMode", "true")
+        with patch(f"{_RUN_MODULE}.supports_exec_bit", return_value=False):
+            items, _ = _apply(
+                ws,
+                ref,
+                [("run.sh", "run.sh"), ("plain.txt", "plain.txt")],
+                dry_run=False,
+            )
+        assert items[0]["outcome"] == "created"
+        assert items[0]["warnings"] == [NOT_APPLIED_WARNING]
+        assert items[0]["staged"] is None
+        assert items[1]["outcome"] == "created"
+        assert items[1]["warnings"] == []
+
+
+class TestRealRunFailures:
+    """Per-item failures and the non-git workspace."""
+
+    def test_write_error_fails_one_item(self, ws: Path, ref: Path) -> None:
+        """An OSError fails its item; the other items are written."""
+
+        def fake_write(abs_path: Path, data: bytes, executable: bool) -> None:
+            if abs_path.name == "run.bat":
+                raise OSError("disk full")
+            write_bytes_atomically(abs_path, data, executable)
+
+        with patch(f"{_RUN_MODULE}.write_bytes_atomically", side_effect=fake_write):
+            items, _ = _apply(
+                ws,
+                ref,
+                [("run.bat", "run.bat"), ("plain.txt", "plain.txt")],
+                dry_run=False,
+            )
+        assert items[0]["outcome"] == "failed"
+        assert "disk full" in items[0]["reason"]
+        assert items[0]["staged"] is None
+        assert not (ws / "run.bat").exists()
+        assert items[1]["outcome"] == "created"
+        assert (ws / "plain.txt").read_bytes() == b"one\ntwo\nthree\n"
+
+    def test_non_git_workspace_writes_raw_bytes(
+        self, tmp_path: Path, ref: Path
+    ) -> None:
+        """A plain workspace gets the blob's raw bytes and nothing is staged."""
+        plain = tmp_path / "plainws"
+        plain.mkdir()
+        items, notes = _apply(plain, ref, [("run.bat", "run.bat")], dry_run=False)
+        assert notes == [NOT_GIT_NOTE]
+        assert items[0]["outcome"] == "created"
+        assert items[0]["staged"] is None
+        assert (plain / "run.bat").read_bytes() == b"@echo off\necho hi\n"
