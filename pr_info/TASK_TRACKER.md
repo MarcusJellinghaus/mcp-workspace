@@ -54,9 +54,9 @@ See [step_4.md](./steps/step_4.md)
 ### Step 5: `checkout_render.py`: workspace settings, index, filter attributes
 See [step_5.md](./steps/step_5.md)
 
-- [ ] Implementation: tests + `fold_path`, `_folded` via `fold_path`, `open_checkout`, `CheckoutRepo.read_index`, `filter_drivers`
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + `fold_path`, `_folded` via `fold_path`, `open_checkout`, `CheckoutRepo.read_index`, `filter_drivers`
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 6: `checkout_render.py`: render, hash, stage
 See [step_6.md](./steps/step_6.md)
