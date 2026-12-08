@@ -103,9 +103,9 @@ See [step_11.md](./steps/step_11.md)
 ### Step 12: The tool `copy_reference_files`, registration, acceptance tests
 See [step_12.md](./steps/step_12.md)
 
-- [ ] Implementation: acceptance tests + `reference_copy.py`, registration, toolset/schema test updates, schema snapshot
-- [ ] Quality checks (pylint, pytest, mypy, lint-imports, tach) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: acceptance tests + `reference_copy.py`, registration, toolset/schema test updates, schema snapshot
+- [x] Quality checks (pylint, pytest, mypy, lint-imports, tach) — fix all issues
+- [x] Commit message prepared
 
 ### Step 13: Docs
 See [step_13.md](./steps/step_13.md)

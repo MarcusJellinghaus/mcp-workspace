@@ -79,6 +79,9 @@ _.name
 _.description
 _.inputSchema
 
+# Pydantic model settings, read by pydantic's metaclass, never by our code
+_.model_config
+
 # =============================================================================
 # GitHub Operations
 # =============================================================================
