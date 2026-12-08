@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 # Constants for git operations
 PLACEHOLDER_HASH = "0" * 7
 GIT_SHORT_HASH_LENGTH = 7
+_OBJECT_FORMATS = ("sha1", "sha256")
 
 # Keep git from waiting on a human: no terminal credential prompt, no Git
 # Credential Manager dialog, and any editor git would open (rebase --continue,
@@ -313,6 +314,30 @@ def run_git_raw(
     )
     stdout = out if isinstance(out, bytes) else (out or "").encode("utf-8")
     return int(status), stdout, err_text
+
+
+def read_object_format(repo: Repo) -> str:
+    """Return the repository's object format (``rev-parse --show-object-format``).
+
+    There is no fallback: a wrong guess would hide a SHA-1/SHA-256 mismatch.
+
+    Args:
+        repo: Repository to ask
+
+    Returns:
+        ``"sha1"`` or ``"sha256"``.
+
+    Raises:
+        ValueError: If git fails (naming its stderr) or prints anything else
+            (naming the output).
+    """
+    returncode, out, err = run_git_raw(repo, "rev_parse", "--show-object-format")
+    if returncode != 0:
+        raise ValueError(f"Git could not report the object format: {err.strip()}")
+    value = out.decode("utf-8", errors="replace").strip()
+    if value not in _OBJECT_FORMATS:
+        raise ValueError(f"Unknown git object format: {value!r}")
+    return value
 
 
 def is_option_like(value: str) -> bool:

@@ -33,9 +33,9 @@ See [step_1.md](./steps/step_1.md)
 ### Step 2: `RefSnapshot.read_entry`, `common_dir`, `object_format`
 See [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: tests + `RefEntry`, `NotAFileError`, `read_entry`, `common_dir`, `object_format`, `read_object_format`
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + `RefEntry`, `NotAFileError`, `read_entry`, `common_dir`, `object_format`, `read_object_format`
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: `open_ref_snapshot(..., ref=)` resolution
 See [step_3.md](./steps/step_3.md)

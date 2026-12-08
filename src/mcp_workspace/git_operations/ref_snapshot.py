@@ -1,8 +1,9 @@
 """Read a reference project at its ``origin`` default branch.
 
 This module owns every GitPython access needed to read at the ref. Callers
-see ``RefSnapshot``, ``RefFallback`` and the builtin exceptions
-``ValueError``, ``FileNotFoundError`` and ``IsADirectoryError`` — no
+see ``RefSnapshot``, ``RefEntry``, ``RefFallback``, the builtin exceptions
+``ValueError``, ``FileNotFoundError`` and ``IsADirectoryError``, and
+``NotAFileError`` (a ``ValueError`` for a symlink or submodule entry) — no
 GitPython exception type leaves this module.
 """
 
@@ -26,6 +27,7 @@ from .core import (
     _close_repo_safely,
     has_origin,
     open_repo_if_any,
+    read_object_format,
     run_git_raw,
 )
 from .porcelain_parsers import parse_ls_tree_z
@@ -51,6 +53,19 @@ class RefFallback(Enum):
 
     NOT_A_REPO = "not_a_repo"  # plain folder, broken/incomplete .git, missing path
     NO_DEFAULT = "no_default"  # git repo without origin, or no default ref resolves
+
+
+class NotAFileError(ValueError):
+    """The entry at the path is a symlink (120000) or a submodule (160000)."""
+
+
+@dataclass(frozen=True)
+class RefEntry:
+    """One file entry at the ref."""
+
+    data: bytes  # blob content, unaltered
+    mode: str  # "100644" or "100755"
+    blob: str  # full blob id
 
 
 def _guarded(
@@ -143,6 +158,16 @@ class RefSnapshot:
         """Ref and short SHA for messages, e.g. ``origin/main @ 03d1741``."""
         return f"{self.ref} @ {self.sha[:GIT_SHORT_HASH_LENGTH]}"
 
+    @property
+    def common_dir(self) -> str:
+        """The repository's common git directory (``.git`` of the main worktree)."""
+        return str(self.repo.common_dir)
+
+    @cached_property
+    def object_format(self) -> str:
+        """``"sha1"`` or ``"sha256"``; raises ``ValueError`` if git can't tell."""
+        return read_object_format(self.repo)
+
     def list_files(self) -> list[str]:
         """List every file at the ref, in ``git ls-tree -r`` order.
 
@@ -193,6 +218,45 @@ class RefSnapshot:
         if not isinstance(entry, Blob) or entry.mode == _SYMLINK_MODE:
             raise self._not_found(path, shown)
         return _guarded(self.name, _blob_bytes, entry)
+
+    def read_entry(self, path: str, display_path: str | None = None) -> RefEntry:
+        """Read one file at the ref with its mode and blob id.
+
+        Args:
+            path: Tree path, as returned by ``ref_relative_path``
+            display_path: The caller's original path, used verbatim in error
+                messages; defaults to ``path``
+
+        Returns:
+            The blob's bytes (unaltered), its mode and its full id.
+
+        Raises:
+            FileNotFoundError: If nothing is at ``path``.
+            IsADirectoryError: If ``path`` is a directory or the root.
+            NotAFileError: If ``path`` is a symlink or a submodule.
+            ValueError: If git fails.
+        """  # noqa: DOC502 - _not_found builds the error; _guarded raises ValueError
+        shown = path if display_path is None else display_path
+        if path == "":
+            raise IsADirectoryError(f"Path '{shown}' is not a file")
+        tree = self.tree
+        entry = _guarded(self.name, _tree_entry, tree, path)
+        if entry is None:
+            raise self._not_found(path, shown)
+        if isinstance(entry, Tree):
+            raise IsADirectoryError(f"Path '{shown}' is not a file")
+        if isinstance(entry, Submodule) or entry.mode == _SYMLINK_MODE:
+            kind = (
+                "submodule (160000)"
+                if isinstance(entry, Submodule)
+                else "symlink (120000)"
+            )
+            raise NotAFileError(
+                f"Path '{shown}' is a {kind} in {self.where} "
+                f"of reference '{self.name}'; not copied"
+            )
+        data = _guarded(self.name, _blob_bytes, entry)
+        return RefEntry(data=data, mode=f"{entry.mode:o}", blob=entry.hexsha)
 
     def _not_found(self, path: str, shown: str) -> FileNotFoundError:
         """Build the not-found error for ``path``.
