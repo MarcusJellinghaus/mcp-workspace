@@ -1,9 +1,10 @@
-"""Read a reference project at its ``origin`` default branch.
+"""Read a reference project at its ``origin`` default branch or a given ref.
 
 This module owns every GitPython access needed to read at the ref. Callers
 see ``RefSnapshot``, ``RefEntry``, ``RefFallback``, the builtin exceptions
-``ValueError``, ``FileNotFoundError`` and ``IsADirectoryError``, and
-``NotAFileError`` (a ``ValueError`` for a symlink or submodule entry) — no
+``ValueError``, ``FileNotFoundError`` and ``IsADirectoryError``,
+``NotAFileError`` (a ``ValueError`` for a symlink or submodule entry) and
+``RefNotFoundError`` (a ``ValueError`` for a ref that names no commit) — no
 GitPython exception type leaves this module.
 """
 
@@ -26,6 +27,7 @@ from .core import (
     GIT_SHORT_HASH_LENGTH,
     _close_repo_safely,
     has_origin,
+    is_option_like,
     open_repo_if_any,
     read_object_format,
     run_git_raw,
@@ -57,6 +59,10 @@ class RefFallback(Enum):
 
 class NotAFileError(ValueError):
     """The entry at the path is a symlink (120000) or a submodule (160000)."""
+
+
+class RefNotFoundError(ValueError):
+    """A caller-supplied ref does not resolve to a commit in the reference clone."""
 
 
 @dataclass(frozen=True)
@@ -136,6 +142,33 @@ def _resolve_origin_default(repo: Repo) -> tuple[str, str] | None:
         except BadName:
             continue
         return _label(repo, full), commit.hexsha
+    return None
+
+
+def _verify_commit(repo: Repo, spec: str) -> str | None:
+    """Return the full commit SHA ``spec`` peels to, or None if it does not."""
+    returncode, out, _ = run_git_raw(
+        repo, "rev_parse", "--verify", "-q", "--end-of-options", f"{spec}^{{commit}}"
+    )
+    sha = out.decode("utf-8", errors="replace").strip()
+    return sha if returncode == 0 and sha else None
+
+
+def _resolve_ref(repo: Repo, ref: str) -> tuple[str, str] | None:
+    """Return (label, full sha) for ref, or None when it does not resolve.
+
+    The remote-tracking branch ``origin/<name>`` wins over a local branch or
+    tag of the same name; ``origin/`` is stripped only for that lookup, so
+    ``origin/v1`` never falls back to a tag ``v1``. Needs neither ``origin``
+    nor a default branch.
+    """
+    stripped = ref.removeprefix("origin/")
+    sha = _verify_commit(repo, f"{_REMOTES_PREFIX}origin/{stripped}")
+    if sha is not None:
+        return f"origin/{stripped}", sha
+    sha = _verify_commit(repo, ref)
+    if sha is not None:
+        return ref, sha
     return None
 
 
@@ -276,8 +309,10 @@ class RefSnapshot:
 
 
 @contextmanager
-def open_ref_snapshot(path: Path, name: str) -> Iterator[RefSnapshot | RefFallback]:
-    """Open a reference project for reading at ``origin/<default>``.
+def open_ref_snapshot(
+    path: Path, name: str, ref: str | None = None
+) -> Iterator[RefSnapshot | RefFallback]:
+    """Open a reference project for reading at ``origin/<default>`` or ``ref``.
 
     The repository is opened once and closed when the context exits.
     Exceptions raised by the caller's body pass through unchanged.
@@ -285,26 +320,38 @@ def open_ref_snapshot(path: Path, name: str) -> Iterator[RefSnapshot | RefFallba
     Args:
         path: Folder of the reference project
         name: Reference project name, for messages
+        ref: Branch, tag or commit to read instead of the default branch. A
+            branch name resolves to ``origin/<name>`` first; neither
+            ``origin`` nor a default branch is needed.
 
     Yields:
         A ``RefSnapshot``, or ``RefFallback.NOT_A_REPO`` for a plain, broken
-        or missing folder, or ``RefFallback.NO_DEFAULT`` for a repository
-        without ``origin`` or without a resolvable default ref.
+        or missing folder. Without ``ref``, ``RefFallback.NO_DEFAULT`` for a
+        repository without ``origin`` or without a resolvable default ref.
 
     Raises:
-        ValueError: If git fails while resolving the default ref.
+        ValueError: If ``ref`` looks like an option, or git fails while
+            resolving the ref.
+        RefNotFoundError: If ``ref`` does not resolve to a commit.
     """  # noqa: DOC502 - raised by _guarded
+    if ref is not None and is_option_like(ref):
+        raise ValueError(f"Invalid ref: {ref!r}")
     repo = open_repo_if_any(path)
     if repo is None:
         yield RefFallback.NOT_A_REPO
         return
     try:
         repo.git.update_environment(**GIT_NONINTERACTIVE_ENV)
-        resolved = (
-            _guarded(name, _resolve_origin_default, repo)
-            if _guarded(name, has_origin, repo)
-            else None
-        )
+        if ref is not None:
+            resolved = _guarded(name, _resolve_ref, repo, ref)
+            if resolved is None:
+                raise RefNotFoundError(
+                    f"Ref '{ref}' is not in the clone of reference '{name}'"
+                )
+        elif _guarded(name, has_origin, repo):
+            resolved = _guarded(name, _resolve_origin_default, repo)
+        else:
+            resolved = None
         if resolved is None:
             yield RefFallback.NO_DEFAULT
         else:
