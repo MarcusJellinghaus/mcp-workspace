@@ -384,7 +384,8 @@ async def test_get_reference_projects_unchanged(
         "projects": [{"name": "ref", "url": "https://github.com/o/ref"}],
         "usage": (
             "Pass a name as reference_name to the reference file tools, git(), "
-            "the GitHub read tools and check_branch_status (with issue); issues "
+            "the GitHub read tools and check_branch_status (with issue); "
+            "copy_reference_files copies its files into the workspace; issues "
             "can also be created, edited and commented on"
         ),
     }

@@ -110,9 +110,9 @@ See [step_12.md](./steps/step_12.md)
 ### Step 13: Docs
 See [step_13.md](./steps/step_13.md)
 
-- [ ] Implementation: `reference.py` docstring/`usage`, README, LIBRARY_USE, SECURITY, reference-projects, ARCHITECTURE, CLAUDE.md, release notes
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `reference.py` docstring/`usage`, README, LIBRARY_USE, SECURITY, reference-projects, ARCHITECTURE, CLAUDE.md, release notes
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

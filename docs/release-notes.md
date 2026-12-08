@@ -6,6 +6,14 @@
 - `wait_context` is `None` when no wait ran: no timeout requested, no current branch, branch not on the remote (report carries "Push branch to remote…"), or the remote target's managers could not be built.
 - `async_poll_branch_status` and the `check_branch_status` tool output are unchanged.
 
+## Next minor release — copy_reference_files (#462)
+
+- New tool `copy_reference_files(reference_name, files, dry_run=False, overwrite=False, ref=None)` (group `workspace.reference`, `read_only=False`): copies `{source, destination}` items from a reference project into the workspace. Per-item outcomes `created`, `overwritten`, `mode_set`, `identical`, `refused`, `failed`; one item's refusal never stops the others. A differing destination needs `overwrite=True`.
+- Checkout semantics: each file gets the bytes `git checkout` of the workspace would write (its `.gitattributes`, `core.autocrlf`, `core.eol`). A `filter=` destination is refused. A reference read as a local folder, or a non-git workspace, is copied as raw bytes.
+- Mode and staging: the source's executable bit is applied; under `core.fileMode=false` it is staged with `git add --chmod`, only for the call's own destinations, never `-f`. Destinations follow `.mcp-file-access`; a read-only one is refused.
+- `dry_run=True` writes nothing and reports `would_create` / `would_overwrite` / `would_set_mode` with a diff per differing file — a drift check against the reference.
+- `ref` reads a branch, tag or SHA in the reference clone instead of `origin/<default>`; an unknown ref gets one forced fetch.
+
 ## Next minor release — public linked-branch check (#457)
 
 - New `check_linked_branch(manager, issue_number, branch_name) -> LinkedBranchCheck` in `mcp_workspace.checks.linked_branch`: the linked-branch check of `check_branch_status` (no `issue` argument) for an explicit issue number and a caller-built `IssueBranchManager`. Never raises; a failed lookup → `UNKNOWN`. Never returns `NOT_CHECKED`.

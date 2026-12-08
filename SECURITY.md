@@ -28,11 +28,11 @@ The server is meant to enforce the following. A way around any of them is a vuln
 
 File tools:
 
-- Workspace file tools stay inside the project directory. Reference project file tools stay inside that reference project and only read. See [Path Confinement](docs/file-access.md#path-confinement).
+- Workspace file tools stay inside the project directory. Reference project file tools stay inside that reference project and only read, except `copy_reference_files`: it reads there and writes only to the workspace, under the workspace file tools' rules, never into a reference project folder. See [Path Confinement](docs/file-access.md#path-confinement).
 - Workspace file tools refuse any `.git` entry, under any spelling or through a link, and paths matched by the project's gitignore rules that its `.mcp-file-access` does not expose.
-- Reference project reads at `origin/<default>` return tracked content at that ref only — what `git show` already exposes. They refuse a `.git` path under any spelling and a `..` segment; paths are checked lexically, without touching the local checkout.
+- Reference project reads at `origin/<default>` return tracked content at that ref only — what `git show` already exposes. `copy_reference_files` with `ref` reads any commit in the reference clone, which `git show` exposes too. They refuse a `.git` path under any spelling and a `..` segment; paths are checked lexically, without touching the local checkout.
 - Reference project reads of the local folder (not a git repository, or no usable origin default branch) refuse `.git` entries and gitignored paths as the workspace file tools do, using that project's own gitignore rules and `.mcp-file-access`. The gitignore refusal applies to this fallback only.
-- Paths read-only by `.mcp-file-access`, under any spelling or through a link, refuse every write tool: `save_file`, `append_file`, `edit_file`, `delete_this_file`, `move_file` and `delete_directory` (for the source and destination path of every file in the tree), and the `github_issue_view` `body_file` target.
+- Paths read-only by `.mcp-file-access`, under any spelling or through a link, refuse every write tool: `save_file`, `append_file`, `edit_file`, `delete_this_file`, `move_file` and `delete_directory` (for the source and destination path of every file in the tree), every `copy_reference_files` destination, and the `github_issue_view` `body_file` target.
 - `.mcp-file-access` itself is never writable through the file tools, also when it does not exist.
 - An invalid `.mcp-file-access` refuses every write and exposes no gitignored path.
 - `move_file` never makes a file hidden by gitignore rules accessible at its destination.
@@ -55,6 +55,8 @@ Git write tools (`git_branch`, `git_branch_delete`, `git_commit`, `git_push`, `g
 - `git_push_force` uses only `--force-with-lease --force-if-includes`, never plain `--force`.
 - `git_branch_delete` deletes only a local branch whose tip is on GitHub, never the current or default branch, and never deletes a remote branch.
 - No tool amends a commit, passes `--no-verify`, or runs `reset`, `clean` or a checkout of paths.
+
+`copy_reference_files` stages, too: it writes to the workspace index only, and only its own destinations, with `git add --chmod`, never `-f`, so a gitignored destination stays unstaged.
 
 GitHub tools:
 
@@ -79,8 +81,9 @@ In scope are bypasses of the restrictions above, such as:
 
 - reading or writing outside the project or reference project with any tool
 - file tools reaching `.git` or the content of gitignored paths not exposed by `.mcp-file-access` (for reference projects, gitignored content counts only in the local-folder fallback; at `origin/<default>` tracked content is returned by design)
-- reference reads at `origin/<default>` returning anything other than tracked content at that ref
-- file tools or a `body_file` parameter writing a path `.mcp-file-access` makes read-only, or creating or changing `.mcp-file-access`
+- reference reads at `origin/<default>` (or a `copy_reference_files` `ref`) returning anything other than tracked content at that ref
+- file tools, `copy_reference_files` or a `body_file` parameter writing a path `.mcp-file-access` makes read-only, or creating or changing `.mcp-file-access`
+- `copy_reference_files` writing into a reference project, or staging anything other than its own destinations
 - the `git` tool changing anything beyond what `fetch` updates
 - a git write tool bypassing its listed refusals
 - getting untrusted text shown to the agent as trusted
@@ -93,6 +96,7 @@ Out of scope:
 - anything requiring prior access to the user's account, config file or environment
 - what a token can do within its own permissions
 - the reference tools and `git(..., reference_name=...)` fetching a reference project's `origin` over the network, at most once per fetch interval (default 15 minutes, `--reference-fetch-interval-minutes 0` turns it off)
+- `copy_reference_files` fetching once more when its `ref` is not found
 - `git_branch(update=True)` fetching the workspace's `origin` over the network
 - the limitation and the differences from git documented under [Path Confinement](docs/file-access.md#path-confinement)
 - editing any `.gitignore` to lift its rules

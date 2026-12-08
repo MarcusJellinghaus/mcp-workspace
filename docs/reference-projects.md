@@ -13,6 +13,19 @@ How the reference tools read a reference project, and what to expect. Features a
 - **Plain folders**: a folder that is not a git repository is read as-is, with no note, and the local gitignore rules and `.mcp-file-access` apply as for the main project.
 - **Other refs and history**: `git(command="show", args=["<ref>:<path>"], reference_name=...)` reads a file at any ref; `git(command="log", args=["-S<text>", "origin/main"], reference_name=...)` finds the commits that added or removed a string.
 
+## Copying files into the workspace
+
+`copy_reference_files(reference_name, files, dry_run=False, overwrite=False, ref=None)` copies `{source, destination}` items from a reference project into the workspace. It writes only workspace destinations; the reference project stays read-only.
+
+- **One commit**: every source is read at the same commit — `origin/<default>` (auto-fetched as above) or `ref`. The result's `ref` and `commit` name it.
+- **Checkout semantics**: each destination gets the bytes `git checkout` of the workspace would write for that blob at that path: the workspace's `.gitattributes`, `core.autocrlf` and `core.eol` decide line endings. A destination whose bytes differ only in line endings, but which hashes to the same blob, is `identical`, with a note. `.gitattributes` items are written first, so the rest of the batch is rendered with them.
+- **Refusals**: a destination with a `filter=` attribute (its content would pass through the workspace's smudge filter), a symlink or directory destination, one with conflict stages, a duplicate within the call, one inside a reference project folder, and one `.mcp-file-access` makes read-only are refused. Sources that are missing, directories, symlinks or submodules are refused. A refusal or failure affects only its own item.
+- **Overwrite**: a destination whose content or mode differs is refused unless `overwrite=True`.
+- **Executable bit and staging**: the destination gets the source's mode. On POSIX the file is chmodded. Under `core.fileMode=false` (the Windows default) the mode is staged with `git add --chmod=±x` for the call's own destinations only, never with `-f`; this stages the content as well. A gitignored destination exposed by `.mcp-file-access` is written but not staged (`staged: false`, with a warning). On Windows with `core.fileMode=true` the bit can't be set: a tracked mode-only change is refused, and a write that would change the mode gets a warning.
+- **`dry_run`**: writes nothing and takes no locks. Outcomes become `would_create`, `would_overwrite` and `would_set_mode`; each differing file gets a unified diff (capped across the call; `binary, differs` for binary files), and a read-only destination keeps its outcome with the reason `read-only — a real copy would be refused`. Every item `identical` means the workspace copies have not drifted from the reference: use it as a drift check.
+- **`ref`**: a branch, tag or commit SHA in the reference clone; `main` also finds `origin/main`. An unknown ref triggers one forced fetch (none when auto-fetch is off), then is an error. `ref` on a folder that is not a git repository is an error.
+- **Raw bytes**: a reference read as a local folder (not a git repository, or no usable origin default branch), or a non-git workspace, is copied as raw bytes, compared byte for byte, with nothing staged.
+
 ## Known Limitations
 
 - After an upstream default-branch rename, reads follow the old branch until `git remote set-head origin --auto` is run in the reference project.
@@ -55,7 +68,7 @@ The server validates reference projects at startup:
 
 ## Security Notes
 
-- Reference project *files* are **strictly read-only** - no write, edit, or delete file operations are possible
+- Reference project *files* are **strictly read-only** - no write, edit, or delete file operations are possible; `copy_reference_files` writes only workspace destinations, under the workspace's access rules
 - All paths are validated to prevent directory traversal attacks: a `..` segment or a `.git` entry under any spelling is refused
 - At `origin/<default>`, paths are checked lexically against the tree at that ref and only tracked content is returned — what `git show` already exposes
 - When the local folder is read (not a git repository, or no usable origin default branch), the rejections described in [Path Confinement](file-access.md#path-confinement) and the reference project's own gitignore rules and `.mcp-file-access` apply

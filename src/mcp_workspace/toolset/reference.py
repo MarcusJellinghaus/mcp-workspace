@@ -1,4 +1,9 @@
-"""Tool group workspace.reference: read-only access to reference projects."""
+"""Tool group workspace.reference: read access to reference projects.
+
+Every tool here only reads. The group's one writing tool,
+copy_reference_files (in reference_copy.py), writes reference files into the
+workspace, never into a reference project.
+"""
 
 import asyncio
 import logging
@@ -246,6 +251,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 "usage": (
                     "Pass a name as reference_name to the reference file tools, git(), "
                     "the GitHub read tools and check_branch_status (with issue); "
+                    "copy_reference_files copies its files into the workspace; "
                     "issues can also be created, edited and commented on"
                 ),
             }
