@@ -82,9 +82,9 @@ See [step_8.md](./steps/step_8.md)
 ### Step 9: Pure decision: `destination_mode`, `decide`
 See [step_9.md](./steps/step_9.md)
 
-- [ ] Implementation: table-driven tests + `destination_mode`, `DestState`, `Decision`, `decide`
-- [ ] Quality checks (pylint, pytest, mypy) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: table-driven tests + `destination_mode`, `DestState`, `Decision`, `decide`
+- [x] Quality checks (pylint, pytest, mypy) — fix all issues
+- [x] Commit message prepared
 
 ### Step 10: Phase 2, evaluation and dry run: `apply_items(dry_run=True)`
 See [step_10.md](./steps/step_10.md)
