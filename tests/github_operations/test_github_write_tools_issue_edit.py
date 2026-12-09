@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
+import pytest
 from github import GithubException
 
 from mcp_workspace.github_operations.base_manager import IssueIdentityMismatchError
@@ -163,6 +164,7 @@ def test_github_issue_edit_forwards_arguments(
         add_labels=["bug"],
         remove_labels=["wontfix"],
         add_assignees=["alice"],
+        remove_assignees=["bob"],
         state="closed",
     )
 
@@ -173,6 +175,7 @@ def test_github_issue_edit_forwards_arguments(
     assert kwargs["add_labels"] == ["bug"]
     assert kwargs["remove_labels"] == ["wontfix"]
     assert kwargs["add_assignees"] == ["alice"]
+    assert kwargs["remove_assignees"] == ["bob"]
     assert kwargs["state"] == "closed"
 
 
@@ -327,6 +330,7 @@ def test_github_issue_edit_reports_only_requested_arguments(
     assert "add_labels" not in result
     assert "remove_labels" not in result
     assert "add_assignees" not in result
+    assert "remove_assignees" not in result
     assert "body" not in result
 
 
@@ -687,6 +691,62 @@ def test_github_issue_edit_resolves_me_assignee(
 
     assert result.startswith("Updated issue #42")
     assert mock_mgr.edit_issue.call_args.kwargs["add_assignees"] == ["marcus"]
+
+
+@patch("mcp_workspace.github_operations.issues.IssueManager")
+def test_github_issue_edit_resolves_me_on_remove_side(
+    mock_manager_cls: MagicMock, tools: ToolMap
+) -> None:
+    """'@me' is resolved before the unassign, as on the add side."""
+    mock_mgr = _make_manager(login="marcus")
+    mock_manager_cls.return_value = mock_mgr
+
+    tools["github_issue_edit"](number=42, remove_assignees=["@me"])
+
+    assert mock_mgr.edit_issue.call_args.kwargs["remove_assignees"] == ["marcus"]
+
+
+@patch("mcp_workspace.github_operations.issues.IssueManager")
+def test_github_issue_edit_rejects_me_added_and_own_login_removed(
+    mock_manager_cls: MagicMock, tools: ToolMap
+) -> None:
+    """The overlap check runs after '@me' is resolved, case-insensitively."""
+    mock_mgr = _make_manager(login="marcus")
+    mock_manager_cls.return_value = mock_mgr
+
+    result = tools["github_issue_edit"](
+        number=42, add_assignees=["@me"], remove_assignees=["Marcus"]
+    )
+
+    assert result.startswith("Error:")
+    mock_mgr.edit_issue.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("refetched_assignees", "applied_line", "not_applied_line"),
+    [
+        ([], "Applied: remove_assignees", "Not applied: (none)"),
+        (["Alice"], "Applied: (none)", "Not applied: remove_assignees"),
+    ],
+)
+@patch("mcp_workspace.github_operations.issues.IssueManager")
+def test_github_issue_edit_reports_assignee_removal(
+    mock_manager_cls: MagicMock,
+    refetched_assignees: list[str],
+    applied_line: str,
+    not_applied_line: str,
+    tools: ToolMap,
+) -> None:
+    """A removal is applied only when no requested login is still assigned."""
+    mock_mgr = _make_manager()
+    mock_mgr.edit_issue.side_effect = _recording_edit_issue(["remove_assignees"])
+    mock_mgr.get_issue.return_value = _make_issue(assignees=refetched_assignees)
+    mock_manager_cls.return_value = mock_mgr
+
+    result = tools["github_issue_edit"](number=42, remove_assignees=["alice"])
+
+    assert _line_starting(result, "Applied:") == applied_line
+    assert _line_starting(result, "Not applied:") == not_applied_line
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")

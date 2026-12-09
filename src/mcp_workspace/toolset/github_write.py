@@ -162,6 +162,15 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 description='Usernames to assign; "@me" means the authenticated user'
             ),
         ] = None,
+        remove_assignees: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    'Usernames to unassign; "@me" means the authenticated user; '
+                    "logins not assigned are ignored"
+                )
+            ),
+        ] = None,
         state: Annotated[
             str | None,
             Field(description='New issue state — only "open" or "closed" are accepted'),
@@ -187,8 +196,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         Targets the workspace repository, or a reference project's repository when
         reference_name is given. Only the arguments you pass are changed. Label
         changes are additive and subtractive, never a replacement of the whole set.
-        Workflow status labels (status-*) are rejected on the add and the remove
-        side — use `github_issue_set_status`. When `body` or `body_file` is
+        Assignees can be added and removed the same way; a login in both lists is
+        rejected. Workflow status labels (status-*) are rejected on the add and
+        the remove side — use `github_issue_set_status`. When `body` or `body_file` is
         passed, a malformed `### Base Branch` section (more than one line) is
         rejected before any write, unless the server was started with
         `--no-enforce-base-branch-format`.
@@ -236,6 +246,16 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             if label_error:
                 return label_error
             resolved = resolve_assignees(manager, add_assignees or [])
+            resolved_remove = resolve_assignees(manager, remove_assignees or [])
+            # After "@me" is resolved, so "@me" against the own login is caught
+            overlap = {a.casefold() for a in resolved} & {
+                r.casefold() for r in resolved_remove
+            }
+            if overlap:
+                return (
+                    "Error: cannot both add and remove assignee(s): "
+                    f"{', '.join(sorted(overlap))}"
+                )
 
             reason = ""
             # edit_issue appends one entry per write call it issues, before
@@ -252,6 +272,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                     add_labels=add_labels,
                     remove_labels=remove_labels,
                     add_assignees=resolved or None,
+                    remove_assignees=resolved_remove or None,
                     state=state,
                     attempted_writes=attempted,
                 )
@@ -304,7 +325,14 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 )
                 lines.extend(
                     edit_change_lines(
-                        issue, title, body, state, add_labels, remove_labels, resolved
+                        issue,
+                        title,
+                        body,
+                        state,
+                        add_labels,
+                        remove_labels,
+                        resolved,
+                        resolved_remove,
                     )
                 )
             state_verb = "Issue" if failed_before_write else "Updated issue"

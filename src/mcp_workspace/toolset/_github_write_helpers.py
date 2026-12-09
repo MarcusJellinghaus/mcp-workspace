@@ -154,6 +154,7 @@ def edit_change_lines(
     add_labels: list[str] | None,
     remove_labels: list[str] | None,
     assignees: list[str],
+    remove_assignees: list[str],
 ) -> list[str]:
     """Describe which requested changes are visible in the refetched issue.
 
@@ -168,6 +169,7 @@ def edit_change_lines(
         add_labels: Label names requested to be added, if any.
         remove_labels: Label names requested to be removed, if any.
         assignees: Resolved logins requested to be assigned, if any.
+        remove_assignees: Resolved logins requested to be unassigned, if any.
 
     Returns:
         The "Applied:" and "Not applied:" lines, using "(none)" when empty.
@@ -206,6 +208,11 @@ def edit_change_lines(
             "add_assignees",
             bool(assignees),
             all(a.casefold() in assigned for a in assignees),
+        ),
+        (
+            "remove_assignees",
+            bool(remove_assignees),
+            all(a.casefold() not in assigned for a in remove_assignees),
         ),
     )
     applied = [name for name, requested, landed in checks if requested and landed]

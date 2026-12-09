@@ -64,6 +64,20 @@
       ],
       "default": null
     },
+    "remove_assignees": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "remove_labels": {
       "anyOf": [
         {
