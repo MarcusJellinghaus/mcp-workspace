@@ -52,6 +52,7 @@ class TestIssueManagerEditIssue:
         issue.add_to_labels.assert_not_called()
         issue.remove_from_labels.assert_not_called()
         issue.add_to_assignees.assert_not_called()
+        issue.remove_from_assignees.assert_not_called()
         assert result["number"] == 1
 
     def test_edit_issue_strips_the_title(
@@ -173,7 +174,7 @@ class TestIssueManagerEditIssue:
         self, mock_issue_manager: IssueManager
     ) -> None:
         """Every write call is recorded, in order, for the caller to inspect."""
-        issue = _make_editable_issue(labels=["bug"])
+        issue = _make_editable_issue(labels=["bug"], assignees=["bob"])
         mock_issue_manager._repository.get_issue.return_value = issue
         attempted: list[str] = []
 
@@ -183,10 +184,17 @@ class TestIssueManagerEditIssue:
             add_labels=["enhancement"],
             remove_labels=["bug"],
             add_assignees=["alice"],
+            remove_assignees=["bob"],
             attempted_writes=attempted,
         )
 
-        assert attempted == ["scalars", "add_labels", "remove_labels", "add_assignees"]
+        assert attempted == [
+            "scalars",
+            "add_labels",
+            "remove_labels",
+            "add_assignees",
+            "remove_assignees",
+        ]
 
     def test_edit_issue_records_nothing_when_opening_fetch_fails(
         self, mock_issue_manager: IssueManager
@@ -224,6 +232,45 @@ class TestIssueManagerEditIssue:
 
         issue.add_to_assignees.assert_called_once_with("alice")
         assert result["assignees"] == ["alice"]
+
+    def test_edit_issue_remove_assignees_sends_canonical_login(
+        self, mock_issue_manager: IssueManager
+    ) -> None:
+        """Matched case-insensitively, sent once under the issue's own casing."""
+        issue = _make_editable_issue(assignees=["Alice", "bob"])
+        mock_issue_manager._repository.get_issue.return_value = issue
+
+        mock_issue_manager.edit_issue(1, remove_assignees=["alice", "ALICE"])
+
+        issue.remove_from_assignees.assert_called_once_with("Alice")
+        assert mock_issue_manager._repository.get_issue.call_count == 2
+
+    @pytest.mark.parametrize("remove_assignees", [["carol"], []])
+    def test_edit_issue_remove_assignees_unassigned_is_no_write(
+        self, mock_issue_manager: IssueManager, remove_assignees: list[str]
+    ) -> None:
+        """Nothing to unassign issues no call, so it logs no write."""
+        issue = _make_editable_issue(assignees=["alice"])
+        mock_issue_manager._repository.get_issue.return_value = issue
+        attempted: list[str] = []
+
+        mock_issue_manager.edit_issue(
+            1, remove_assignees=remove_assignees, attempted_writes=attempted
+        )
+
+        issue.remove_from_assignees.assert_not_called()
+        assert attempted == []
+
+    def test_edit_issue_same_assignee_added_and_removed_raises(
+        self, mock_issue_manager: IssueManager
+    ) -> None:
+        """A login on both sides is rejected before the issue is fetched."""
+        with pytest.raises(ValueError, match="both add and remove"):
+            mock_issue_manager.edit_issue(
+                1, add_assignees=["Alice"], remove_assignees=["alice"]
+            )
+
+        mock_issue_manager._repository.get_issue.assert_not_called()
 
     def test_edit_issue_fetches_issue_exactly_twice(
         self, mock_issue_manager: IssueManager

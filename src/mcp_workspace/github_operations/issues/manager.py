@@ -499,6 +499,7 @@ class IssueManager(
         add_labels: list[str] | None = None,
         remove_labels: list[str] | None = None,
         add_assignees: list[str] | None = None,
+        remove_assignees: list[str] | None = None,
         state: str | None = None,
         attempted_writes: list[str] | None = None,
     ) -> IssueData:
@@ -516,6 +517,8 @@ class IssueManager(
             add_labels: Label names to add (optional)
             remove_labels: Label names to remove (optional)
             add_assignees: GitHub usernames to assign (optional)
+            remove_assignees: GitHub usernames to unassign; logins not
+                currently assigned are ignored (optional)
             state: New issue state — 'open' or 'closed' (optional)
             attempted_writes: Optional list this method appends to, one entry
                 per write call, recorded immediately before the call is issued.
@@ -528,7 +531,8 @@ class IssueManager(
 
         Raises:
             ValueError: If the issue number is invalid, a supplied title is
-                empty, or state is neither 'open' nor 'closed'.
+                empty, state is neither 'open' nor 'closed', or a login is in
+                both add_assignees and remove_assignees.
             IssueIdentityMismatchError: If GitHub returns an issue from another
                 repository (the issue was transferred) or with a different number.
 
@@ -546,6 +550,13 @@ class IssueManager(
             raise ValueError("Issue title cannot be empty")
         if state is not None and state not in ("open", "closed"):
             raise ValueError("Issue state must be 'open' or 'closed'")
+        overlap = {a.casefold() for a in add_assignees or []} & {
+            r.casefold() for r in remove_assignees or []
+        }
+        if overlap:
+            raise ValueError(
+                f"Cannot both add and remove assignee(s): {', '.join(sorted(overlap))}"
+            )
 
         # Get repository
         repo = self._get_repository()
@@ -602,6 +613,18 @@ class IssueManager(
         if add_assignees:
             writes.append("add_assignees")
             github_issue.add_to_assignees(*add_assignees)
+
+        # Filtered against the opening fetch, as remove_labels is: a login not
+        # assigned is a no-op with no write recorded, and the issue's own
+        # casing is sent. remove_from_assignees() with no logins would still
+        # send a DELETE, hence the guard.
+        wanted = {login.casefold() for login in remove_assignees or []}
+        unassign = [
+            a.login for a in github_issue.assignees if a.login.casefold() in wanted
+        ]
+        if unassign:
+            writes.append("remove_assignees")
+            github_issue.remove_from_assignees(*unassign)
 
         # Refetch so the returned labels/assignees are the resulting sets
         return issue_to_data(self._get_issue_checked(repo, issue_number))

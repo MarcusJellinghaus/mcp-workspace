@@ -365,7 +365,7 @@ The server exposes the following MCP tools:
 | `github_search` | Searches issues and pull requests in one repository; `is:blocked`, `is:blocking`, `blocked-by:` and `blocking:` use GitHub's advanced search | "Find issues mentioning the reference cache" |
 | `github_label_list` | Lists the labels defined in a repository, from a 24 h label cache shared across sessions; output ends with a `Label cache last updated …` footer, and `refresh_labels=True` reloads the cache | "What labels does this repo use?" |
 | `github_issue_create` | Creates a GitHub issue; the body can come from a project file (`body_file`) | "Open an issue for the failing import check" |
-| `github_issue_edit` | Edits a GitHub issue's title, body or labels; the body can come from a project file (`body_file`) | "Retitle issue 12" |
+| `github_issue_edit` | Edits a GitHub issue's title, body, labels, state or assignees (add/remove); the body can come from a project file (`body_file`) | "Retitle issue 12" |
 | `github_issue_set_status` | Sets an issue's workflow `status-*` label, replacing any other status label — see [Set Issue Status](#set-issue-status) | "Move issue 42 to status-05:plan-ready" |
 | `github_subissue_add` | Links an issue as a sub-issue of another; the reported count is approximate (use `github_subissue_list` for the exact set) | "Make issue 43 a sub-issue of 42" |
 | `github_subissue_list` | Lists an issue's sub-issues; marks open sub-issues that have open blockers | "What are the sub-issues of issue 42?" |
