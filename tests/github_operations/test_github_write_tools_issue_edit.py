@@ -22,51 +22,12 @@ from mcp_workspace.github_operations.issues.types import (
     create_empty_issue_data,
 )
 from tests.conftest import ToolMap
+from tests.github_operations._issue_edit_tool_helpers import (
+    make_issue,
+    make_label,
+    make_manager,
+)
 from tests.github_operations.conftest import make_retry_error
-
-
-def _make_issue(
-    number: int = 42,
-    title: str = "Test issue",
-    body: str = "Issue body text",
-    state: str = "open",
-    labels: list[str] | None = None,
-    assignees: list[str] | None = None,
-) -> IssueData:
-    """Create an IssueData for testing."""
-    return IssueData(
-        number=number,
-        title=title,
-        body=body,
-        state=state,
-        labels=labels or [],
-        assignees=assignees or [],
-        user="alice",
-        created_at="2024-01-01T00:00:00",
-        updated_at="2024-01-02T00:00:00",
-        url="https://github.com/test/repo/issues/42",
-        locked=False,
-        author_association="OWNER",
-    )
-
-
-def _label(name: str) -> dict[str, str]:
-    """Create a LabelData-shaped dict for testing."""
-    return {"name": name, "color": "d73a4a", "description": "", "url": ""}
-
-
-def _make_manager(
-    issue: IssueData | None = None,
-    available_labels: list[dict[str, str]] | None = None,
-    login: str = "marcus",
-) -> MagicMock:
-    """Create a mocked IssueManager with the calls the tool makes."""
-    mock_mgr = MagicMock()
-    mock_mgr.edit_issue.return_value = issue if issue is not None else _make_issue()
-    mock_mgr.get_available_labels.return_value = available_labels or []
-    mock_mgr.github_token = "test-token"
-    mock_mgr._github_client.get_user.return_value.login = login
-    return mock_mgr
 
 
 def _recording_edit_issue(
@@ -118,9 +79,9 @@ def test_github_issue_edit_happy_path(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
     """Reports the resulting issue, labels and assignees in three lines."""
-    mock_manager_cls.return_value = _make_manager(
-        issue=_make_issue(labels=["bug", "enhancement"], assignees=["alice"]),
-        available_labels=[_label("bug"), _label("enhancement")],
+    mock_manager_cls.return_value = make_manager(
+        issue=make_issue(labels=["bug", "enhancement"], assignees=["alice"]),
+        available_labels=[make_label("bug"), make_label("enhancement")],
     )
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -138,7 +99,7 @@ def test_github_issue_edit_empty_collections_render_none(
     tools: ToolMap,
 ) -> None:
     """Empty label and assignee sets render as '(none)', not as blanks."""
-    mock_manager_cls.return_value = _make_manager(issue=_make_issue())
+    mock_manager_cls.return_value = make_manager(issue=make_issue())
 
     result = tools["github_issue_edit"](number=42, body="New body")
 
@@ -151,9 +112,9 @@ def test_github_issue_edit_forwards_arguments(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
     """Every requested argument reaches edit_issue."""
-    mock_mgr = _make_manager(
-        issue=_make_issue(state="closed", labels=["bug"], assignees=["alice"]),
-        available_labels=[_label("bug")],
+    mock_mgr = make_manager(
+        issue=make_issue(state="closed", labels=["bug"], assignees=["alice"]),
+        available_labels=[make_label("bug")],
     )
     mock_manager_cls.return_value = mock_mgr
 
@@ -190,9 +151,9 @@ def test_github_issue_edit_sentinel_channel_warns_and_reports(
     tools: ToolMap,
 ) -> None:
     """A swallowed API error still reports the resulting state behind a warning."""
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars"])
-    mock_mgr.get_issue.return_value = _make_issue(title="New title")
+    mock_mgr.get_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -211,7 +172,7 @@ def test_github_issue_edit_exception_channel_warns_and_reports(
     tools: ToolMap,
 ) -> None:
     """A re-raised 403 mid-sequence is a partial write, never a bare error."""
-    mock_mgr = _make_manager(available_labels=[_label("bug")])
+    mock_mgr = make_manager(available_labels=[make_label("bug")])
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(
         ["scalars", "add_labels"],
         error=GithubException(
@@ -219,7 +180,7 @@ def test_github_issue_edit_exception_channel_warns_and_reports(
         ),
     )
     # The title landed before the label add was rejected
-    mock_mgr.get_issue.return_value = _make_issue(title="New title", labels=[])
+    mock_mgr.get_issue.return_value = make_issue(title="New title", labels=[])
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](
@@ -243,14 +204,14 @@ def test_github_issue_edit_value_error_channel_warns_and_reports(
     tools: ToolMap,
 ) -> None:
     """An IssueIdentityMismatchError from the closing refetch is a partial write."""
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(
         ["scalars"],
         error=IssueIdentityMismatchError(
             "Issue #42 belongs to other/repo, not test/repo"
         ),
     )
-    mock_mgr.get_issue.return_value = _make_issue(title="New title")
+    mock_mgr.get_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -299,11 +260,11 @@ def test_github_issue_edit_retry_error_mid_sequence_warns_and_reports(
     tools: ToolMap,
 ) -> None:
     """Exhausted retries after a write landed is a partial write, not a crash."""
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(
         ["scalars"], error=make_retry_error(403)
     )
-    mock_mgr.get_issue.return_value = _make_issue(title="New title")
+    mock_mgr.get_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -318,9 +279,9 @@ def test_github_issue_edit_reports_only_requested_arguments(
     tools: ToolMap,
 ) -> None:
     """Arguments the caller never passed appear in neither Applied nor Not applied."""
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars"])
-    mock_mgr.get_issue.return_value = _make_issue(title="New title")
+    mock_mgr.get_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -345,11 +306,11 @@ def test_github_issue_edit_case_differing_label_counts_as_applied(
     "bug", so an exact-match comparison against the refetched set would report a
     change that did land as "Not applied".
     """
-    mock_mgr = _make_manager(available_labels=[_label("bug"), _label("wontfix")])
+    mock_mgr = make_manager(available_labels=[make_label("bug"), make_label("wontfix")])
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(
         ["add_labels", "remove_labels"]
     )
-    mock_mgr.get_issue.return_value = _make_issue(labels=["bug"])
+    mock_mgr.get_issue.return_value = make_issue(labels=["bug"])
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](
@@ -371,9 +332,9 @@ def test_github_issue_edit_case_differing_assignee_counts_as_applied(
     canonical spelling, so an exact-match comparison would report an assignment
     that did land as "Not applied".
     """
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["add_assignees"])
-    mock_mgr.get_issue.return_value = _make_issue(assignees=["MarcusJellinghaus"])
+    mock_mgr.get_issue.return_value = make_issue(assignees=["MarcusJellinghaus"])
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, add_assignees=["marcusjellinghaus"])
@@ -398,9 +359,9 @@ def test_github_issue_edit_reports_assignee_removal(
     tools: ToolMap,
 ) -> None:
     """A removal is applied only when no requested login is still assigned."""
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["remove_assignees"])
-    mock_mgr.get_issue.return_value = _make_issue(assignees=refetched_assignees)
+    mock_mgr.get_issue.return_value = make_issue(assignees=refetched_assignees)
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, remove_assignees=["alice"])
@@ -415,9 +376,9 @@ def test_github_issue_edit_body_differing_only_in_line_endings_is_applied(
     tools: ToolMap,
 ) -> None:
     """A body GitHub stored with normalised newlines still counts as Applied."""
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars"])
-    mock_mgr.get_issue.return_value = _make_issue(body="line one\nline two\n")
+    mock_mgr.get_issue.return_value = make_issue(body="line one\nline two\n")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, body="line one\r\nline two\r\n")
@@ -437,9 +398,9 @@ def test_github_issue_edit_title_differing_only_in_whitespace_is_applied(
     does, so a byte-for-byte comparison against the request would report a
     title edit that landed as "Not applied".
     """
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars"])
-    mock_mgr.get_issue.return_value = _make_issue(title="New title")
+    mock_mgr.get_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="  New title  ")
@@ -458,9 +419,9 @@ def test_github_issue_edit_failure_before_any_write_does_not_claim_an_update(
     The opening fetch failed, so nothing can have been applied: calling this a
     partial failure or reporting the issue as "Updated" would both be false.
     """
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue([])
-    mock_mgr.get_issue.return_value = _make_issue(title="Old title", labels=["bug"])
+    mock_mgr.get_issue.return_value = make_issue(title="Old title", labels=["bug"])
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -485,7 +446,7 @@ def test_github_issue_edit_unreadable_issue_reports_not_found(
     Saying "edit failed" would imply a partial write that cannot have happened,
     because edit_issue never issued a write call.
     """
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue([])
     mock_mgr.get_issue.return_value = create_empty_issue_data()
     mock_manager_cls.return_value = mock_mgr
@@ -508,9 +469,9 @@ def test_github_issue_edit_swallowed_mid_sequence_failure_is_indeterminate(
     know whether it landed — it names the writes it issued instead of asserting
     an outcome it has no evidence for.
     """
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars", "add_labels"])
-    mock_mgr.get_available_labels.return_value = [_label("bug")]
+    mock_mgr.get_available_labels.return_value = [make_label("bug")]
     # The refetch is swallowed too, so the resulting state cannot be read
     mock_mgr.get_issue.return_value = create_empty_issue_data()
     mock_manager_cls.return_value = mock_mgr
@@ -530,7 +491,7 @@ def test_github_issue_edit_raised_failure_keeps_partial_write_wording(
     tools: ToolMap,
 ) -> None:
     """A re-raised error can arrive after a write landed, so stay non-committal."""
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(
         ["scalars"],
         error=GithubException(
@@ -554,7 +515,7 @@ def test_github_issue_edit_failed_refetch_names_both_failures(
     tools: ToolMap,
 ) -> None:
     """A raising refetch is reported alongside the original failure reason."""
-    mock_mgr = _make_manager()
+    mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(
         ["scalars"],
         error=GithubException(
