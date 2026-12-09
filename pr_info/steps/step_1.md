@@ -101,10 +101,10 @@ if overlap:
 ...
 # after the add_assignees block, before the refetch
 wanted = {login.casefold() for login in remove_assignees or []}
-removable = [a.login for a in github_issue.assignees if a.login.casefold() in wanted]
-if removable:  # remove_from_assignees() with no args would still send a DELETE
+unassign = [a.login for a in github_issue.assignees if a.login.casefold() in wanted]
+if unassign:  # remove_from_assignees() with no args would still send a DELETE
     writes.append("remove_assignees")
-    github_issue.remove_from_assignees(*removable)
+    github_issue.remove_from_assignees(*unassign)
 ```
 
 Add a short comment on the filter: it uses the opening fetch, so an unassigned
