@@ -23,6 +23,7 @@ New class `TestOpenPrs` in `test_pull_requests_snapshot.py`:
    - `cache.open_prs() is not cache.open_prs()`, so each call returns a new list.
 2. `test_recent_snapshot_reused` — `_write(_snapshot(timedelta(seconds=10)))`, load with `_repo()`. `open_prs()` returns `[_open_pr(1, "1-a")]` and `get_pulls` is not called.
 3. `test_rate_limit_raises_and_save_is_noop` — `repo.get_pulls.side_effect = _rate_limit()`. `open_prs()` raises `GitHubRateLimitError`; after `cache.save()`, `_path()` does not exist.
+4. `test_bypass_forces_fetch` — `_write(_snapshot(timedelta(seconds=10)))` (recent and complete), `repo = _repo([_mock_pr(1, "1-a")])`, `cache = PullRequestCache.load(_manager(repo), bypass_prs=frozenset({1}))`. Call `cache.open_prs()`; `repo.get_pulls.assert_called_once()`.
 
 ## WHAT / HOW — implementation
 
