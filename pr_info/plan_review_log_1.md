@@ -16,3 +16,20 @@ tasks
 
 applied
 applied
+
+## Round 2 — 2026-12-10
+
+**Findings**:
+
+`pr_info/steps/step_2.md:18` — low — `TestOpenPrs` has no test that a non-empty `bypass_prs` makes `open_prs()` fetch a new snapshot even when a recent, complete snapshot is on disk. The issue's change 1 names this rule and asks for "unit tests for each point". Add a case: `_write(_snapshot(timedelta(seconds=10)))`, then `PullRequestCache.load(_manager(repo), bypass_prs=frozenset({1}))`, then `open_prs()`, then `repo.get_pulls.assert_called_once()`.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_2.md around line 18, add a `TestOpenPrs` case showing that a non-empty `bypass_prs` forces a fresh fetch even when a recent, complete snapshot is on disk. Steps: write `_write(_snapshot(timedelta(seconds=10)))`, call `PullRequestCache.load(_manager(repo), bypass_prs=frozenset({1}))`, call `open_prs()`, then assert `repo.get_pulls.assert_called_once()`.
+
+**Changes**:
+
+applied
+applied
