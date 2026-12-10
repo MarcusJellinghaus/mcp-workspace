@@ -23,6 +23,23 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: List fields in `OpenPullRequest`, parsing, snapshot reuse guard
+
+See [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation (tests + production code): test helpers, parser / reuse-guard / merge tests, `_logins`, `_parse_pr` fields, `_LIST_FIELDS` guard in `_snapshot_or_fetch`, module docstring, README, release notes
+- [ ] Quality checks (format, mypy, ruff, pytest caching tests + unit suite) — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: Public `PullRequestCache.open_prs()`
+
+See [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation (tests + production code): `TestOpenPrs`, `open_prs()` / `_open_prs`, module docstring, README, release notes
+- [ ] Quality checks (format, mypy, ruff, pytest caching tests + unit suite) — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against `main`
+- [ ] PR summary prepared
