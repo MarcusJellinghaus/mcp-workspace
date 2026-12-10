@@ -210,20 +210,11 @@ All four are safe to delete; they are rebuilt on the next run. A corrupt or vers
 | Label events | issue `updated_at` | — |
 | Branch lookup (found / not found / ambiguous) | issue `updated_at` | — |
 
-A relabel bumps the issue's `updated_at` and so invalidates every entry for that issue. Creating a branch with `create_remote_branch_for_issue` deletes its branch-lookup entry. The cached `mergeable_state` is reliable for conflict detection (`dirty`) only.
-
-`mergeable_state`, `ci_status`, `alerts` and `feedback` accept `issue=None` for a PR without an issue; such entries are not invalidated by a relabel. One entry per PR slot: calls with and without the issue replace each other's entry.
-
-`PullRequestCache.load(manager, bypass_prs=frozenset({N}))` re-fetches every slot of PR N for that run and replaces its stored entries with the new final results; a non-empty `bypass_prs` also re-fetches the open-PR snapshot within the 60 s protection.
+A relabel bumps the issue's `updated_at` and so invalidates every entry for that issue. Creating a branch with `create_remote_branch_for_issue` deletes its branch-lookup entry. The cached `mergeable_state` is reliable for conflict detection (`dirty`) only. `mergeable_state`, `ci_status`, `alerts` and `feedback` accept `issue=None` for a PR without an issue; such entries are not invalidated by a relabel. One entry per PR slot: calls with and without the issue replace each other's entry. `PullRequestCache.load(manager, bypass_prs=frozenset({N}))` re-fetches every slot of PR N for that run and replaces its stored entries with the new final results; a non-empty `bypass_prs` also re-fetches the open-PR snapshot within the 60 s protection.
 
 ### What stays live
 
-- `set_status` and label transitions
-- `create_plan` prerequisites
-- `fix_conflict` mergeability polling
-- CI wait loops in `check_branch_status` / `create_pr`
-- CI status for a branch without an open PR
-- All MCP server tools, except the label lists of `github_label_list` and `github_issue_set_status`
+`set_status` and label transitions; `create_plan` prerequisites; `fix_conflict` mergeability polling; CI wait loops in `check_branch_status` / `create_pr`; CI status for a branch without an open PR; all MCP server tools, except the label lists of `github_label_list` and `github_issue_set_status`.
 
 ### Concurrency
 
