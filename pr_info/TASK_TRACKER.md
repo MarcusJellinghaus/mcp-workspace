@@ -43,9 +43,9 @@ See [step_2.md](./steps/step_2.md)
 
 See [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation: README table "What is cached", issue-less / bypass paragraphs, "Concurrency" paragraph; new top section in `docs/release-notes.md`
-- [ ] Quality checks (unit suite) — fix all issues
-- [ ] Commit message prepared: `docs(caching): PullRequestCache bypass, PR-only fingerprints, cache lock`
+- [x] Implementation: README table "What is cached", issue-less / bypass paragraphs, "Concurrency" paragraph; new top section in `docs/release-notes.md`
+- [x] Quality checks (unit suite) — fix all issues
+- [x] Commit message prepared: `docs(caching): PullRequestCache bypass, PR-only fingerprints, cache lock`
 
 ## Pull Request
 
