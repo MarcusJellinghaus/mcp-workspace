@@ -26,7 +26,7 @@ The new keys and the reuse guard belong in one commit: without the guard, a rece
 
 In `TestParser`:
 
-1. `test_parse_missing_list_fields` — a `types.SimpleNamespace` list item with every attribute `_parse_pr` used before (number, head, base, updated_at, user, author_association, draft) but none of the four new attributes. Expect `title == ""`, `html_url == ""`, `assignees == []`, `requested_reviewers == []`.
+1. `test_parse_missing_list_fields` — a `types.SimpleNamespace` list item with every attribute `_parse_pr` used before (number, head, base, updated_at, user, author_association, draft) but none of the four new attributes. Pass it as `_parse_pr(cast(PullRequest, item))` (`cast` from `typing`, `PullRequest` from `github.PullRequest`): mypy runs strict on `tests.*`. Expect `title == ""`, `html_url == ""`, `assignees == []`, `requested_reviewers == []`.
 2. `test_parse_real_payload` — parametrised over two payloads, each building a real `github.PullRequest.PullRequest(requester, {}, payload)` with `requester = Mock()`:
    - `full`: `title`, `html_url`, `assignees=[{"login": "bob"}]`, `requested_reviewers=[{"login": "carol"}]` → those values.
    - `null`: `title=None`, `html_url=None`, `assignees=None`, `requested_reviewers=None` → `""`, `""`, `[]`, `[]`. The other fields are still parsed, e.g. `number`, `head_branch`.
