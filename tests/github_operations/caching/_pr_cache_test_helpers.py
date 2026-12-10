@@ -136,8 +136,8 @@ class _Env:
         self.issue = Mock()
         self.manager._get_issue_checked.return_value = self.issue
 
-    def load(self) -> PullRequestCache:
-        return PullRequestCache.load(self.manager)
+    def load(self, bypass_prs: frozenset[int] = frozenset()) -> PullRequestCache:
+        return PullRequestCache.load(self.manager, bypass_prs=bypass_prs)
 
 
 def _pr_list_item(number: int) -> Mock:
@@ -180,7 +180,9 @@ def _expire_slot(number: int, slot: str) -> None:
     _path().write_text(json.dumps(data), encoding="utf-8")
 
 
-def _one_run(env: _Env, method: str, pr: OpenPullRequest, issue: IssueData) -> Any:
+def _one_run(
+    env: _Env, method: str, pr: OpenPullRequest, issue: IssueData | None
+) -> Any:
     """Load, call one slot method, save."""
     cache = env.load()
     value = getattr(cache, method)(pr, issue)

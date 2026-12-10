@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — PullRequestCache bypass and PR-only fingerprints (#478)
+
+- `PullRequestCache.load(pr_manager, *, bypass_prs=frozenset())`: PRs in `bypass_prs` ignore their stored results for that run; `save()` replaces their entries with the run's final results. A non-empty set re-fetches the open-PR snapshot and base tips.
+- `mergeable_state(pr, issue=None)`, `ci_status(pr, issue=None)`, `alerts(pr, issue=None)`, `feedback(pr, issue=None)`: without an issue the fingerprint uses the PR's `updated_at`. `label_events(pr, issue)` unchanged.
+- Existing calls are unaffected.
+
 ## Next minor release — git describe and reflog (#470)
 
 - `git` tool: new command `describe` (`--tags`, `--all`, `--long`, `--always`, `--abbrev`, `--exact-match`, `--first-parent`, `--contains`, `--candidates`, `--match`, `--exclude`). `--dirty` and `--broken` are not allowed. Failures raise like `rev_parse`.

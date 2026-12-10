@@ -213,6 +213,8 @@ _._git_mocks  # name="git_mocks"
 _._mocks  # name="mocks"
 # Fixture for issue #374 PullRequestCache alerts-slot tests, reached through its name= alias
 _._fetch  # name="fetch"
+# Fixture for PullRequestCache bypass tests, reached through its name= alias
+_._list_events  # name="list_events"
 # Autouse fixture defaulting fetch_rules to no rulesets (issue #350, pytest collection only)
 _._default_rules_empty
 # Autouse fixture clearing the per-process repository cache (issue #360, pytest collection only)
