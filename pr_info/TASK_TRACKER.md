@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests in `test_pull_requests_bypass_and_pr_only.py` (`TestPrOnlyFingerprint` + single tests), `_one_run` accepts `issue: IssueData | None`; `_fp_root` helper and `issue=None` on `mergeable_state`, `ci_status`, `alerts`, `feedback` (+ docstrings)
-- [ ] Quality checks (format, mypy, ruff, pytest `tests/github_operations/caching`) — fix all issues
-- [ ] Commit message prepared: `feat(caching): PR-only fingerprints for PullRequestCache slot methods`
+- [x] Implementation: tests in `test_pull_requests_bypass_and_pr_only.py` (`TestPrOnlyFingerprint` + single tests), `_one_run` accepts `issue: IssueData | None`; `_fp_root` helper and `issue=None` on `mergeable_state`, `ci_status`, `alerts`, `feedback` (+ docstrings)
+- [x] Quality checks (format, mypy, ruff, pytest `tests/github_operations/caching`) — fix all issues
+- [x] Commit message prepared: `feat(caching): PR-only fingerprints for PullRequestCache slot methods`
 
 ### Step 2: Bypass cached results for chosen PRs
 

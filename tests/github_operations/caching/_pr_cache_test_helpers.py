@@ -180,7 +180,9 @@ def _expire_slot(number: int, slot: str) -> None:
     _path().write_text(json.dumps(data), encoding="utf-8")
 
 
-def _one_run(env: _Env, method: str, pr: OpenPullRequest, issue: IssueData) -> Any:
+def _one_run(
+    env: _Env, method: str, pr: OpenPullRequest, issue: IssueData | None
+) -> Any:
     """Load, call one slot method, save."""
     cache = env.load()
     value = getattr(cache, method)(pr, issue)

@@ -8,10 +8,10 @@ whole, and results for PRs not in it are pruned.
 
 Layer 2 keeps five result slots per PR (``mergeable_state``, ``ci``,
 ``alerts``, ``feedback``, ``label_events``). Each entry stores a fingerprint
-``fp`` that starts with the issue's ``updated_at``; a hit needs a matching
-``fp`` and an unexpired entry. Not-final results are returned but never
-stored. Fetch errors propagate without storing anything, except a 403/404 on
-code-scanning alerts, which is stored as a skip.
+``fp`` that starts with the issue's ``updated_at`` (the PR's own without an
+issue); a hit needs a matching ``fp`` and an unexpired entry. Not-final
+results are returned but never stored. Fetch errors propagate without storing
+anything, except a 403/404 on code-scanning alerts, which is stored as a skip.
 """
 
 from __future__ import annotations
@@ -144,6 +144,11 @@ def _fetch_ci_status(
     return CIStatusData(run=run_data, jobs=[]), final
 
 
+def _fp_root(pr: OpenPullRequest, issue: IssueData | None) -> str | None:
+    """Return fingerprint position 0: the issue's ``updated_at``, else the PR's own."""
+    return issue["updated_at"] if issue is not None else pr["updated_at"]
+
+
 def _valid_snapshot(value: Any) -> dict[str, Any] | None:
     """Return the snapshot if it is well-shaped, else None."""
     if not isinstance(value, dict):
@@ -225,8 +230,12 @@ class PullRequestCache:
         """  # noqa: DOC502  # other fetch errors propagate unchanged
         return self._guarded(self._base_tip, base_branch)
 
-    def mergeable_state(self, pr: OpenPullRequest, issue: IssueData) -> str | None:
+    def mergeable_state(
+        self, pr: OpenPullRequest, issue: IssueData | None = None
+    ) -> str | None:
         """Return the PR's ``mergeable_state``; stored unless ``unknown`` / None.
+
+        Without ``issue`` the fingerprint uses the PR's ``updated_at``.
 
         Raises:
             GitHubRateLimitError: If fetching hit a rate limit; ``save()``
@@ -234,8 +243,12 @@ class PullRequestCache:
         """  # noqa: DOC502  # other fetch errors propagate unchanged
         return self._guarded(self._mergeable_state, pr, issue)
 
-    def ci_status(self, pr: OpenPullRequest, issue: IssueData) -> CIStatusData:
+    def ci_status(
+        self, pr: OpenPullRequest, issue: IssueData | None = None
+    ) -> CIStatusData:
         """Return the aggregate CI status of the PR head; stored once all runs completed.
+
+        Without ``issue`` the fingerprint uses the PR's ``updated_at``.
 
         Raises:
             GitHubRateLimitError: If fetching hit a rate limit; ``save()``
@@ -243,14 +256,17 @@ class PullRequestCache:
         """  # noqa: DOC502  # other fetch errors propagate unchanged
         return self._guarded(self._ci_status, pr, issue)
 
-    def alerts(self, pr: OpenPullRequest, issue: IssueData) -> AlertsResult:
+    def alerts(
+        self, pr: OpenPullRequest, issue: IssueData | None = None
+    ) -> AlertsResult:
         """Return the PR head's open code-scanning alerts; stored once CI on the head is final.
 
         Act only on ``final: True``. While any CI run on ``head_sha`` is not completed
         (or there are no runs, or a run is stuck in ``waiting`` / ``action_required``)
         no alerts request is made and ``{"alerts": [], "skipped": None, "final": False}``
         is returned — ``final`` never becomes True for such a head. A 403/404 that is
-        not a rate limit is stored as ``skipped``.
+        not a rate limit is stored as ``skipped``. Without ``issue`` the fingerprint uses
+        the PR's ``updated_at``.
 
         Raises:
             GitHubRateLimitError: If fetching hit a rate limit; ``save()``
@@ -258,8 +274,12 @@ class PullRequestCache:
         """  # noqa: DOC502  # other fetch errors propagate unchanged
         return self._guarded(self._alerts, pr, issue)
 
-    def feedback(self, pr: OpenPullRequest, issue: IssueData) -> PRFeedback:
+    def feedback(
+        self, pr: OpenPullRequest, issue: IssueData | None = None
+    ) -> PRFeedback:
         """Return PR feedback without alerts; stored unless a section is unavailable.
+
+        Without ``issue`` the fingerprint uses the PR's ``updated_at``.
 
         Raises:
             GitHubRateLimitError: If fetching (or any feedback section) hit a
@@ -416,8 +436,10 @@ class PullRequestCache:
             "expires_at": new_expiry(utc_now()),
         }
 
-    def _mergeable_state(self, pr: OpenPullRequest, issue: IssueData) -> str | None:
-        fp = [issue["updated_at"], pr["head_sha"], self._base_tip(pr["base_branch"])]
+    def _mergeable_state(
+        self, pr: OpenPullRequest, issue: IssueData | None
+    ) -> str | None:
+        fp = [_fp_root(pr, issue), pr["head_sha"], self._base_tip(pr["base_branch"])]
         hit, value = self._cached(pr, "mergeable_state", fp)
         if hit:
             cached: str | None = value
@@ -427,8 +449,8 @@ class PullRequestCache:
             self._store(pr, "mergeable_state", fp, state)
         return state
 
-    def _ci_status(self, pr: OpenPullRequest, issue: IssueData) -> CIStatusData:
-        fp = [issue["updated_at"], pr["head_sha"]]
+    def _ci_status(self, pr: OpenPullRequest, issue: IssueData | None) -> CIStatusData:
+        fp = [_fp_root(pr, issue), pr["head_sha"]]
         hit, value = self._cached(pr, "ci", fp)
         if hit:
             cached: CIStatusData = value
@@ -440,8 +462,8 @@ class PullRequestCache:
             self._store(pr, "ci", fp, status)
         return status
 
-    def _alerts(self, pr: OpenPullRequest, issue: IssueData) -> AlertsResult:
-        fp = [issue["updated_at"], pr["head_sha"]]
+    def _alerts(self, pr: OpenPullRequest, issue: IssueData | None) -> AlertsResult:
+        fp = [_fp_root(pr, issue), pr["head_sha"]]
         hit, value = self._cached(pr, "alerts", fp)
         if hit:
             cached: AlertsResult = value
@@ -471,8 +493,8 @@ class PullRequestCache:
         self._store(pr, "alerts", fp, result)
         return result
 
-    def _feedback(self, pr: OpenPullRequest, issue: IssueData) -> PRFeedback:
-        fp = [issue["updated_at"], pr["updated_at"]]
+    def _feedback(self, pr: OpenPullRequest, issue: IssueData | None) -> PRFeedback:
+        fp = [_fp_root(pr, issue), pr["updated_at"]]
         hit, value = self._cached(pr, "feedback", fp)
         if hit:
             cached: PRFeedback = value
