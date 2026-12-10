@@ -1,13 +1,13 @@
 """Disk cache for open pull requests and their fingerprinted results.
 
 One run-scoped object per repo: ``PullRequestCache.load(pr_manager)``, then
-query methods, then ``save()`` once. Layer 1 is a snapshot of the open-PR
-list plus base-branch tip SHAs; within ``DUPLICATE_PROTECTION_SECONDS`` of
-its ``fetched_at`` neither is re-fetched. On save the newer snapshot wins
-whole, and results for PRs not in it are pruned. Snapshot PRs carry title,
-URL, assignee logins and requested-reviewer logins from the list payload; a
-loaded snapshot whose PRs lack these keys is fetched again even inside the
-window.
+query methods (``open_prs()`` returns the snapshot's PR list), then
+``save()`` once. Layer 1 is a snapshot of the open-PR list plus base-branch
+tip SHAs; within ``DUPLICATE_PROTECTION_SECONDS`` of its ``fetched_at``
+neither is re-fetched. On save the newer snapshot wins whole, and results
+for PRs not in it are pruned. Snapshot PRs carry title, URL, assignee logins
+and requested-reviewer logins from the list payload; a loaded snapshot whose
+PRs lack these keys is fetched again even inside the window.
 
 Layer 2 keeps five result slots per PR (``mergeable_state``, ``ci``,
 ``alerts``, ``feedback``, ``label_events``). Each entry stores a fingerprint
@@ -277,6 +277,19 @@ class PullRequestCache:
         """  # noqa: DOC502  # other fetch errors propagate unchanged
         return self._guarded(self._find_pr, branch)
 
+    def open_prs(self) -> list[OpenPullRequest]:
+        """Return the repo's open PRs from this run's snapshot.
+
+        Fetched under the same rules as ``find_pr`` (60 s duplicate protection;
+        a non-empty ``bypass_prs`` forces a fetch). A new list of the snapshot's
+        dicts, in API order: treat the dicts as read-only.
+
+        Raises:
+            GitHubRateLimitError: If fetching hit a rate limit; ``save()``
+                then becomes a no-op.
+        """  # noqa: DOC502  # other fetch errors propagate unchanged
+        return self._guarded(self._open_prs)
+
     def base_tip(self, base_branch: str) -> str:
         """Return the tip SHA of a base branch, fetched once per snapshot.
 
@@ -465,6 +478,10 @@ class PullRequestCache:
                 found: OpenPullRequest = pr
                 return found
         return None
+
+    def _open_prs(self) -> list[OpenPullRequest]:
+        prs: list[OpenPullRequest] = list(self._snapshot_or_fetch()["prs"].values())
+        return prs
 
     def _base_tip(self, base_branch: str) -> str:
         base_tips: dict[str, str] = self._snapshot_or_fetch()["base_tips"]

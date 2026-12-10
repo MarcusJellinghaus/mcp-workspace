@@ -289,6 +289,42 @@ class TestFindPr:
             cache.find_pr("5-x")
 
 
+class TestOpenPrs:
+    """Tests for PullRequestCache.open_prs."""
+
+    def test_returns_list_fields_without_per_pr_request(self) -> None:
+        repo = _repo([_mock_pr(1, "1-a"), _mock_pr(2, "2-b")])
+        cache = PullRequestCache.load(_manager(repo))
+        assert cache.open_prs() == [_open_pr(1, "1-a"), _open_pr(2, "2-b")]
+        assert [c[0] for c in repo.method_calls] == ["get_pulls"]
+        assert cache.open_prs() is not cache.open_prs()
+
+    def test_recent_snapshot_reused(self) -> None:
+        _write(_snapshot(timedelta(seconds=10)))
+        repo = _repo()
+        cache = PullRequestCache.load(_manager(repo))
+        assert cache.open_prs() == [_open_pr(1, "1-a")]
+        repo.get_pulls.assert_not_called()
+
+    def test_rate_limit_raises_and_save_is_noop(self) -> None:
+        repo = _repo()
+        repo.get_pulls.side_effect = _rate_limit()
+        cache = PullRequestCache.load(_manager(repo))
+
+        with pytest.raises(GitHubRateLimitError):
+            cache.open_prs()
+        cache.save()
+
+        assert not _path().exists()
+
+    def test_bypass_forces_fetch(self) -> None:
+        _write(_snapshot(timedelta(seconds=10)))
+        repo = _repo([_mock_pr(1, "1-a")])
+        cache = PullRequestCache.load(_manager(repo), bypass_prs=frozenset({1}))
+        cache.open_prs()
+        repo.get_pulls.assert_called_once()
+
+
 class TestDuplicateProtection:
     """Snapshot reuse within DUPLICATE_PROTECTION_SECONDS."""
 

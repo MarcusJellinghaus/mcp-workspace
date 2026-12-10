@@ -4,6 +4,7 @@
 
 - `OpenPullRequest` gains `title`, `html_url`, `assignees` and `requested_reviewers` (user logins, pending requests only), parsed from the open-PR list without extra requests. The keys are `NotRequired`; read them with `.get()`.
 - A cache file without them is fetched again once; there is no version bump and stored results are kept.
+- New `PullRequestCache.open_prs() -> list[OpenPullRequest]`: all open PRs of the repo from the snapshot, with the same snapshot rules (60 s duplicate protection, `bypass_prs` forces a fetch) and rate-limit handling as `find_pr`. The returned dicts are read-only; there is no order guarantee.
 
 ## Next minor release — PullRequestCache bypass and PR-only fingerprints (#478)
 
