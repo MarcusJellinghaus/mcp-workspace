@@ -42,8 +42,10 @@ No change to `_cached`, `_store`, `_snapshot_or_fetch`, `_merged_snapshot`, slot
 - `load` passes `bypass_prs=bypass_prs` to `cls(...)`.
 - `load` docstring, Args: `bypass_prs: PRs whose stored results are ignored and, on save,
   replaced by this run's final results; non-empty also forces a new open-PR snapshot.`
-- `save` docstring: add "A PR in ``bypass_prs`` keeps only this run's final slots (a slot a
-  concurrent run stored for it in between is lost; it is fetched again later)."
+- `save` docstring: reword "No-op after a rate limit or when nothing was fetched" to "No-op
+  after a rate limit, or when nothing was fetched and ``bypass_prs`` is empty", and add "A PR
+  in ``bypass_prs`` keeps only this run's final slots (a slot a concurrent run stored for it
+  in between is lost; it is fetched again later)."
 - Module docstring: one sentence — "``load(..., bypass_prs=...)`` ignores the stored results of
   the given PRs for one run, replaces them on save, and fetches a new snapshot."
 
