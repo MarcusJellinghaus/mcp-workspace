@@ -12,6 +12,8 @@ Layer 2 keeps five result slots per PR (``mergeable_state``, ``ci``,
 issue); a hit needs a matching ``fp`` and an unexpired entry. Not-final
 results are returned but never stored. Fetch errors propagate without storing
 anything, except a 403/404 on code-scanning alerts, which is stored as a skip.
+``load(..., bypass_prs=...)`` ignores the stored results of the given PRs for
+one run, replaces them on save, and fetches a new snapshot.
 """
 
 from __future__ import annotations
@@ -187,12 +189,26 @@ def _valid_results(value: Any) -> dict[str, dict[str, Any]]:
 class PullRequestCache:
     """Run-scoped cache of open PRs and per-PR results for one repo."""
 
-    def __init__(self, pr_manager: PullRequestManager, data: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        pr_manager: PullRequestManager,
+        data: dict[str, Any],
+        *,
+        bypass_prs: frozenset[int] = frozenset(),
+    ) -> None:
         self._pr_manager = pr_manager
         self.repo_identifier = pr_manager.repo_identifier
         self._path = cache_file_path(self.repo_identifier, _SUFFIX)
-        self._loaded_snapshot = _valid_snapshot(data.get("snapshot"))
-        self._loaded_results = _valid_results(data.get("results", {}))
+        # Result keys are strings; decided once so lookups and fetches stay unchanged.
+        self._bypass = frozenset(str(n) for n in bypass_prs)
+        self._loaded_snapshot = (
+            None if self._bypass else _valid_snapshot(data.get("snapshot"))
+        )
+        self._loaded_results = {
+            key: slots
+            for key, slots in _valid_results(data.get("results", {})).items()
+            if key not in self._bypass
+        }
         self._fetched_results: dict[str, dict[str, Any]] = {}
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_dirty = False
@@ -200,17 +216,27 @@ class PullRequestCache:
         self._repo: Repository | None = None
 
     @classmethod
-    def load(cls, pr_manager: PullRequestManager) -> PullRequestCache:
+    def load(
+        cls,
+        pr_manager: PullRequestManager,
+        *,
+        bypass_prs: frozenset[int] = frozenset(),
+    ) -> PullRequestCache:
         """Load the cache file for the manager's repository. Never raises on bad data.
 
         Args:
             pr_manager: PR manager of the repository to cache results for.
+            bypass_prs: PRs whose stored results are ignored and, on save,
+                replaced by this run's final results; non-empty also forces a
+                new open-PR snapshot.
 
         Returns:
             A cache seeded with the contents of the file on disk.
         """
         path = cache_file_path(pr_manager.repo_identifier, _SUFFIX)
-        return cls(pr_manager, load_json(path, PRS_CACHE_VERSION))
+        return cls(
+            pr_manager, load_json(path, PRS_CACHE_VERSION), bypass_prs=bypass_prs
+        )
 
     def find_pr(self, branch: str) -> OpenPullRequest | None:
         """Return the open PR whose head is ``<owner>:<branch>``, else None.
@@ -299,10 +325,14 @@ class PullRequestCache:
     def save(self) -> None:
         """Under the cache lock, merge this run's snapshot and results into the file.
 
-        No-op after a rate limit or when nothing was fetched; a lock failure
-        skips the save with a warning.
+        No-op after a rate limit, or when nothing was fetched and ``bypass_prs``
+        is empty; a lock failure skips the save with a warning. A PR in
+        ``bypass_prs`` keeps only this run's final slots (a slot a concurrent
+        run stored for it in between is lost; it is fetched again later).
         """
-        if self._rate_limited or not (self._snapshot_dirty or self._fetched_results):
+        if self._rate_limited or not (
+            self._snapshot_dirty or self._fetched_results or self._bypass
+        ):
             return
 
         def _merge_and_save() -> bool:
@@ -314,6 +344,8 @@ class PullRequestCache:
 
             results: dict[str, dict[str, Any]] = {}
             for key, slots in _valid_results(disk.get("results", {})).items():
+                if key in self._bypass:
+                    continue
                 kept = {s: e for s, e in slots.items() if not is_expired(e, now)}
                 if kept:
                     results[key] = kept

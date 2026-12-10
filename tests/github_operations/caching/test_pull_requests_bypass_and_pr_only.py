@@ -7,13 +7,20 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
+from mcp_workspace.github_operations.caching.pull_requests import PullRequestCache
+from mcp_workspace.github_operations.issues import events_mixin
+
 from ._pr_cache_test_helpers import (
     _PR_UPDATED,
     _Env,
+    _event,
     _issue,
     _one_run,
     _open_pr,
+    _rate_limit,
     _read,
+    _run,
 )
 
 _FETCH = (
@@ -27,6 +34,14 @@ _Counter = Callable[[_Env, Mock], int]
 def _fetch() -> Iterator[Mock]:
     with patch(_FETCH, return_value=[]) as mock:
         yield mock
+
+
+@pytest.fixture(name="list_events")
+def _list_events(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Replace the issue events request; every call returns one labeled event."""
+    mock = Mock(return_value=[_event()])
+    monkeypatch.setattr(events_mixin, "_list_issue_events", mock)
+    return mock
 
 
 _SLOTS: list[tuple[str, str, _Counter]] = [
@@ -95,3 +110,120 @@ def test_alerts_without_issue_final_and_ci_fetched_once(fetch: Mock) -> None:
     assert result["final"] is True
     assert env.repo.get_workflow_runs.call_count == 1
     fetch.assert_called_once_with(env.manager, 5)
+
+
+def _all_slots(cache: PullRequestCache, n: int) -> None:
+    """Call every slot method for PR ``n`` with its issue."""
+    pr, issue = _open_pr(n), _issue(n)
+    cache.mergeable_state(pr, issue)
+    cache.ci_status(pr, issue)
+    cache.alerts(pr, issue)
+    cache.feedback(pr, issue)
+    cache.label_events(pr, issue)
+
+
+class TestBypass:
+    """``load(..., bypass_prs=...)`` ignores and replaces the given PRs' stored results."""
+
+    def test_bypassed_pr_refetched_others_cached(
+        self, fetch: Mock, list_events: Mock
+    ) -> None:
+        env = _Env([5, 6])
+        cache = env.load()
+        _all_slots(cache, 5)
+        _all_slots(cache, 6)
+        cache.save()
+        env.repo.reset_mock()
+        env.manager._collect_pr_feedback.reset_mock()
+        fetch.reset_mock()
+        list_events.reset_mock()
+
+        cache = env.load(bypass_prs=frozenset({5}))
+        _all_slots(cache, 5)
+        _all_slots(cache, 6)
+        cache.save()
+
+        env.repo.get_pull.assert_called_once_with(5)
+        env.repo.get_workflow_runs.assert_called_once_with(head_sha="sha5")
+        fetch.assert_called_once_with(env.manager, 5)
+        env.manager._collect_pr_feedback.assert_called_once_with(
+            5, include_alerts=False
+        )
+        assert list_events.call_count == 1
+
+    def test_fresh_results_served_by_later_normal_run(self) -> None:
+        env = _Env()
+        env.runs = [_run("completed", "failure")]
+        _one_run(env, "ci_status", _open_pr(), _issue())
+        env.runs = [_run()]
+
+        cache = env.load(bypass_prs=frozenset({5}))
+        bypassed = cache.ci_status(_open_pr(), _issue())
+        cache.save()
+        normal = _one_run(env, "ci_status", _open_pr(), _issue())
+
+        assert bypassed["run"]["conclusion"] == "success"
+        assert normal["run"]["conclusion"] == "success"
+        assert env.repo.get_workflow_runs.call_count == 2
+
+    def test_not_final_ci_drops_old_entry(self) -> None:
+        env = _Env()
+        env.runs = [_run("completed", "failure")]
+        _one_run(env, "ci_status", _open_pr(), _issue())
+        env.runs = [_run("in_progress", None)]
+
+        cache = env.load(bypass_prs=frozenset({5}))
+        cache.ci_status(_open_pr(), _issue())
+        cache.save()
+
+        assert "5" not in _read()["results"]
+        _one_run(env, "ci_status", _open_pr(), _issue())
+        assert env.repo.get_workflow_runs.call_count == 3
+
+    def test_alerts_fetched_ci_fetched_once(self, fetch: Mock) -> None:
+        env = _Env()
+        _one_run(env, "alerts", _open_pr(), _issue())
+        runs_before = env.repo.get_workflow_runs.call_count
+        fetch_before = fetch.call_count
+
+        cache = env.load(bypass_prs=frozenset({5}))
+        cache.ci_status(_open_pr(), _issue())
+        result = cache.alerts(_open_pr(), _issue())
+
+        assert env.repo.get_workflow_runs.call_count == runs_before + 1
+        assert fetch.call_count == fetch_before + 1
+        assert result["final"] is True
+
+    @staticmethod
+    def _snapshot_runs(env: _Env, bypass_prs: frozenset[int]) -> None:
+        """A normal snapshot run, then one with ``bypass_prs``, both within the window."""
+        for prs in (frozenset(), bypass_prs):
+            cache = env.load(bypass_prs=prs)
+            assert cache.find_pr("5-x") is not None
+            cache.base_tip("main")
+            cache.save()
+
+    def test_snapshot_forced_within_window(self) -> None:
+        env = _Env()
+        self._snapshot_runs(env, frozenset({5}))
+        assert env.repo.get_pulls.call_count == 2
+        assert env.repo.get_branch.call_count == 2
+
+    def test_empty_bypass_does_not_force_snapshot(self) -> None:
+        env = _Env()
+        self._snapshot_runs(env, frozenset())
+        assert env.repo.get_pulls.call_count == 1
+        assert env.repo.get_branch.call_count == 1
+
+    def test_rate_limit_save_is_noop(self) -> None:
+        env = _Env()
+        _one_run(env, "ci_status", _open_pr(), _issue())
+        before = _read()
+        env.repo.get_workflow_runs.side_effect = _rate_limit()
+
+        cache = env.load(bypass_prs=frozenset({5}))
+        with pytest.raises(GitHubRateLimitError):
+            cache.ci_status(_open_pr(), _issue())
+        cache.save()
+
+        assert _read() == before

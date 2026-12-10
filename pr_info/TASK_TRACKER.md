@@ -35,9 +35,9 @@ See [step_1.md](./steps/step_1.md)
 
 See [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: `TestBypass` tests, `_Env.load(bypass_prs=...)`; `bypass_prs` in `__init__` / `load`, `save()` early return and disk-loop skip (+ docstrings)
-- [ ] Quality checks (format, mypy, ruff, pytest `tests/github_operations/caching`) — fix all issues
-- [ ] Commit message prepared: `feat(caching): bypass cached PullRequestCache results for chosen PRs`
+- [x] Implementation: `TestBypass` tests, `_Env.load(bypass_prs=...)`; `bypass_prs` in `__init__` / `load`, `save()` early return and disk-loop skip (+ docstrings)
+- [x] Quality checks (format, mypy, ruff, pytest `tests/github_operations/caching`) — fix all issues
+- [x] Commit message prepared: `feat(caching): bypass cached PullRequestCache results for chosen PRs`
 
 ### Step 3: Docs — README "GitHub caches" and release notes
 

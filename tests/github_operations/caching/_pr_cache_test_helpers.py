@@ -136,8 +136,8 @@ class _Env:
         self.issue = Mock()
         self.manager._get_issue_checked.return_value = self.issue
 
-    def load(self) -> PullRequestCache:
-        return PullRequestCache.load(self.manager)
+    def load(self, bypass_prs: frozenset[int] = frozenset()) -> PullRequestCache:
+        return PullRequestCache.load(self.manager, bypass_prs=bypass_prs)
 
 
 def _pr_list_item(number: int) -> Mock:
