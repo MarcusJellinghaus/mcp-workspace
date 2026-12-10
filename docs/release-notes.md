@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — PullRequestCache open-PR list fields (#481)
+
+- `OpenPullRequest` gains `title`, `html_url`, `assignees` and `requested_reviewers` (user logins, pending requests only), parsed from the open-PR list without extra requests. The keys are `NotRequired`; read them with `.get()`.
+- A cache file without them is fetched again once; there is no version bump and stored results are kept.
+
 ## Next minor release — PullRequestCache bypass and PR-only fingerprints (#478)
 
 - `PullRequestCache.load(pr_manager, *, bypass_prs=frozenset())`: PRs in `bypass_prs` ignore their stored results for that run; `save()` replaces their entries with the run's final results. A non-empty set re-fetches the open-PR snapshot and base tips.

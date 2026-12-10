@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation (tests + production code): test helpers, parser / reuse-guard / merge tests, `_logins`, `_parse_pr` fields, `_LIST_FIELDS` guard in `_snapshot_or_fetch`, module docstring, README, release notes
-- [ ] Quality checks (format, mypy, ruff, pytest caching tests + unit suite) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): test helpers, parser / reuse-guard / merge tests, `_logins`, `_parse_pr` fields, `_LIST_FIELDS` guard in `_snapshot_or_fetch`, module docstring, README, release notes
+- [x] Quality checks (format, mypy, ruff, pytest caching tests + unit suite) — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: Public `PullRequestCache.open_prs()`
 

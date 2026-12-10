@@ -5,18 +5,21 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import types
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 from github.GithubException import GithubException
+from github.PullRequest import PullRequest
 
 from mcp_workspace.github_operations.caching._store import cache_file_path
 from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
 from mcp_workspace.github_operations.caching.pull_requests import (
+    _LIST_FIELDS,
     PRS_CACHE_VERSION,
     OpenPullRequest,
     PullRequestCache,
@@ -51,6 +54,10 @@ def _mock_pr(
     pr.user.login = "alice"
     pr.author_association = "OWNER"
     pr.draft = False
+    pr.title = f"PR {number}"
+    pr.html_url = f"https://github.com/{owner}/r/pull/{number}"
+    pr.assignees = []
+    pr.requested_reviewers = []
     return pr
 
 
@@ -65,7 +72,16 @@ def _open_pr(number: int, branch: str, owner: str = "o") -> OpenPullRequest:
         user="alice",
         author_association="OWNER",
         draft=False,
+        title=f"PR {number}",
+        html_url=f"https://github.com/{owner}/r/pull/{number}",
+        assignees=[],
+        requested_reviewers=[],
     )
+
+
+def _old_shaped(pr: OpenPullRequest) -> dict[str, Any]:
+    """Return the PR as a cache file written before the list fields existed."""
+    return {k: v for k, v in pr.items() if k not in _LIST_FIELDS}
 
 
 def _repo(prs: list[Mock] | None = None) -> Mock:
@@ -160,6 +176,74 @@ class TestParser:
         assert parsed["user"] is None
         assert parsed["author_association"] == "NONE"
 
+    def test_parse_missing_list_fields(self) -> None:
+        item = types.SimpleNamespace(
+            number=1,
+            head=types.SimpleNamespace(ref="1-a", sha="sha1", label="o:1-a"),
+            base=types.SimpleNamespace(ref="main"),
+            updated_at=_UPDATED,
+            user=types.SimpleNamespace(login="alice"),
+            author_association="OWNER",
+            draft=False,
+        )
+        parsed = _parse_pr(cast(PullRequest, item))
+        assert parsed["title"] == ""
+        assert parsed["html_url"] == ""
+        assert parsed["assignees"] == []
+        assert parsed["requested_reviewers"] == []
+
+    @pytest.mark.parametrize(
+        ("list_fields", "expected"),
+        [
+            (
+                {
+                    "title": "Add thing",
+                    "html_url": "https://github.com/o/r/pull/7",
+                    "assignees": [{"login": "bob"}],
+                    "requested_reviewers": [{"login": "carol"}],
+                },
+                ("Add thing", "https://github.com/o/r/pull/7", ["bob"], ["carol"]),
+            ),
+            (
+                {
+                    "title": None,
+                    "html_url": None,
+                    "assignees": None,
+                    "requested_reviewers": None,
+                },
+                ("", "", [], []),
+            ),
+        ],
+        ids=["full", "null"],
+    )
+    def test_parse_real_payload(
+        self,
+        list_fields: dict[str, Any],
+        expected: tuple[str, str, list[str], list[str]],
+    ) -> None:
+        payload: dict[str, Any] = {
+            "number": 7,
+            "head": {"ref": "7-x", "sha": "sha7", "label": "o:7-x"},
+            "base": {"ref": "main", "sha": "basesha", "label": "o:main"},
+            "updated_at": "2026-10-27T10:00:00Z",
+            "user": {"login": "alice"},
+            "author_association": "OWNER",
+            "draft": False,
+            "url": "https://api.github.com/repos/o/r/pulls/7",
+            **list_fields,
+        }
+        requester = Mock()
+        parsed = _parse_pr(PullRequest(requester, {}, payload))
+        assert (
+            parsed["title"],
+            parsed["html_url"],
+            parsed["assignees"],
+            parsed["requested_reviewers"],
+        ) == expected
+        assert parsed["number"] == 7
+        assert parsed["head_branch"] == "7-x"
+        requester.requestJsonAndCheck.assert_not_called()
+
     def test_all_pages_iterated(self) -> None:
         repo = _repo([_mock_pr(n, f"{n}-b") for n in (1, 2, 3)])
         prs = _fetch_open_prs(repo)
@@ -226,6 +310,24 @@ class TestDuplicateProtection:
         assert cache.base_tip("main") == "tip-main"
         repo.get_pulls.assert_called_once()
         repo.get_branch.assert_called_once_with("main")
+
+    def test_recent_snapshot_without_list_fields_refetched(self) -> None:
+        old = {
+            **_snapshot(timedelta(seconds=10)),
+            "prs": {"1": _old_shaped(_open_pr(1, "1-a"))},
+        }
+        _write(old, {"1": {"ci": _slot()}})
+        repo = _repo([_mock_pr(1, "1-a")])
+        cache = PullRequestCache.load(_manager(repo))
+        found = cache.find_pr("1-a")
+        cache.save()
+
+        repo.get_pulls.assert_called_once()
+        assert found is not None
+        assert "title" in found
+        data = _read()
+        assert all(k in data["snapshot"]["prs"]["1"] for k in _LIST_FIELDS)
+        assert "ci" in data["results"]["1"]
 
     def test_reused_snapshot_not_rewritten(self) -> None:
         _write(_snapshot(timedelta(seconds=10)))
@@ -417,6 +519,19 @@ class TestSave:
         data = _read()
         assert data["snapshot"] == newer
         assert set(data["results"]) == {"2"}
+
+    def test_newer_old_shaped_disk_snapshot_wins(self) -> None:
+        cache = PullRequestCache.load(_manager(_repo([_mock_pr(1, "1-a")])))
+        cache.find_pr("1-a")
+
+        newer = {
+            **_snapshot(fetched_at=format_for_cache(utc_now() + timedelta(seconds=5))),
+            "prs": {"1": _old_shaped(_open_pr(1, "1-a"))},
+        }
+        _write(newer)
+        cache.save()
+
+        assert _read()["snapshot"] == newer
 
     def test_my_newer_snapshot_wins_and_prunes_closed_pr(self) -> None:
         _write(

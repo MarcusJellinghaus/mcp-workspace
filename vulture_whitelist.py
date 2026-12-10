@@ -163,8 +163,9 @@ _.sub_issues_listed
 _.sub_issues_relist_pending
 # CIStatusData TypedDict field - accessed via subscript
 _.lookup_failed
-# OpenPullRequest TypedDict field - accessed via subscript / .get()
+# OpenPullRequest TypedDict fields - accessed via subscript / .get()
 _.head_label
+_.requested_reviewers
 
 # Test fixtures
 _.mock_zip_content
