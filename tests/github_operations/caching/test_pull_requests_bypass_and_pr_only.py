@@ -150,6 +150,13 @@ class TestBypass:
             5, include_alerts=False
         )
         assert list_events.call_count == 1
+        assert set(_read()["results"]["6"]) == {
+            "mergeable_state",
+            "ci",
+            "alerts",
+            "feedback",
+            "label_events",
+        }
 
     def test_fresh_results_served_by_later_normal_run(self) -> None:
         env = _Env()
