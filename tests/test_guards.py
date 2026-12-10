@@ -256,7 +256,9 @@ def test_skip_in_body():
 
 @pytest.mark.time_limit(60, reason="subprocess pytester run; inner tests start git")
 def test_git_guard(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
-    _inner(pytester, {"test_git": _GIT_TESTS})
+    # No time limits: spawning git can exceed a unit limit on a loaded machine
+    # and add time-limit failures to the git-guard counts asserted below.
+    _inner(pytester, {"test_git": _GIT_TESTS}, limits=())
 
     result = _run_subprocess(pytester, monkeypatch, "-n", "0")
 
