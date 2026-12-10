@@ -213,8 +213,26 @@ class TestParser:
                 },
                 ("", "", [], []),
             ),
+            (
+                {
+                    "title": "Add thing",
+                    "html_url": "https://github.com/o/r/pull/7",
+                    "assignees": None,
+                    "requested_reviewers": [{"login": "carol"}],
+                },
+                ("Add thing", "https://github.com/o/r/pull/7", [], ["carol"]),
+            ),
+            (
+                {
+                    "title": "Add thing",
+                    "html_url": "https://github.com/o/r/pull/7",
+                    "assignees": [{"login": "bob"}],
+                    "requested_reviewers": None,
+                },
+                ("Add thing", "https://github.com/o/r/pull/7", ["bob"], []),
+            ),
         ],
-        ids=["full", "null"],
+        ids=["full", "null", "null_assignees", "null_reviewers"],
     )
     def test_parse_real_payload(
         self,
