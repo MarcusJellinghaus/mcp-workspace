@@ -690,9 +690,6 @@ def rebase_onto_branch(project_dir: Path, target_branch: str) -> bool:
     automatically aborts the rebase. A rebase already in progress is left
     alone (returns False). All outcomes are logged internally.
 
-    NOTE: This function was moved from branches.py because it's inherently
-    remote-aware (operates on origin/<branch>) and required fetch_remote.
-
     Args:
         project_dir: Path to the project directory containing git repository
         target_branch: Name of the branch to rebase onto (without 'origin/' prefix)
@@ -717,7 +714,6 @@ def rebase_onto_branch(project_dir: Path, target_branch: str) -> bool:
         return False
 
     try:
-        # Fetch from origin first - fetch_remote is now in the same module
         if not fetch_remote(project_dir):
             logger.warning("Skipping rebase: failed to fetch from origin")
             return False
@@ -728,7 +724,6 @@ def rebase_onto_branch(project_dir: Path, target_branch: str) -> bool:
             return True
 
         if result["status"] == "stopped_on_conflict":
-            # Abort the rebase to restore original state
             abort = rebase_abort(project_dir)
             if abort["success"]:
                 logger.info(
