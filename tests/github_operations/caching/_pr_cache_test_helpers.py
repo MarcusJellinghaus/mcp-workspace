@@ -151,6 +151,10 @@ def _pr_list_item(number: int) -> Mock:
     pr.user.login = "alice"
     pr.author_association = "OWNER"
     pr.draft = False
+    pr.title = f"PR {number}"
+    pr.html_url = f"https://github.com/o/r/pull/{number}"
+    pr.assignees = []
+    pr.requested_reviewers = []
     return pr
 
 

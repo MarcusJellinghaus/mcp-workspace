@@ -202,13 +202,15 @@ All four are safe to delete; they are rebuilt on the next run. A corrupt or vers
 
 | Entry | Fingerprint | Not final (re-fetched next run) |
 |---|---|---|
-| Open-PR snapshot + base-branch tip SHAs | — (re-fetched after 60 s duplicate protection) | — |
+| Open-PR snapshot + base-branch tip SHAs | — (re-fetched after 60 s duplicate protection, or when its PRs lack the list fields) | — |
 | `mergeable_state` | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha`, base tip SHA | `unknown` / `None` |
 | CI status | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha` | any run not `completed`, no runs |
 | Code-scanning alerts | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha` | any CI run not `completed`, no runs (no alerts request is made) |
 | PR feedback | issue `updated_at` (PR `updated_at` without an issue), PR `updated_at` | any section `unavailable` |
 | Label events | issue `updated_at` | — |
 | Branch lookup (found / not found / ambiguous) | issue `updated_at` | — |
+
+`OpenPullRequest` carries `title`, `html_url`, `assignees` and `requested_reviewers` (user logins, pending requests only); the keys are optional, so read them with `.get()` defaults. `PullRequestCache.open_prs()` returns all open PRs of the repo from the snapshot, with no per-PR request.
 
 A relabel bumps the issue's `updated_at` and so invalidates every entry for that issue. Creating a branch with `create_remote_branch_for_issue` deletes its branch-lookup entry. The cached `mergeable_state` is reliable for conflict detection (`dirty`) only. `mergeable_state`, `ci_status`, `alerts` and `feedback` accept `issue=None` for a PR without an issue; such entries are not invalidated by a relabel. One entry per PR slot: calls with and without the issue replace each other's entry. `PullRequestCache.load(manager, bypass_prs=frozenset({N}))` re-fetches every slot of PR N for that run and replaces its stored entries with the new final results; a non-empty `bypass_prs` also re-fetches the open-PR snapshot within the 60 s protection.
 

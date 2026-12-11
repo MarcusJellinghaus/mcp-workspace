@@ -1,10 +1,13 @@
 """Disk cache for open pull requests and their fingerprinted results.
 
 One run-scoped object per repo: ``PullRequestCache.load(pr_manager)``, then
-query methods, then ``save()`` once. Layer 1 is a snapshot of the open-PR
-list plus base-branch tip SHAs; within ``DUPLICATE_PROTECTION_SECONDS`` of
-its ``fetched_at`` neither is re-fetched. On save the newer snapshot wins
-whole, and results for PRs not in it are pruned.
+query methods (``open_prs()`` returns the snapshot's PR list), then
+``save()`` once. Layer 1 is a snapshot of the open-PR list plus base-branch
+tip SHAs; within ``DUPLICATE_PROTECTION_SECONDS`` of its ``fetched_at``
+neither is re-fetched. On save the newer snapshot wins whole, and results
+for PRs not in it are pruned. Snapshot PRs carry title, URL, assignee logins
+and requested-reviewer logins from the list payload; a loaded snapshot whose
+PRs lack these keys is fetched again even inside the window.
 
 Layer 2 keeps five result slots per PR (``mergeable_state``, ``ci``,
 ``alerts``, ``feedback``, ``label_events``). Each entry stores a fingerprint
@@ -20,8 +23,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, TypeVar
 
+from github.GithubException import BadAttributeException
 from github.PullRequest import PullRequest
 from github.Repository import Repository
 
@@ -73,12 +77,34 @@ class OpenPullRequest(TypedDict):
     user: str | None
     author_association: str
     draft: bool
+    title: NotRequired[str]
+    html_url: NotRequired[str]
+    assignees: NotRequired[list[str]]  # logins
+    requested_reviewers: NotRequired[list[str]]  # user logins; pending requests only
+
+
+# Keys a loaded snapshot's PRs must have to be reused.
+_LIST_FIELDS = ("title", "html_url", "assignees", "requested_reviewers")
+
+
+def _logins(pr: PullRequest, name: str) -> list[str]:
+    """Return the logins of a user-list property; [] if missing or null.
+
+    Each list is read on its own, so a null ``assignees`` does not stop
+    ``requested_reviewers`` from being parsed.
+    """
+    try:
+        users = getattr(pr, name, None) or []
+    except BadAttributeException:  # null list on a real PullRequest
+        return []
+    return [u.login for u in users]
 
 
 def _parse_pr(pr: PullRequest) -> OpenPullRequest:
     """Parse a pull-request-simple list item field by field.
 
-    Never touches ``mergeable*`` / ``merged``, which would lazy-load the PR.
+    Reads only list-item properties. Never touches ``mergeable*`` / ``merged``
+    or ``raw_data``, which would complete the object with one GET per PR.
 
     Args:
         pr: A PR item from the open-PR list.
@@ -97,6 +123,10 @@ def _parse_pr(pr: PullRequest) -> OpenPullRequest:
         author_association=normalize_author_association(pr.author_association)
         or "NONE",
         draft=bool(pr.draft),
+        title=getattr(pr, "title", None) or "",
+        html_url=getattr(pr, "html_url", None) or "",
+        assignees=_logins(pr, "assignees"),
+        requested_reviewers=_logins(pr, "requested_reviewers"),
     )
 
 
@@ -246,6 +276,19 @@ class PullRequestCache:
                 then becomes a no-op.
         """  # noqa: DOC502  # other fetch errors propagate unchanged
         return self._guarded(self._find_pr, branch)
+
+    def open_prs(self) -> list[OpenPullRequest]:
+        """Return the repo's open PRs from this run's snapshot.
+
+        Fetched under the same rules as ``find_pr`` (60 s duplicate protection;
+        a non-empty ``bypass_prs`` forces a fetch). A new list of the snapshot's
+        dicts, in API order: treat the dicts as read-only.
+
+        Raises:
+            GitHubRateLimitError: If fetching hit a rate limit; ``save()``
+                then becomes a no-op.
+        """  # noqa: DOC502  # other fetch errors propagate unchanged
+        return self._guarded(self._open_prs)
 
     def base_tip(self, base_branch: str) -> str:
         """Return the tip SHA of a base branch, fetched once per snapshot.
@@ -406,10 +449,16 @@ class PullRequestCache:
             return self._snapshot
         now = utc_now()
         loaded = self._loaded_snapshot
-        if loaded and is_within_duration(
-            parse_iso_timestamp(loaded["fetched_at"]),
-            DUPLICATE_PROTECTION_SECONDS,
-            now,
+        # Key presence, not truthiness: empty title / lists are normal values.
+        # A snapshot written before the list fields existed is fetched again.
+        if (
+            loaded
+            and is_within_duration(
+                parse_iso_timestamp(loaded["fetched_at"]),
+                DUPLICATE_PROTECTION_SECONDS,
+                now,
+            )
+            and all(k in pr for pr in loaded["prs"].values() for k in _LIST_FIELDS)
         ):
             self._snapshot = loaded
         else:
@@ -429,6 +478,10 @@ class PullRequestCache:
                 found: OpenPullRequest = pr
                 return found
         return None
+
+    def _open_prs(self) -> list[OpenPullRequest]:
+        prs: list[OpenPullRequest] = list(self._snapshot_or_fetch()["prs"].values())
+        return prs
 
     def _base_tip(self, base_branch: str) -> str:
         base_tips: dict[str, str] = self._snapshot_or_fetch()["base_tips"]
