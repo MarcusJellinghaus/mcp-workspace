@@ -20,3 +20,17 @@ tasks
 applied
 applied
 applied
+
+## Round 2 — 2026-12-11
+
+**Findings**:
+
+src/mcp_workspace/github_operations/caching/pull_requests.py:304 — low — `save()` removes the dropped `ci`/`alerts` slots (and, at line 321, the dropped branch-CI entries) from disk without looking at what the disk entry holds. If another process stored a newer final result between this run's non-final fetch and its `save()`, that result is deleted. The cost is one extra refetch on the next run; the cache stays correct.
+
+**Decisions**:
+
+dismiss
+
+**Changes**:
+
+dismiss
