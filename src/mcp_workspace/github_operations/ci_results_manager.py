@@ -8,6 +8,7 @@ import io
 import logging
 import time
 import zipfile
+from itertools import islice
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit
@@ -258,7 +259,7 @@ class CIResultsManager(BaseGitHubManager):
                 return CIStatusData(run={}, jobs=[])  # type: ignore[typeddict-item]
 
             # Filter to latest commit SHA
-            all_runs: list[Any] = list(runs_paged[:25])  # cap iteration
+            all_runs: list[Any] = list(islice(runs_paged, 25))  # cap iteration
             same_sha_runs = filter_runs_by_head_sha(all_runs)
 
             # Aggregate conclusion across all runs

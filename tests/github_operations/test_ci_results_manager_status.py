@@ -1,10 +1,12 @@
 """Tests for CIResultsManager get_latest_ci_status method."""
 
 from collections.abc import Callable
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from github import GithubException
+from github.PaginatedList import PaginatedList
+from github.WorkflowRun import WorkflowRun
 
 from mcp_workspace.github_operations import CIResultsManager
 
@@ -113,6 +115,62 @@ class TestGetLatestCIStatus:
         # Verify API was called correctly
         mock_repo.get_workflow_runs.assert_called_once()
         mock_run.jobs.assert_called_once()
+
+    def test_later_empty_page_returns_status(
+        self, mock_repo: Mock, ci_manager: CIResultsManager
+    ) -> None:
+        """An empty page after the first one ends the run listing cleanly."""
+        url = "https://api.github.com/repos/o/r/actions/runs"
+        run = {
+            "id": 1,
+            "name": "CI",
+            "head_branch": "feature/xyz",
+            "head_sha": "abc",
+            "status": "completed",
+            "conclusion": "success",
+            "event": "push",
+            "path": ".github/workflows/ci.yml",
+            "created_at": "2026-10-27T09:00:00Z",
+            "url": f"{url}/1",
+            "html_url": "https://github.com/o/r/actions/runs/1",
+            "jobs_url": f"{url}/1/jobs",
+        }
+
+        def request(
+            verb: str,
+            url: str,
+            parameters: dict[str, object] | None = None,
+            headers: dict[str, str] | None = None,
+            **kwargs: object,
+        ) -> tuple[dict[str, str], dict[str, object]]:
+            del verb, parameters, headers, kwargs
+            if url.endswith("/jobs"):
+                return {}, {"total_count": 0, "jobs": []}
+            if "page=2" in url:
+                return {}, {"total_count": 1, "workflow_runs": []}
+            return (
+                {"link": f'<{url}?page=2>; rel="next"'},
+                {"total_count": 1, "workflow_runs": [run]},
+            )
+
+        requester = MagicMock()
+        requester.per_page = 30
+        requester.is_not_lazy = False
+        requester.requestJsonAndCheck.side_effect = request
+        mock_repo.get_workflow_runs.side_effect = lambda **kw: PaginatedList(
+            WorkflowRun, requester, url, dict(kw), list_item="workflow_runs"
+        )
+
+        result = ci_manager.get_latest_ci_status("feature/xyz")
+
+        assert "lookup_failed" not in result
+        assert result["run"]["run_ids"] == [1]
+        assert result["run"]["conclusion"] == "success"
+        assert result["jobs"] == []
+        assert "jobs_fetch_warning" not in result["run"]
+        assert any(
+            "page=2" in c.args[1] for c in requester.requestJsonAndCheck.call_args_list
+        )
 
 
 class TestGetLatestCIStatusSteps:
