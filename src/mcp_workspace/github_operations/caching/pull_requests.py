@@ -7,26 +7,37 @@ tip SHAs; within ``DUPLICATE_PROTECTION_SECONDS`` of its ``fetched_at``
 neither is re-fetched. On save the newer snapshot wins whole, and results
 for PRs not in it are pruned. Snapshot PRs carry title, URL, assignee logins
 and requested-reviewer logins from the list payload; a loaded snapshot whose
-PRs lack these keys is fetched again even inside the window.
+PRs lack these keys is fetched again even inside the window. The snapshot
+also holds run markers (newest workflow-run ``updated_at`` per head SHA and
+per branch), listed once per snapshot on the first CI, alerts or branch-CI
+call (2 requests).
 
 Layer 2 keeps five result slots per PR (``mergeable_state``, ``ci``,
 ``alerts``, ``feedback``, ``label_events``). Each entry stores a fingerprint
 ``fp`` that starts with the issue's ``updated_at`` (the PR's own without an
-issue); a hit needs a matching ``fp`` and an unexpired entry. Not-final
-results are returned but never stored. Fetch errors propagate without storing
-anything, except a 403/404 on code-scanning alerts, which is stored as a skip.
-``load(..., bypass_prs=...)`` ignores the stored results of the given PRs for
-one run, replaces them on save, and fetches a new snapshot.
+issue); a hit needs a matching ``fp`` and an unexpired entry. The ``ci`` and
+``alerts`` fingerprints include the head SHA's run marker, so a re-run on the
+same commit invalidates them. Not-final results are returned but never stored.
+Fetch errors propagate without storing anything, except a 403/404 on
+code-scanning alerts, which is stored as a skip. ``load(...,
+bypass_prs=...)`` ignores the stored results of the given PRs for one run,
+replaces them on save, and fetches a new snapshot.
+
+``branch_ci_status`` entries live in a top-level ``branch_ci`` section keyed
+by branch, fingerprint = the branch's run marker. ``save()`` merges them
+separately from ``results``; only expiry prunes them.
+
+Problem results (open alerts, unresolved threads or changes requested,
+``blocked``) expire after ``PROBLEM_MAX_AGE``, all others after ``MAX_AGE``.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, TypeVar
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from github.GithubException import BadAttributeException
-from github.PullRequest import PullRequest
 from github.Repository import Repository
 
 from mcp_workspace.constants import DUPLICATE_PROTECTION_SECONDS
@@ -38,12 +49,26 @@ from mcp_workspace.utils.timezone_utils import (
 )
 
 from .. import _pr_feedback_sources
-from ..ci_results_manager import CIStatusData, RunData, aggregate_conclusion
+from ..ci_results_manager import CIStatusData
 from ..issues.events_mixin import EventsMixin
 from ..issues.types import EventData, IssueData, IssueEventType
 from ..pr_types import AlertsResult, PRFeedback
-from ..trust import normalize_author_association
+from ._pr_fetch import (
+    _LIST_FIELDS,
+    OpenPullRequest,
+    _alerts_problem,
+    _feedback_problem,
+    _fetch_ci_status,
+    _fetch_open_prs,
+    _fetch_run_markers,
+    _mergeable_problem,
+    _valid_branch_ci,
+    _valid_results,
+    _valid_snapshot,
+)
 from ._store import (
+    MAX_AGE,
+    PROBLEM_MAX_AGE,
     _save_cache_file,
     cache_file_path,
     is_expired,
@@ -58,6 +83,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+__all__ = ["PRS_CACHE_VERSION", "OpenPullRequest", "PullRequestCache"]
+
 PRS_CACHE_VERSION = 1
 
 _SUFFIX = "prs"
@@ -65,155 +92,16 @@ _SUFFIX = "prs"
 _T = TypeVar("_T")
 
 
-class OpenPullRequest(TypedDict):
-    """One open PR from the list endpoint (no lazy-loaded fields)."""
-
-    number: int
-    head_branch: str
-    head_sha: str
-    head_label: str  # "<owner>:<branch>"
-    base_branch: str
-    updated_at: str | None
-    user: str | None
-    author_association: str
-    draft: bool
-    title: NotRequired[str]
-    html_url: NotRequired[str]
-    assignees: NotRequired[list[str]]  # logins
-    requested_reviewers: NotRequired[list[str]]  # user logins; pending requests only
-
-
-# Keys a loaded snapshot's PRs must have to be reused.
-_LIST_FIELDS = ("title", "html_url", "assignees", "requested_reviewers")
-
-
-def _logins(pr: PullRequest, name: str) -> list[str]:
-    """Return the logins of a user-list property; [] if missing or null.
-
-    Each list is read on its own, so a null ``assignees`` does not stop
-    ``requested_reviewers`` from being parsed.
-    """
-    try:
-        users = getattr(pr, name, None) or []
-    except BadAttributeException:  # null list on a real PullRequest
-        return []
-    return [u.login for u in users]
-
-
-def _parse_pr(pr: PullRequest) -> OpenPullRequest:
-    """Parse a pull-request-simple list item field by field.
-
-    Reads only list-item properties. Never touches ``mergeable*`` / ``merged``
-    or ``raw_data``, which would complete the object with one GET per PR.
-
-    Args:
-        pr: A PR item from the open-PR list.
-
-    Returns:
-        The parsed open PR.
-    """
-    return OpenPullRequest(
-        number=pr.number,
-        head_branch=pr.head.ref,
-        head_sha=pr.head.sha,
-        head_label=pr.head.label,
-        base_branch=pr.base.ref,
-        updated_at=pr.updated_at.isoformat() if pr.updated_at else None,
-        user=pr.user.login if pr.user else None,
-        author_association=normalize_author_association(pr.author_association)
-        or "NONE",
-        draft=bool(pr.draft),
-        title=getattr(pr, "title", None) or "",
-        html_url=getattr(pr, "html_url", None) or "",
-        assignees=_logins(pr, "assignees"),
-        requested_reviewers=_logins(pr, "requested_reviewers"),
-    )
-
-
-def _fetch_open_prs(repo: Repository) -> list[OpenPullRequest]:
-    """Fetch every page of open PRs. Undecorated: all errors propagate.
-
-    Args:
-        repo: Repository to list open PRs of.
-
-    Returns:
-        All open PRs of the repository.
-    """
-    return [_parse_pr(pr) for pr in repo.get_pulls(state="open")]
-
-
-def _fetch_ci_status(
-    repo: Repository, head_sha: str, branch: str
-) -> tuple[CIStatusData, bool]:
-    """Fetch the aggregate CI status of a commit, without jobs.
-
-    Undecorated: all errors propagate.
-
-    Returns:
-        ``(status, final)`` — ``final`` is True only if there are runs and
-        every run is ``completed``. ``aggregate_conclusion`` already reports
-        ``("failure", "completed")`` while other runs are still going, so its
-        status cannot decide finality.
-    """
-    runs: list[Any] = list(repo.get_workflow_runs(head_sha=head_sha)[:25])
-    if not runs:
-        return CIStatusData(run={}, jobs=[]), False  # type: ignore[typeddict-item]
-    conclusion, status = aggregate_conclusion(runs)
-    first = runs[0]
-    run_data: RunData = {
-        "run_ids": [r.id for r in runs],
-        "status": status,
-        "conclusion": conclusion,
-        "workflow_name": first.name,
-        "event": first.event,
-        "workflow_path": first.path,
-        "branch": branch,
-        "commit_sha": head_sha,
-        "created_at": first.created_at.isoformat() if first.created_at else "",
-        "url": first.html_url,
-    }
-    final = all(r.status == "completed" for r in runs)
-    return CIStatusData(run=run_data, jobs=[]), final
-
-
 def _fp_root(pr: OpenPullRequest, issue: IssueData | None) -> str | None:
     """Return fingerprint position 0: the issue's ``updated_at``, else the PR's own."""
     return issue["updated_at"] if issue is not None else pr["updated_at"]
 
 
-def _valid_snapshot(value: Any) -> dict[str, Any] | None:
-    """Return the snapshot if it is well-shaped, else None."""
-    if not isinstance(value, dict):
-        return None
-    fetched_at = value.get("fetched_at")
-    prs = value.get("prs")
-    base_tips = value.get("base_tips")
-    if not (
-        isinstance(fetched_at, str)
-        and isinstance(prs, dict)
-        and isinstance(base_tips, dict)
-    ):
-        return None
-    try:
-        parse_iso_timestamp(fetched_at)
-    except ValueError:
-        return None
-    return {
-        "fetched_at": fetched_at,
-        "prs": {k: v for k, v in prs.items() if isinstance(v, dict)},
-        "base_tips": {k: v for k, v in base_tips.items() if isinstance(v, str)},
-    }
-
-
-def _valid_results(value: Any) -> dict[str, dict[str, Any]]:
-    """Return the per-PR result slots that are well-shaped."""
-    if not isinstance(value, dict):
-        return {}
-    return {
-        key: {s: e for s, e in slots.items() if isinstance(e, dict)}
-        for key, slots in value.items()
-        if isinstance(slots, dict)
-    }
+def _hit(entry: Any, fp: list[Any], now: datetime) -> bool:
+    """Return True for an unexpired entry dict with matching fp."""
+    return (
+        isinstance(entry, dict) and entry.get("fp") == fp and not is_expired(entry, now)
+    )
 
 
 class PullRequestCache:
@@ -240,6 +128,13 @@ class PullRequestCache:
             if key not in self._bypass
         }
         self._fetched_results: dict[str, dict[str, Any]] = {}
+        # Slots whose stored entry a non-final live fetch superseded; save()
+        # removes them from disk too.
+        self._dropped_results: dict[str, set[str]] = {}
+        # Keyed by branch, so bypass_prs (PR numbers) does not apply.
+        self._loaded_branch_ci = _valid_branch_ci(data.get("branch_ci"))
+        self._fetched_branch_ci: dict[str, dict[str, Any]] = {}
+        self._dropped_branch_ci: set[str] = set()
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_dirty = False
         self._rate_limited = False
@@ -325,6 +220,18 @@ class PullRequestCache:
         """  # noqa: DOC502  # other fetch errors propagate unchanged
         return self._guarded(self._ci_status, pr, issue)
 
+    def branch_ci_status(self, branch: str) -> CIStatusData:
+        """Return the aggregate CI status of the branch's newest commit, without jobs.
+
+        Needs no PR. Stored when final or when the branch has no runs; the
+        fingerprint is the branch's run marker.
+
+        Raises:
+            GitHubRateLimitError: If fetching hit a rate limit; ``save()``
+                then becomes a no-op.
+        """  # noqa: DOC502  # other fetch errors propagate unchanged
+        return self._guarded(self._branch_ci_status, branch)
+
     def alerts(
         self, pr: OpenPullRequest, issue: IssueData | None = None
     ) -> AlertsResult:
@@ -374,7 +281,12 @@ class PullRequestCache:
         run stored for it in between is lost; it is fetched again later).
         """
         if self._rate_limited or not (
-            self._snapshot_dirty or self._fetched_results or self._bypass
+            self._snapshot_dirty
+            or self._fetched_results
+            or self._dropped_results
+            or self._fetched_branch_ci
+            or self._dropped_branch_ci
+            or self._bypass
         ):
             return
 
@@ -389,12 +301,26 @@ class PullRequestCache:
             for key, slots in _valid_results(disk.get("results", {})).items():
                 if key in self._bypass:
                     continue
-                kept = {s: e for s, e in slots.items() if not is_expired(e, now)}
+                dropped = self._dropped_results.get(key, set())
+                kept = {
+                    s: e
+                    for s, e in slots.items()
+                    if s not in dropped and not is_expired(e, now)
+                }
                 if kept:
                     results[key] = kept
             for key, slots in self._fetched_results.items():
                 results.setdefault(key, {}).update(slots)
             results = {k: v for k, v in results.items() if k in snapshot["prs"]}
+
+            # Branch entries have no PR: neither pruned to the snapshot's PRs
+            # nor touched by bypass_prs; only expiry removes them.
+            branch_ci = {
+                b: e
+                for b, e in _valid_branch_ci(disk.get("branch_ci")).items()
+                if b not in self._dropped_branch_ci and not is_expired(e, now)
+            }
+            branch_ci.update(self._fetched_branch_ci)
 
             return _save_cache_file(
                 self._path,
@@ -402,6 +328,7 @@ class PullRequestCache:
                     "version": PRS_CACHE_VERSION,
                     "snapshot": snapshot,
                     "results": results,
+                    "branch_ci": branch_ci,
                 },
             )
 
@@ -492,6 +419,24 @@ class PullRequestCache:
             self._snapshot_dirty = True
         return base_tips[base_branch]
 
+    def _run_markers(self) -> dict[str, dict[str, str]]:
+        """Return the snapshot's run markers, listing runs once per snapshot."""
+        snapshot = self._snapshot_or_fetch()
+        if "runs" not in snapshot:
+            snapshot["runs"] = _fetch_run_markers(self._repository())
+            self._snapshot_dirty = True
+        markers: dict[str, dict[str, str]] = snapshot["runs"]
+        return markers
+
+    def _ci_fp(self, pr: OpenPullRequest, issue: IssueData | None) -> list[Any]:
+        """Return the fingerprint shared by the ``ci`` and ``alerts`` slots.
+
+        The head SHA's run marker moves on a re-run, a new run or a finished
+        run of the same commit; ``None`` when the head is not in the listing.
+        """
+        marker = self._run_markers()["by_sha"].get(pr["head_sha"])
+        return [_fp_root(pr, issue), pr["head_sha"], marker]
+
     def _cached(
         self, pr: OpenPullRequest, slot: str, fp: list[Any]
     ) -> tuple[bool, Any]:
@@ -500,25 +445,49 @@ class PullRequestCache:
         now = utc_now()
         for results in (self._fetched_results, self._loaded_results):
             entry = results.get(key, {}).get(slot)
-            if (
-                entry is not None
-                and entry.get("fp") == fp
-                and not is_expired(entry, now)
-            ):
+            if entry is not None and _hit(entry, fp, now):
                 return True, entry.get("value")
         return False, None
 
-    def _store(self, pr: OpenPullRequest, slot: str, fp: list[Any], value: Any) -> None:
+    def _cached_branch_ci(self, branch: str, fp: list[Any]) -> tuple[bool, Any]:
+        """Return ``(True, value)`` for an unexpired branch-CI entry with matching fp."""
+        now = utc_now()
+        for entries in (self._fetched_branch_ci, self._loaded_branch_ci):
+            entry = entries.get(branch)
+            if entry is not None and _hit(entry, fp, now):
+                return True, entry.get("value")
+        return False, None
+
+    def _store_branch_ci(self, branch: str, fp: list[Any], value: CIStatusData) -> None:
+        """Record a branch-CI result for this run's ``save()``."""
+        self._fetched_branch_ci[branch] = {
+            "fp": fp,
+            "value": value,
+            "expires_at": new_expiry(utc_now(), MAX_AGE),
+        }
+
+    def _store(
+        self,
+        pr: OpenPullRequest,
+        slot: str,
+        fp: list[Any],
+        value: Any,
+        *,
+        problem: bool = False,
+    ) -> None:
         """Record a final result for this run's ``save()``.
 
         Ensures a snapshot exists: ``save()`` only writes results against
-        one, so a slot-only run would otherwise lose them.
+        one, so a slot-only run would otherwise lose them. A ``problem``
+        result expires after ``PROBLEM_MAX_AGE``: its change may not move
+        the fingerprint.
         """
         self._snapshot_or_fetch()
+        max_age = PROBLEM_MAX_AGE if problem else MAX_AGE
         self._fetched_results.setdefault(str(pr["number"]), {})[slot] = {
             "fp": fp,
             "value": value,
-            "expires_at": new_expiry(utc_now()),
+            "expires_at": new_expiry(utc_now(), max_age),
         }
 
     def _mergeable_state(
@@ -531,11 +500,13 @@ class PullRequestCache:
             return cached
         state = self._repository().get_pull(pr["number"]).mergeable_state
         if state not in (None, "unknown"):
-            self._store(pr, "mergeable_state", fp, state)
+            self._store(
+                pr, "mergeable_state", fp, state, problem=_mergeable_problem(state)
+            )
         return state
 
     def _ci_status(self, pr: OpenPullRequest, issue: IssueData | None) -> CIStatusData:
-        fp = [_fp_root(pr, issue), pr["head_sha"]]
+        fp = self._ci_fp(pr, issue)
         hit, value = self._cached(pr, "ci", fp)
         if hit:
             cached: CIStatusData = value
@@ -545,10 +516,35 @@ class PullRequestCache:
         )
         if final:
             self._store(pr, "ci", fp, status)
+        else:
+            # An off-page re-run moves the marker only while it is running;
+            # once done the marker is None again and would match the old entry.
+            key = str(pr["number"])
+            for slot in ("ci", "alerts"):
+                self._loaded_results.get(key, {}).pop(slot, None)
+                self._fetched_results.get(key, {}).pop(slot, None)
+                self._dropped_results.setdefault(key, set()).add(slot)
+        return status
+
+    def _branch_ci_status(self, branch: str) -> CIStatusData:
+        fp = [self._run_markers()["by_branch"].get(branch)]
+        hit, value = self._cached_branch_ci(branch, fp)
+        if hit:
+            cached: CIStatusData = value
+            return cached
+        status, final = _fetch_ci_status(self._repository(), None, branch)
+        # "No runs" is stored too: a first run on the branch moves the marker.
+        if final or not status["run"]:
+            self._store_branch_ci(branch, fp, status)
+        else:
+            # Same off-page re-run case as the ci slot: drop the old entry.
+            self._loaded_branch_ci.pop(branch, None)
+            self._fetched_branch_ci.pop(branch, None)
+            self._dropped_branch_ci.add(branch)
         return status
 
     def _alerts(self, pr: OpenPullRequest, issue: IssueData | None) -> AlertsResult:
-        fp = [_fp_root(pr, issue), pr["head_sha"]]
+        fp = self._ci_fp(pr, issue)
         hit, value = self._cached(pr, "alerts", fp)
         if hit:
             cached: AlertsResult = value
@@ -575,7 +571,7 @@ class PullRequestCache:
             if status is None:
                 raise
             result = AlertsResult(alerts=[], skipped=status, final=True)
-        self._store(pr, "alerts", fp, result)
+        self._store(pr, "alerts", fp, result, problem=_alerts_problem(result))
         return result
 
     def _feedback(self, pr: OpenPullRequest, issue: IssueData | None) -> PRFeedback:
@@ -594,7 +590,13 @@ class PullRequestCache:
                 raise rl from exc
         if feedback["unavailable"]:
             return feedback
-        self._store(pr, "feedback", fp, {**feedback, "unavailable": {}, "skipped": {}})
+        self._store(
+            pr,
+            "feedback",
+            fp,
+            {**feedback, "unavailable": {}, "skipped": {}},
+            problem=_feedback_problem(feedback),
+        )
         return feedback
 
     def _label_events(self, pr: OpenPullRequest, issue: IssueData) -> list[EventData]:
@@ -616,7 +618,7 @@ class PullRequestCache:
         return events
 
     def _merged_snapshot(self, disk: dict[str, Any] | None) -> dict[str, Any] | None:
-        """Pick the newer of disk and my snapshot; on a tie, add my missing tips.
+        """Pick the newer of disk and my snapshot; on a tie, add my missing tips and runs.
 
         Args:
             disk: Valid snapshot currently on disk, or None.
@@ -634,4 +636,7 @@ class PullRequestCache:
         if mine_at > disk_at:
             return mine
         tips = {**mine["base_tips"], **disk["base_tips"]}
-        return {**disk, "base_tips": tips}
+        merged = {**disk, "base_tips": tips}
+        if "runs" not in disk and "runs" in mine:
+            merged["runs"] = mine["runs"]
+        return merged

@@ -14,6 +14,7 @@ import pytest
 
 from mcp_workspace.github_operations.caching import _store
 from mcp_workspace.github_operations.caching._store import (
+    PROBLEM_MAX_AGE,
     _save_cache_file,
     cache_file_path,
     cache_lock,
@@ -46,6 +47,12 @@ class TestNewExpiry:
         for _ in range(50):
             expires = parse_iso_timestamp(new_expiry(_NOW))
             assert _NOW + timedelta(hours=4.5) <= expires <= _NOW + timedelta(hours=6)
+
+    def test_problem_max_age_jitter_range(self) -> None:
+        for _ in range(50):
+            expires = parse_iso_timestamp(new_expiry(_NOW, PROBLEM_MAX_AGE))
+            low = _NOW + timedelta(minutes=7.5)
+            assert low <= expires <= _NOW + timedelta(minutes=10)
 
 
 class TestCacheFilePath:
