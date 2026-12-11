@@ -43,12 +43,17 @@ from ..pr_types import AlertsResult, PRFeedback
 from ._pr_fetch import (
     _LIST_FIELDS,
     OpenPullRequest,
+    _alerts_problem,
+    _feedback_problem,
     _fetch_ci_status,
     _fetch_open_prs,
+    _mergeable_problem,
     _valid_results,
     _valid_snapshot,
 )
 from ._store import (
+    MAX_AGE,
+    PROBLEM_MAX_AGE,
     _save_cache_file,
     cache_file_path,
     is_expired,
@@ -369,17 +374,28 @@ class PullRequestCache:
                 return True, entry.get("value")
         return False, None
 
-    def _store(self, pr: OpenPullRequest, slot: str, fp: list[Any], value: Any) -> None:
+    def _store(
+        self,
+        pr: OpenPullRequest,
+        slot: str,
+        fp: list[Any],
+        value: Any,
+        *,
+        problem: bool = False,
+    ) -> None:
         """Record a final result for this run's ``save()``.
 
         Ensures a snapshot exists: ``save()`` only writes results against
-        one, so a slot-only run would otherwise lose them.
+        one, so a slot-only run would otherwise lose them. A ``problem``
+        result expires after ``PROBLEM_MAX_AGE``: its change may not move
+        the fingerprint.
         """
         self._snapshot_or_fetch()
+        max_age = PROBLEM_MAX_AGE if problem else MAX_AGE
         self._fetched_results.setdefault(str(pr["number"]), {})[slot] = {
             "fp": fp,
             "value": value,
-            "expires_at": new_expiry(utc_now()),
+            "expires_at": new_expiry(utc_now(), max_age),
         }
 
     def _mergeable_state(
@@ -392,7 +408,9 @@ class PullRequestCache:
             return cached
         state = self._repository().get_pull(pr["number"]).mergeable_state
         if state not in (None, "unknown"):
-            self._store(pr, "mergeable_state", fp, state)
+            self._store(
+                pr, "mergeable_state", fp, state, problem=_mergeable_problem(state)
+            )
         return state
 
     def _ci_status(self, pr: OpenPullRequest, issue: IssueData | None) -> CIStatusData:
@@ -436,7 +454,7 @@ class PullRequestCache:
             if status is None:
                 raise
             result = AlertsResult(alerts=[], skipped=status, final=True)
-        self._store(pr, "alerts", fp, result)
+        self._store(pr, "alerts", fp, result, problem=_alerts_problem(result))
         return result
 
     def _feedback(self, pr: OpenPullRequest, issue: IssueData | None) -> PRFeedback:
@@ -455,7 +473,13 @@ class PullRequestCache:
                 raise rl from exc
         if feedback["unavailable"]:
             return feedback
-        self._store(pr, "feedback", fp, {**feedback, "unavailable": {}, "skipped": {}})
+        self._store(
+            pr,
+            "feedback",
+            fp,
+            {**feedback, "unavailable": {}, "skipped": {}},
+            problem=_feedback_problem(feedback),
+        )
         return feedback
 
     def _label_events(self, pr: OpenPullRequest, issue: IssueData) -> list[EventData]:

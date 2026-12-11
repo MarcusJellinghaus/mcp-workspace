@@ -11,6 +11,7 @@ from github.Repository import Repository
 from mcp_workspace.utils.timezone_utils import parse_iso_timestamp
 
 from ..ci_results_manager import CIStatusData, RunData, aggregate_conclusion
+from ..pr_types import AlertsResult, PRFeedback
 from ..trust import normalize_author_association
 
 
@@ -123,6 +124,21 @@ def _fetch_ci_status(
     }
     final = all(r.status == "completed" for r in runs)
     return CIStatusData(run=run_data, jobs=[]), final
+
+
+def _mergeable_problem(state: str | None) -> bool:
+    """Return True if the merge state is ``blocked``."""
+    return state == "blocked"
+
+
+def _alerts_problem(result: AlertsResult) -> bool:
+    """Return True if a final result has open alerts (a 403/404 skip has none)."""
+    return result["final"] and bool(result["alerts"])
+
+
+def _feedback_problem(feedback: PRFeedback) -> bool:
+    """Return True if there are unresolved threads or standing change requests."""
+    return bool(feedback["unresolved_threads"] or feedback["changes_requested"])
 
 
 def _valid_snapshot(value: Any) -> dict[str, Any] | None:

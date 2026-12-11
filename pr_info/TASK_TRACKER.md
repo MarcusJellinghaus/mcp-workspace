@@ -33,9 +33,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 ### Step 2: Short expiry for problem results (`PROBLEM_MAX_AGE`)
 [Detail](./steps/step_2.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: CI change detection — run listing and markers in `ci` / `alerts` fingerprints
 [Detail](./steps/step_3.md)
