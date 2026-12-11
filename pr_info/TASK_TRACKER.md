@@ -23,6 +23,15 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: Log the rebase conflict at INFO, only after a successful abort
+
+See [step_1.md](./steps/step_1.md).
+
+- [ ] Implementation (tests + production code) — update integration test, add `TestRebaseOntoBranchConflictLogging`, change `rebase_onto_branch` conflict block, add release note
+- [ ] Quality checks (format, mypy, ruff, pytest) — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review — review all changes against the plan
+- [ ] PR summary prepared
