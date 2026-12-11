@@ -19,7 +19,7 @@ one commit.
 ## WHAT
 `_pr_fetch.py`:
 ```python
-_RUNS_PARAMS: dict[str, Any] = {"per_page": 100, "exclude_pull_requests": 1}
+_RUNS_PARAMS: dict[str, Any] = {"per_page": 100, "exclude_pull_requests": "true"}
 
 def _fetch_run_markers(repo: Repository) -> dict[str, dict[str, str]]:
     """Return {"by_sha": {...}, "by_branch": {...}}: max run updated_at (raw ISO) per head SHA / branch.
@@ -81,7 +81,7 @@ return markers
 
 ## TDD — tests first (`test_pull_requests_run_markers.py`)
 - `_fetch_run_markers` unit (Mock requester): exactly two calls with url `.../actions/runs`,
-  parameters `{"per_page": 100, "exclude_pull_requests": 1}` and the same plus
+  parameters `{"per_page": 100, "exclude_pull_requests": "true"}` and the same plus
   `"status": "in_progress"`; no `head_sha` key; max `updated_at` per SHA and per branch across both
   responses; runs missing `updated_at` / `head_sha` are skipped; values are `str`.
 - Error from the requester propagates (`GithubException` 500).

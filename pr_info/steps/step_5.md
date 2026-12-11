@@ -15,8 +15,9 @@ Run format, mypy, ruff, the unit suite; commit as one commit.
 Module docstring (add, keep short):
 - Layer 1 also holds run markers (max run `updated_at` per head SHA / branch), listed once per
   snapshot on the first CI / alerts / branch-CI call (2 requests).
-- `ci` / `alerts` fingerprints include the head SHA's marker; `branch_ci_status` entries live under
-  `"branch:<name>"`, fingerprint = branch marker, pruned by expiry only.
+- `ci` / `alerts` fingerprints include the head SHA's marker; `branch_ci_status` entries live in
+  their own top-level `branch_ci` section keyed by branch, fingerprint = branch marker, merged on
+  save separately from `results` and pruned by expiry only.
 - Problem results (open alerts, unresolved threads / changes requested, `blocked`) expire after
   `PROBLEM_MAX_AGE`; others after `MAX_AGE`.
 

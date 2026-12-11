@@ -21,7 +21,9 @@ Module: `src/mcp_workspace/github_operations/caching/pull_requests.py` (`PullReq
 ### Module split (needed for the 750-line cap in `ci.yml`)
 - New private module `caching/_pr_fetch.py` holds the module-level parse / fetch / validate helpers:
   `OpenPullRequest`, `_LIST_FIELDS`, `_logins`, `_parse_pr`, `_fetch_open_prs`, `_fetch_ci_status`,
-  `_fetch_run_markers` (new), `_valid_snapshot`, `_valid_results`.
+  `_valid_snapshot`, `_valid_results` (moved in step 1); the problem predicates
+  `_mergeable_problem`, `_alerts_problem`, `_feedback_problem` (new, step 2);
+  `_fetch_run_markers` (new, step 3); `_valid_branch_ci` (new, step 4).
 - `pull_requests.py` keeps `PullRequestCache`, `save()`, `_fp_root`, `PRS_CACHE_VERSION`, and
   re-exports `OpenPullRequest` via `__all__` (mypy strict, no implicit re-export; mcp_coder imports
   `OpenPullRequest` and `PullRequestCache` from `caching.pull_requests`).
@@ -39,7 +41,7 @@ Module: `src/mcp_workspace/github_operations/caching/pull_requests.py` (`PullReq
 - Listed lazily (like `base_tips`) on the first `ci_status`, `alerts` or `branch_ci_status` call of a
   snapshot; sets `_snapshot_dirty`. List-only callers (`find_pr`, `open_prs`) never list runs.
 - Listing = raw `repo.requester.requestJsonAndCheck("GET", f"{repo.url}/actions/runs", parameters=...)`,
-  twice: `{"per_page": 100, "exclude_pull_requests": 1}` and the same plus `"status": "in_progress"`.
+  twice: `{"per_page": 100, "exclude_pull_requests": "true"}` and the same plus `"status": "in_progress"`.
   Raw JSON dicts are read (only `head_sha`, `head_branch`, `updated_at`): no `WorkflowRun` objects,
   no lazy GETs, no `PaginatedList` per-page override, and `get_workflow_runs` call counts stay
   per-PR only (existing count assertions stay valid).
@@ -52,18 +54,27 @@ Module: `src/mcp_workspace/github_operations/caching/pull_requests.py` (`PullReq
 | Slot | Fingerprint (new) |
 |---|---|
 | `ci`, `alerts` | root, PR `head_sha`, `runs.by_sha[head_sha]` (or `None`) — identical for both |
-| branch CI (`"branch:<name>"`, slot `ci`) | `runs.by_branch[branch]` (or `None`) |
+| branch CI (`branch_ci[<branch>]`) | `[runs.by_branch[branch]]` (or `[None]`) |
 | others | unchanged |
 
-### Branch CI stored in `results` under a prefixed key (KISS)
-- `_cached` / `_store` take a string key instead of a PR. PR slots use `str(pr["number"])`; branch CI
-  uses `"branch:<branch>"`, slot `"ci"`.
-- `save()` prune: keep `k in snapshot["prs"] or k.startswith("branch:")` → branch entries get
-  expiry-only pruning. The existing save no-op check (`_fetched_results`), the snapshot guarantee in
-  `_store()` (a branch-only run saves a snapshot) and the bypass logic (`bypass_prs` are PR numbers)
-  need no change.
-- Deliberate simplification of the issue's "own top-level section" decision: same behaviour, no
-  second loaded/fetched dict pair, no second merge loop.
+### Branch CI in its own top-level section (issue decision)
+```json
+{"version": 1, "snapshot": {...}, "results": {...},
+ "branch_ci": {"<branch>": {"fp": [...], "value": {CIStatusData}, "expires_at": "..."}}}
+```
+- `PullRequestCache.__init__`: `self._loaded_branch_ci = _valid_branch_ci(data.get("branch_ci"))`
+  (not filtered by `bypass_prs`: those are PR numbers); `self._fetched_branch_ci = {}`.
+- `_valid_branch_ci(value)` (`_pr_fetch.py`): `{}` unless a dict; keeps `str` keys whose entry is a dict.
+- Lookup / store: `_cached_branch_ci(branch, fp)` and `_store_branch_ci(branch, fp, value)` (expiry
+  `MAX_AGE`). The hit test shared with `_cached` moves into a module-level
+  `_hit(entry, fp, now) -> bool` in `pull_requests.py`; `_cached` / `_store` keep their PR signature.
+- `save()`:
+  - no-op check adds `self._fetched_branch_ci`;
+  - own merge: disk `branch_ci` (validated, expired entries dropped) updated with
+    `self._fetched_branch_ci`; written as the `"branch_ci"` key next to `results`. Never pruned to
+    snapshot PRs, never touched by `bypass_prs` — expiry-only pruning.
+  - A snapshot always exists for a branch-only run: `_run_markers()` calls `_snapshot_or_fetch()`.
+- Old installs rewrite the file without `branch_ci` (cost, not correctness: entries fetched again).
 - `_fetch_ci_status(repo, head_sha: str | None, branch)` serves both: with `head_sha` it lists by SHA
   (unchanged); with `None` it lists `get_workflow_runs(branch=...)`, keeps the first 25 and filters to
   the newest SHA (`filter_runs_by_head_sha`). Never `run.jobs()`; `jobs=[]`.
@@ -72,7 +83,10 @@ Module: `src/mcp_workspace/github_operations/caching/pull_requests.py` (`PullReq
 ### Expiry
 - `_store.py`: `PROBLEM_MAX_AGE = timedelta(minutes=10)` next to `MAX_AGE`.
 - `PullRequestCache._store(..., *, problem: bool = False)` → `new_expiry(utc_now(), PROBLEM_MAX_AGE if problem else MAX_AGE)`.
-  Callers pass one-line expressions (no separate predicate functions).
+- One small pure predicate per slot in `_pr_fetch.py`; callers pass `problem=<predicate>(value)`:
+  - `_mergeable_problem(state: str | None) -> bool` — `state == "blocked"`;
+  - `_alerts_problem(result: AlertsResult) -> bool` — `result["final"] and bool(result["alerts"])`;
+  - `_feedback_problem(feedback: PRFeedback) -> bool` — unresolved threads or changes requested.
 
 ## Request cost (unchanged from the issue)
 +2 requests per repo per snapshot, only when a CI / alerts / branch-CI call needs them.
@@ -81,15 +95,15 @@ Module: `src/mcp_workspace/github_operations/caching/pull_requests.py` (`PullReq
 
 | Path | Change |
 |---|---|
-| `src/mcp_workspace/github_operations/caching/_pr_fetch.py` | **new** — moved helpers + `_fetch_run_markers`, generalised `_fetch_ci_status` |
-| `src/mcp_workspace/github_operations/caching/pull_requests.py` | modified — imports, `__all__`, `_run_markers`, fingerprints, `branch_ci_status`, `_cached`/`_store` keys + `problem`, save prune, tie merge, docstring |
+| `src/mcp_workspace/github_operations/caching/_pr_fetch.py` | **new** — moved helpers + problem predicates, `_fetch_run_markers`, `_valid_branch_ci`, generalised `_fetch_ci_status` |
+| `src/mcp_workspace/github_operations/caching/pull_requests.py` | modified — imports, `__all__`, `_run_markers`, fingerprints, `_store` `problem`, `_hit`, `branch_ci_status` + `branch_ci` section (load, lookup, store, save merge), tie merge, docstring |
 | `src/mcp_workspace/github_operations/caching/_store.py` | modified — `PROBLEM_MAX_AGE` |
 | `tests/github_operations/caching/_pr_cache_test_helpers.py` | modified — `_run()` fields, fake requester, `repo.url` |
 | `tests/github_operations/caching/test_pull_requests_snapshot.py` | modified — private imports from `_pr_fetch` |
 | `tests/github_operations/caching/test_pull_requests_results.py` | modified — `_fetch_ci_status` import; steady-state `method_calls` 2 → 4 |
 | `tests/github_operations/caching/test_pull_requests_alerts.py` | modified — steady-state `method_calls` 1 → 3 |
 | `tests/github_operations/caching/test_store.py` | modified — `PROBLEM_MAX_AGE` jitter range |
-| `tests/github_operations/caching/test_pull_requests_expiry.py` | **new** — problem-result expiry |
+| `tests/github_operations/caching/test_pull_requests_expiry.py` | **new** — problem predicates, problem-result expiry |
 | `tests/github_operations/caching/test_pull_requests_run_markers.py` | **new** — listing, markers, fingerprints, merge |
 | `tests/github_operations/caching/test_pull_requests_branch_ci.py` | **new** — branch CI |
 | `tests/github_operations/caching/test_pull_requests_mcp_coder_compat.py` | **new** — mcp_coder warm-cache fake shape |

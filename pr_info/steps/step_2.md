@@ -8,6 +8,7 @@ format, mypy, ruff, pytest; commit as one commit.
 
 ## WHERE
 - modified: `src/mcp_workspace/github_operations/caching/_store.py`
+- modified: `src/mcp_workspace/github_operations/caching/_pr_fetch.py` (problem predicates)
 - modified: `src/mcp_workspace/github_operations/caching/pull_requests.py`
 - modified: `tests/github_operations/caching/test_store.py`
 - new: `tests/github_operations/caching/test_pull_requests_expiry.py`
@@ -21,15 +22,23 @@ format, mypy, ruff, pytest; commit as one commit.
              *, problem: bool = False) -> None
   ```
   `"expires_at": new_expiry(utc_now(), PROBLEM_MAX_AGE if problem else MAX_AGE)`.
+- `_pr_fetch.py` — one small pure predicate per slot (one-line docstring each):
+  ```python
+  def _mergeable_problem(state: str | None) -> bool      # state == "blocked"
+  def _alerts_problem(result: AlertsResult) -> bool      # result["final"] and bool(result["alerts"])
+  def _feedback_problem(feedback: PRFeedback) -> bool    # bool(unresolved_threads or changes_requested)
+  ```
+  (A 403/404 skip has `alerts == []`, so it is not a problem; `dirty` / `behind` are not problems.)
 - Callers:
-  - `_mergeable_state`: `problem=state == "blocked"`
-  - `_alerts` (fetched result): `problem=bool(result["alerts"])` (a 403/404 skip is not a problem)
-  - `_feedback`: `problem=bool(feedback["unresolved_threads"] or feedback["changes_requested"])`
+  - `_mergeable_state`: `problem=_mergeable_problem(state)`
+  - `_alerts` (fetched result): `problem=_alerts_problem(result)`
+  - `_feedback`: `problem=_feedback_problem(feedback)`
   - `ci`, `label_events`: unchanged (default `False`).
 
 ## HOW
-Import `MAX_AGE`, `PROBLEM_MAX_AGE` from `._store`. Update `_store`'s docstring (one sentence on the
-short expiry).
+Import `MAX_AGE`, `PROBLEM_MAX_AGE` from `._store` and the three predicates from `._pr_fetch`
+(`AlertsResult`, `PRFeedback` from `..pr_types` in `_pr_fetch.py`). Update `_store`'s docstring (one
+sentence on the short expiry).
 
 ## ALGORITHM
 ```
@@ -41,7 +50,15 @@ entry = {"fp": fp, "value": value, "expires_at": new_expiry(now, max_age)}
 `test_store.py::TestNewExpiry`: `new_expiry(_NOW, PROBLEM_MAX_AGE)` lies in
 `[_NOW + 7.5 min, _NOW + 10 min]` (50 iterations, like the existing tests).
 
-`test_pull_requests_expiry.py` (uses `_pr_cache_test_helpers`; read the stored `expires_at` from
+`test_pull_requests_expiry.py::TestProblemPredicates` — parametrized unit tests, one per predicate
+(imported from `_pr_fetch`):
+- `_mergeable_problem`: `"blocked"` → True; `"clean"`, `"dirty"`, `"behind"`, `"unstable"`, `None` → False.
+- `_alerts_problem`: final with one alert → True; final `[]`, final 403/404 skip (`skipped` set,
+  `alerts == []`), and not final (`final=False`) → False.
+- `_feedback_problem`: one unresolved thread → True; one changes-requested review → True;
+  `_feedback()` (conversation comments only) → False.
+
+Rest of `test_pull_requests_expiry.py` (uses `_pr_cache_test_helpers`; read the stored `expires_at` from
 `_read()["results"]["5"][slot]` and compare to `utc_now()`):
 - problem → `expires_at <= now + 10 min`:
   - `mergeable_state` with `env.mergeable = "blocked"`;
