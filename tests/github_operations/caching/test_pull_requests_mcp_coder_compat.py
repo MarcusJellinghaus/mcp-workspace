@@ -121,11 +121,16 @@ def _fake_repo() -> MagicMock:
     return repo
 
 
-def test_branch_ci_warm_second_call_makes_no_branch_listing() -> None:
-    repo = _fake_repo()
+def _pr_manager(repo: MagicMock) -> MagicMock:
     pr_manager = MagicMock()
     pr_manager.repo_identifier = _REPO
     pr_manager._get_repository.return_value = repo
+    return pr_manager
+
+
+def test_branch_ci_warm_second_call_makes_no_branch_listing() -> None:
+    repo = _fake_repo()
+    pr_manager = _pr_manager(repo)
 
     def branch_pass() -> None:
         cache = PullRequestCache.load(pr_manager)
@@ -143,13 +148,6 @@ def test_branch_ci_warm_second_call_makes_no_branch_listing() -> None:
     branch_pass()
 
     assert _branch_listings(repo) == 0
-
-
-def _pr_manager(repo: MagicMock) -> MagicMock:
-    pr_manager = MagicMock()
-    pr_manager.repo_identifier = _REPO
-    pr_manager._get_repository.return_value = repo
-    return pr_manager
 
 
 def test_pr_head_without_runs() -> None:
@@ -232,9 +230,7 @@ def test_warm_second_pass_makes_no_per_pr_requests(
     repo = _fake_repo()
     requester = repo.requester
 
-    pr_manager = MagicMock()
-    pr_manager.repo_identifier = _REPO
-    pr_manager._get_repository.return_value = repo
+    pr_manager = _pr_manager(repo)
     fetch_alerts = MagicMock(return_value=[])
     monkeypatch.setattr(
         _pr_feedback_sources, "fetch_code_scanning_alerts", fetch_alerts
