@@ -16,15 +16,17 @@ import pytest
 from github.GithubException import GithubException
 from github.PullRequest import PullRequest
 
+from mcp_workspace.github_operations.caching._pr_fetch import (
+    _LIST_FIELDS,
+    _fetch_open_prs,
+    _parse_pr,
+)
 from mcp_workspace.github_operations.caching._store import cache_file_path
 from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
 from mcp_workspace.github_operations.caching.pull_requests import (
-    _LIST_FIELDS,
     PRS_CACHE_VERSION,
     OpenPullRequest,
     PullRequestCache,
-    _fetch_open_prs,
-    _parse_pr,
 )
 from mcp_workspace.github_operations.pr_manager import PullRequestManager
 from mcp_workspace.utils.file_lock import FileLockTimeout

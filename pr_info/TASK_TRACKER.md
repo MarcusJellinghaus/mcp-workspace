@@ -26,9 +26,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 ### Step 1: Module split — move PR cache fetch helpers to `_pr_fetch.py` (refactor only)
 [Detail](./steps/step_1.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: Short expiry for problem results (`PROBLEM_MAX_AGE`)
 [Detail](./steps/step_2.md)

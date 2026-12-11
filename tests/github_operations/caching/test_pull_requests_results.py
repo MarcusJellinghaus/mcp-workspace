@@ -7,8 +7,8 @@ from unittest.mock import Mock
 import pytest
 from github.GithubException import GithubException
 
+from mcp_workspace.github_operations.caching._pr_fetch import _fetch_ci_status
 from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
-from mcp_workspace.github_operations.caching.pull_requests import _fetch_ci_status
 from mcp_workspace.github_operations.issues import events_mixin
 from mcp_workspace.github_operations.pr_feedback_mixin import (
     PRFeedbackMixin,
