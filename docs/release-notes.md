@@ -1,5 +1,9 @@
 # Release notes
 
+## Next minor release — rebase conflict logged at INFO (#483)
+
+- `rebase_onto_branch` logs a merge conflict at INFO (`Rebase onto origin/<target> stopped on merge conflicts - aborted, branch unchanged`), only after the abort succeeded; a failed abort logs only the `Failed to abort rebase: …` WARNING. Return type (`bool`) and the other WARNINGs are unchanged.
+
 ## Next minor release — PullRequestCache CI change detection (#479)
 
 - New `PullRequestCache.branch_ci_status(branch) -> CIStatusData`: cached CI status of a branch without a PR, no jobs. Raises `GitHubRateLimitError` like the other query methods. `CIResultsManager.get_latest_ci_status` is unchanged and stays live.

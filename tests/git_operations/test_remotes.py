@@ -1,5 +1,6 @@
 """Minimal tests for git remote operations."""
 
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -8,7 +9,7 @@ import pytest
 from git import Repo
 from git.exc import GitCommandError
 
-from mcp_workspace.git_operations.core import StatusResult
+from mcp_workspace.git_operations.core import GitResult, RebaseResult, StatusResult
 from mcp_workspace.git_operations.remotes import (
     clone_repo,
     format_dirty_tree,
@@ -425,11 +426,11 @@ class TestRebaseOntoBranch:
         repo.index.commit("Add conflict file on main")
         repo.git.push("origin", current_branch)
 
-        with caplog.at_level("WARNING"):
+        with caplog.at_level("INFO"):
             result = rebase_onto_branch(worktree_dir, current_branch)
 
         assert result is False
-        assert "merge conflicts detected" in caplog.text
+        assert "stopped on merge conflicts - aborted, branch unchanged" in caplog.text
         # Conflicted files must not be reported as a dirty working tree
         assert "Working tree:" not in caplog.text
 
@@ -478,6 +479,77 @@ class TestRebaseOntoBranch:
         assert any(d.exists() for d in rebase_dirs)
 
         repo.git.rebase("--abort")
+
+
+def _rebase_with_conflict(abort_result: GitResult) -> bool:
+    """Run rebase_onto_branch with a rebase that stops on a conflict."""
+    stopped: RebaseResult = {
+        "success": False,
+        "error": None,
+        "returncode": 1,
+        "stderr": "CONFLICT (content): Merge conflict in conflict.txt",
+        "status": "stopped_on_conflict",
+    }
+    with patch.multiple(
+        "mcp_workspace.git_operations.remotes",
+        is_git_repository=MagicMock(return_value=True),
+        fetch_remote=MagicMock(return_value=True),
+        rebase_start=MagicMock(return_value=stopped),
+        rebase_abort=MagicMock(return_value=abort_result),
+    ):
+        return rebase_onto_branch(Path("repo"), "main")
+
+
+class TestRebaseOntoBranchConflictLogging:
+    """Log levels of rebase_onto_branch when the rebase stops on a conflict."""
+
+    def test_conflict_logs_info_not_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An aborted conflict is an expected outcome: INFO, no WARNING."""
+        abort_ok: GitResult = {
+            "success": True,
+            "error": None,
+            "returncode": 0,
+            "stderr": None,
+        }
+
+        with caplog.at_level("INFO"):
+            result = _rebase_with_conflict(abort_ok)
+
+        assert result is False
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+        conflict_records = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.INFO
+            and "stopped on merge conflicts - aborted, branch unchanged"
+            in r.getMessage()
+        ]
+        assert len(conflict_records) == 1
+        assert "origin/main" in conflict_records[0].getMessage()
+
+    def test_abort_failure_logs_only_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A failed abort may leave the branch mid-rebase: WARNING only."""
+        abort_failed: GitResult = {
+            "success": False,
+            "error": "abort failed",
+            "returncode": 128,
+            "stderr": "fatal: no rebase in progress",
+        }
+
+        with caplog.at_level("INFO"):
+            result = _rebase_with_conflict(abort_failed)
+
+        assert result is False
+        warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert len(warnings) == 1
+        assert "Failed to abort rebase" in warnings[0].getMessage()
+        assert not [
+            r for r in caplog.records if "stopped on merge conflicts" in r.getMessage()
+        ]
 
 
 def _status_ok(
