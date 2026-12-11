@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md).
 
-- [ ] Implementation (tests + production code) — update integration test, add `TestRebaseOntoBranchConflictLogging`, change `rebase_onto_branch` conflict block, add release note
-- [ ] Quality checks (format, mypy, ruff, pytest) — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code) — update integration test, add `TestRebaseOntoBranchConflictLogging`, change `rebase_onto_branch` conflict block, add release note
+- [x] Quality checks (format, mypy, ruff, pytest) — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

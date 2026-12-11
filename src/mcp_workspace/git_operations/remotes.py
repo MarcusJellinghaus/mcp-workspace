@@ -728,10 +728,15 @@ def rebase_onto_branch(project_dir: Path, target_branch: str) -> bool:
             return True
 
         if result["status"] == "stopped_on_conflict":
-            logger.warning("Skipping rebase: merge conflicts detected, aborting rebase")
             # Abort the rebase to restore original state
             abort = rebase_abort(project_dir)
-            if not abort["success"]:
+            if abort["success"]:
+                logger.info(
+                    "Rebase onto origin/%s stopped on merge conflicts"
+                    " - aborted, branch unchanged",
+                    target_branch,
+                )
+            else:
                 logger.warning(
                     "Failed to abort rebase: %s", abort["stderr"] or abort["error"]
                 )
