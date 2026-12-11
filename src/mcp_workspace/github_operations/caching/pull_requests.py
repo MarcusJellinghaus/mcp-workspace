@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from github.Repository import Repository
@@ -49,6 +50,7 @@ from ._pr_fetch import (
     _fetch_open_prs,
     _fetch_run_markers,
     _mergeable_problem,
+    _valid_branch_ci,
     _valid_results,
     _valid_snapshot,
 )
@@ -83,6 +85,13 @@ def _fp_root(pr: OpenPullRequest, issue: IssueData | None) -> str | None:
     return issue["updated_at"] if issue is not None else pr["updated_at"]
 
 
+def _hit(entry: Any, fp: list[Any], now: datetime) -> bool:
+    """Return True for an unexpired entry dict with matching fp."""
+    return (
+        isinstance(entry, dict) and entry.get("fp") == fp and not is_expired(entry, now)
+    )
+
+
 class PullRequestCache:
     """Run-scoped cache of open PRs and per-PR results for one repo."""
 
@@ -107,6 +116,9 @@ class PullRequestCache:
             if key not in self._bypass
         }
         self._fetched_results: dict[str, dict[str, Any]] = {}
+        # Keyed by branch, so bypass_prs (PR numbers) does not apply.
+        self._loaded_branch_ci = _valid_branch_ci(data.get("branch_ci"))
+        self._fetched_branch_ci: dict[str, dict[str, Any]] = {}
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_dirty = False
         self._rate_limited = False
@@ -192,6 +204,18 @@ class PullRequestCache:
         """  # noqa: DOC502  # other fetch errors propagate unchanged
         return self._guarded(self._ci_status, pr, issue)
 
+    def branch_ci_status(self, branch: str) -> CIStatusData:
+        """Return the aggregate CI status of the branch's newest commit, without jobs.
+
+        Needs no PR. Stored when final or when the branch has no runs; the
+        fingerprint is the branch's run marker.
+
+        Raises:
+            GitHubRateLimitError: If fetching hit a rate limit; ``save()``
+                then becomes a no-op.
+        """  # noqa: DOC502  # other fetch errors propagate unchanged
+        return self._guarded(self._branch_ci_status, branch)
+
     def alerts(
         self, pr: OpenPullRequest, issue: IssueData | None = None
     ) -> AlertsResult:
@@ -241,7 +265,10 @@ class PullRequestCache:
         run stored for it in between is lost; it is fetched again later).
         """
         if self._rate_limited or not (
-            self._snapshot_dirty or self._fetched_results or self._bypass
+            self._snapshot_dirty
+            or self._fetched_results
+            or self._fetched_branch_ci
+            or self._bypass
         ):
             return
 
@@ -263,12 +290,22 @@ class PullRequestCache:
                 results.setdefault(key, {}).update(slots)
             results = {k: v for k, v in results.items() if k in snapshot["prs"]}
 
+            # Branch entries have no PR: neither pruned to the snapshot's PRs
+            # nor touched by bypass_prs; only expiry removes them.
+            branch_ci = {
+                b: e
+                for b, e in _valid_branch_ci(disk.get("branch_ci")).items()
+                if not is_expired(e, now)
+            }
+            branch_ci.update(self._fetched_branch_ci)
+
             return _save_cache_file(
                 self._path,
                 {
                     "version": PRS_CACHE_VERSION,
                     "snapshot": snapshot,
                     "results": results,
+                    "branch_ci": branch_ci,
                 },
             )
 
@@ -385,13 +422,26 @@ class PullRequestCache:
         now = utc_now()
         for results in (self._fetched_results, self._loaded_results):
             entry = results.get(key, {}).get(slot)
-            if (
-                entry is not None
-                and entry.get("fp") == fp
-                and not is_expired(entry, now)
-            ):
+            if entry is not None and _hit(entry, fp, now):
                 return True, entry.get("value")
         return False, None
+
+    def _cached_branch_ci(self, branch: str, fp: list[Any]) -> tuple[bool, Any]:
+        """Return ``(True, value)`` for an unexpired branch-CI entry with matching fp."""
+        now = utc_now()
+        for entries in (self._fetched_branch_ci, self._loaded_branch_ci):
+            entry = entries.get(branch)
+            if entry is not None and _hit(entry, fp, now):
+                return True, entry.get("value")
+        return False, None
+
+    def _store_branch_ci(self, branch: str, fp: list[Any], value: CIStatusData) -> None:
+        """Record a branch-CI result for this run's ``save()``."""
+        self._fetched_branch_ci[branch] = {
+            "fp": fp,
+            "value": value,
+            "expires_at": new_expiry(utc_now(), MAX_AGE),
+        }
 
     def _store(
         self,
@@ -443,6 +493,18 @@ class PullRequestCache:
         )
         if final:
             self._store(pr, "ci", fp, status)
+        return status
+
+    def _branch_ci_status(self, branch: str) -> CIStatusData:
+        fp = [self._run_markers()["by_branch"].get(branch)]
+        hit, value = self._cached_branch_ci(branch, fp)
+        if hit:
+            cached: CIStatusData = value
+            return cached
+        status, final = _fetch_ci_status(self._repository(), None, branch)
+        # "No runs" is stored too: a first run on the branch moves the marker.
+        if final or not status["run"]:
+            self._store_branch_ci(branch, fp, status)
         return status
 
     def _alerts(self, pr: OpenPullRequest, issue: IssueData | None) -> AlertsResult:

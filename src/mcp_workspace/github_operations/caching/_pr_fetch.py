@@ -10,7 +10,12 @@ from github.Repository import Repository
 
 from mcp_workspace.utils.timezone_utils import parse_iso_timestamp
 
-from ..ci_results_manager import CIStatusData, RunData, aggregate_conclusion
+from ..ci_results_manager import (
+    CIStatusData,
+    RunData,
+    aggregate_conclusion,
+    filter_runs_by_head_sha,
+)
 from ..pr_types import AlertsResult, PRFeedback
 from ..trust import normalize_author_association
 
@@ -93,10 +98,12 @@ def _fetch_open_prs(repo: Repository) -> list[OpenPullRequest]:
 
 
 def _fetch_ci_status(
-    repo: Repository, head_sha: str, branch: str
+    repo: Repository, head_sha: str | None, branch: str
 ) -> tuple[CIStatusData, bool]:
     """Fetch the aggregate CI status of a commit, without jobs.
 
+    With ``head_sha`` the runs on that commit are listed; with None the
+    branch's newest 25 runs are listed and kept to the newest commit's.
     Undecorated: all errors propagate.
 
     Returns:
@@ -105,7 +112,13 @@ def _fetch_ci_status(
         ``("failure", "completed")`` while other runs are still going, so its
         status cannot decide finality.
     """
-    runs: list[Any] = list(repo.get_workflow_runs(head_sha=head_sha)[:25])
+    runs: list[Any]
+    if head_sha is None:
+        # PyGithub accepts a branch name despite stubs expecting a Branch.
+        paged = repo.get_workflow_runs(branch=branch)  # type: ignore[arg-type]
+        runs = filter_runs_by_head_sha(list(paged[:25]))
+    else:
+        runs = list(repo.get_workflow_runs(head_sha=head_sha)[:25])
     if not runs:
         return CIStatusData(run={}, jobs=[]), False  # type: ignore[typeddict-item]
     conclusion, status = aggregate_conclusion(runs)
@@ -118,7 +131,7 @@ def _fetch_ci_status(
         "event": first.event,
         "workflow_path": first.path,
         "branch": branch,
-        "commit_sha": head_sha,
+        "commit_sha": first.head_sha if head_sha is None else head_sha,
         "created_at": first.created_at.isoformat() if first.created_at else "",
         "url": first.html_url,
     }
@@ -217,4 +230,15 @@ def _valid_results(value: Any) -> dict[str, dict[str, Any]]:
         key: {s: e for s, e in slots.items() if isinstance(e, dict)}
         for key, slots in value.items()
         if isinstance(slots, dict)
+    }
+
+
+def _valid_branch_ci(value: Any) -> dict[str, dict[str, Any]]:
+    """Return the branch-CI entries that are well-shaped: str branch -> entry dict."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        branch: entry
+        for branch, entry in value.items()
+        if isinstance(branch, str) and isinstance(entry, dict)
     }

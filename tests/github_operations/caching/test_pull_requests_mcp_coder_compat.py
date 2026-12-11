@@ -48,7 +48,8 @@ def _run_payload(number: int) -> dict[str, object]:
     }
 
 
-_RUNS = [_run_payload(n) for n in _NUMBERS]
+# Run 4 has no open PR: a branch without one, for branch_ci_status.
+_RUNS = [_run_payload(n) for n in (*_NUMBERS, 4)]
 
 
 def _fake_requester() -> MagicMock:
@@ -92,9 +93,12 @@ def _head_sha_listings(repo: MagicMock) -> int:
     return sum("head_sha" in c.kwargs for c in repo.get_workflow_runs.call_args_list)
 
 
-def test_warm_second_pass_makes_no_per_pr_requests(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _branch_listings(repo: MagicMock) -> int:
+    return sum("branch" in c.kwargs for c in repo.get_workflow_runs.call_args_list)
+
+
+def _fake_repo() -> MagicMock:
+    """A repo whose ``get_workflow_runs`` pages through the fake requester."""
     repo = MagicMock()
     repo.get_pulls.return_value = [_pr_list_item(n) for n in _NUMBERS]
     requester = _fake_requester()
@@ -111,6 +115,38 @@ def test_warm_second_pass_makes_no_per_pr_requests(
         )
 
     repo.get_workflow_runs.side_effect = get_workflow_runs
+    return repo
+
+
+def test_branch_ci_warm_second_call_makes_no_branch_listing() -> None:
+    repo = _fake_repo()
+    pr_manager = MagicMock()
+    pr_manager.repo_identifier = _REPO
+    pr_manager._get_repository.return_value = repo
+
+    def branch_pass() -> None:
+        cache = PullRequestCache.load(pr_manager)
+        status = cache.branch_ci_status("4-x")
+        assert status["run"]["conclusion"] == "success"
+        assert status["run"]["commit_sha"] == "sha4"
+        cache.save()
+
+    branch_pass()
+    assert _branch_listings(repo) == 1
+
+    _age_snapshot()
+    repo.reset_mock()
+
+    branch_pass()
+
+    assert _branch_listings(repo) == 0
+
+
+def test_warm_second_pass_makes_no_per_pr_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _fake_repo()
+    requester = repo.requester
 
     pr_manager = MagicMock()
     pr_manager.repo_identifier = _REPO
