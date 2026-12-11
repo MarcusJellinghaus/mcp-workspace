@@ -128,9 +128,13 @@ class PullRequestCache:
             if key not in self._bypass
         }
         self._fetched_results: dict[str, dict[str, Any]] = {}
+        # Slots whose stored entry a non-final live fetch superseded; save()
+        # removes them from disk too.
+        self._dropped_results: dict[str, set[str]] = {}
         # Keyed by branch, so bypass_prs (PR numbers) does not apply.
         self._loaded_branch_ci = _valid_branch_ci(data.get("branch_ci"))
         self._fetched_branch_ci: dict[str, dict[str, Any]] = {}
+        self._dropped_branch_ci: set[str] = set()
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_dirty = False
         self._rate_limited = False
@@ -279,7 +283,9 @@ class PullRequestCache:
         if self._rate_limited or not (
             self._snapshot_dirty
             or self._fetched_results
+            or self._dropped_results
             or self._fetched_branch_ci
+            or self._dropped_branch_ci
             or self._bypass
         ):
             return
@@ -295,7 +301,12 @@ class PullRequestCache:
             for key, slots in _valid_results(disk.get("results", {})).items():
                 if key in self._bypass:
                     continue
-                kept = {s: e for s, e in slots.items() if not is_expired(e, now)}
+                dropped = self._dropped_results.get(key, set())
+                kept = {
+                    s: e
+                    for s, e in slots.items()
+                    if s not in dropped and not is_expired(e, now)
+                }
                 if kept:
                     results[key] = kept
             for key, slots in self._fetched_results.items():
@@ -307,7 +318,7 @@ class PullRequestCache:
             branch_ci = {
                 b: e
                 for b, e in _valid_branch_ci(disk.get("branch_ci")).items()
-                if not is_expired(e, now)
+                if b not in self._dropped_branch_ci and not is_expired(e, now)
             }
             branch_ci.update(self._fetched_branch_ci)
 
@@ -505,6 +516,14 @@ class PullRequestCache:
         )
         if final:
             self._store(pr, "ci", fp, status)
+        else:
+            # An off-page re-run moves the marker only while it is running;
+            # once done the marker is None again and would match the old entry.
+            key = str(pr["number"])
+            for slot in ("ci", "alerts"):
+                self._loaded_results.get(key, {}).pop(slot, None)
+                self._fetched_results.get(key, {}).pop(slot, None)
+                self._dropped_results.setdefault(key, set()).add(slot)
         return status
 
     def _branch_ci_status(self, branch: str) -> CIStatusData:
@@ -517,6 +536,11 @@ class PullRequestCache:
         # "No runs" is stored too: a first run on the branch moves the marker.
         if final or not status["run"]:
             self._store_branch_ci(branch, fp, status)
+        else:
+            # Same off-page re-run case as the ci slot: drop the old entry.
+            self._loaded_branch_ci.pop(branch, None)
+            self._fetched_branch_ci.pop(branch, None)
+            self._dropped_branch_ci.add(branch)
         return status
 
     def _alerts(self, pr: OpenPullRequest, issue: IssueData | None) -> AlertsResult:

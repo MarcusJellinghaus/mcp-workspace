@@ -162,6 +162,32 @@ class TestStoreAndReuse:
         assert env.repo.get_workflow_runs.call_count == 2
         assert _read()["branch_ci"]["5-x"]["fp"] == [_LATER]
 
+    def test_off_page_rerun_drops_old_result(self) -> None:
+        env = _Env()
+        listed: list[dict[str, Any]] = []
+        env.repo.requester.requestJsonAndCheck.side_effect = lambda *_a, **_kw: (
+            {},
+            {"workflow_runs": list(listed)},
+        )
+
+        env.runs = [_run("completed", "failure")]
+        assert _branch_run(env)["run"]["conclusion"] == "failure"
+        assert _read()["branch_ci"]["5-x"]["fp"] == [None]
+
+        env.runs = [_run("in_progress", None, updated_at=_LATER)]
+        listed[:] = [{"head_sha": "sha5", "head_branch": "5-x", "updated_at": _LATER}]
+        _age_snapshot()
+        _branch_run(env)
+        assert "5-x" not in _read()["branch_ci"]
+
+        env.runs = [_run(updated_at=_LATER)]
+        listed.clear()
+        _age_snapshot()
+        third = _branch_run(env)
+
+        assert third["run"]["conclusion"] == "success"
+        assert env.repo.get_workflow_runs.call_count == 3
+
     def test_lists_by_branch_only(self) -> None:
         env = _Env()
         _branch_run(env)

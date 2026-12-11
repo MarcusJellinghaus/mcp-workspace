@@ -218,6 +218,36 @@ class TestCiFingerprint:
         assert slots["ci"]["fp"] == slots["alerts"]["fp"]
         assert slots["ci"]["fp"] == [_issue()["updated_at"], "sha5", _RUN_UPDATED]
 
+    @pytest.mark.usefixtures("fetch_alerts")
+    def test_off_page_rerun_drops_old_failure(self) -> None:
+        env = _Env()
+        listed: list[dict[str, Any]] = []
+        env.repo.requester.requestJsonAndCheck.side_effect = lambda *_a, **_kw: (
+            _payload(*listed)
+        )
+
+        env.runs = [_run("completed", "failure")]
+        _one_run(env, "alerts", _open_pr(), _issue())
+        slots = _read()["results"]["5"]
+        assert slots["ci"]["fp"][-1] is None
+        assert "alerts" in slots
+
+        env.runs = [_run("in_progress", None, updated_at=_LATER)]
+        listed[:] = [{"head_sha": "sha5", "head_branch": "5-x", "updated_at": _LATER}]
+        _age_snapshot()
+        _one_run(env, "ci_status", _open_pr(), _issue())
+        slots = _read()["results"].get("5", {})
+        assert "ci" not in slots
+        assert "alerts" not in slots
+
+        env.runs = [_run(updated_at=_LATER)]
+        listed.clear()
+        _age_snapshot()
+        third = _one_run(env, "ci_status", _open_pr(), _issue())
+
+        assert third["run"]["conclusion"] == "success"
+        assert env.repo.get_workflow_runs.call_count == 3
+
     def test_alerts_refetched_after_rerun(self, fetch_alerts: Mock) -> None:
         env = _Env()
         _one_run(env, "alerts", _open_pr(), _issue())
