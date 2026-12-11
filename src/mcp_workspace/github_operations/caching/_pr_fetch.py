@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import islice
 from typing import Any, NotRequired, TypedDict
 
 from github.GithubException import BadAttributeException
@@ -116,9 +117,9 @@ def _fetch_ci_status(
     if head_sha is None:
         # PyGithub accepts a branch name despite stubs expecting a Branch.
         paged = repo.get_workflow_runs(branch=branch)  # type: ignore[arg-type]
-        runs = filter_runs_by_head_sha(list(paged[:25]))
+        runs = filter_runs_by_head_sha(list(islice(paged, 25)))
     else:
-        runs = list(repo.get_workflow_runs(head_sha=head_sha)[:25])
+        runs = list(islice(repo.get_workflow_runs(head_sha=head_sha), 25))
     if not runs:
         return CIStatusData(run={}, jobs=[]), False  # type: ignore[typeddict-item]
     conclusion, status = aggregate_conclusion(runs)

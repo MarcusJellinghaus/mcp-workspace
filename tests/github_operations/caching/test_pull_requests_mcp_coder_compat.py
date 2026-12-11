@@ -15,13 +15,16 @@ from github.PaginatedList import PaginatedList
 from github.WorkflowRun import WorkflowRun
 
 from mcp_workspace.github_operations import _pr_feedback_sources
+from mcp_workspace.github_operations.caching._pr_fetch import _fetch_ci_status
 from mcp_workspace.github_operations.caching.pull_requests import PullRequestCache
 
 from ._pr_cache_test_helpers import (
     _REPO,
     _age_snapshot,
     _issue,
+    _open_pr,
     _pr_list_item,
+    _read,
 )
 
 _NUMBERS = (1, 2, 3)
@@ -118,11 +121,16 @@ def _fake_repo() -> MagicMock:
     return repo
 
 
-def test_branch_ci_warm_second_call_makes_no_branch_listing() -> None:
-    repo = _fake_repo()
+def _pr_manager(repo: MagicMock) -> MagicMock:
     pr_manager = MagicMock()
     pr_manager.repo_identifier = _REPO
     pr_manager._get_repository.return_value = repo
+    return pr_manager
+
+
+def test_branch_ci_warm_second_call_makes_no_branch_listing() -> None:
+    repo = _fake_repo()
+    pr_manager = _pr_manager(repo)
 
     def branch_pass() -> None:
         cache = PullRequestCache.load(pr_manager)
@@ -142,15 +150,87 @@ def test_branch_ci_warm_second_call_makes_no_branch_listing() -> None:
     assert _branch_listings(repo) == 0
 
 
+def test_pr_head_without_runs() -> None:
+    """A PR head with no runs is "no runs", not final, and is not stored."""
+    pr_manager = _pr_manager(_fake_repo())
+    cache = PullRequestCache.load(pr_manager)
+    pr, issue = _open_pr(6), _issue(6)
+
+    assert cache.ci_status(pr, issue) == {"run": {}, "jobs": []}
+    assert cache.alerts(pr, issue) == {"alerts": [], "skipped": None, "final": False}
+    cache.save()
+
+    slots = _read().get("results", {}).get("6", {})
+    assert "ci" not in slots
+    assert "alerts" not in slots
+
+
+def test_branch_without_runs_stored_and_reused() -> None:
+    """A branch with no runs is stored as "no runs" and not listed again."""
+    repo = _fake_repo()
+    pr_manager = _pr_manager(repo)
+
+    def branch_pass() -> None:
+        cache = PullRequestCache.load(pr_manager)
+        assert cache.branch_ci_status("6-x") == {"run": {}, "jobs": []}
+        cache.save()
+
+    branch_pass()
+    assert _branch_listings(repo) == 1
+
+    _age_snapshot()
+    repo.reset_mock()
+
+    branch_pass()
+
+    assert _branch_listings(repo) == 0
+
+
+@pytest.mark.parametrize("head_sha", ["sha1", None], ids=["head-sha", "branch"])
+def test_later_empty_page_does_not_raise(head_sha: str | None) -> None:
+    """An empty page after the first one ends the run listing cleanly."""
+    url = "https://api.github.com/repos/o/r/actions/runs"
+    requester = MagicMock()
+    requester.per_page = 30
+    requester.is_not_lazy = False
+
+    def request(
+        verb: str,
+        url: str,
+        parameters: dict[str, object] | None = None,
+        headers: dict[str, str] | None = None,
+        **kwargs: object,
+    ) -> tuple[dict[str, str], dict[str, object]]:
+        del verb, parameters, headers, kwargs
+        if "page=2" in url:
+            return {}, {"total_count": 1, "workflow_runs": []}
+        return (
+            {"link": f'<{url}?page=2>; rel="next"'},
+            {"total_count": 1, "workflow_runs": [_run_payload(1)]},
+        )
+
+    requester.requestJsonAndCheck.side_effect = request
+    repo = MagicMock()
+    repo.get_workflow_runs.side_effect = lambda **kw: PaginatedList(
+        WorkflowRun, requester, url, dict(kw), list_item="workflow_runs"
+    )
+
+    status, final = _fetch_ci_status(repo, head_sha, "1-x")
+
+    assert status["run"]["run_ids"] == [1]
+    assert final is True
+    urls = [c.args[1] for c in requester.requestJsonAndCheck.call_args_list]
+    assert len(urls) == 2
+    assert "page=2" in urls[1]
+
+
 def test_warm_second_pass_makes_no_per_pr_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo = _fake_repo()
     requester = repo.requester
 
-    pr_manager = MagicMock()
-    pr_manager.repo_identifier = _REPO
-    pr_manager._get_repository.return_value = repo
+    pr_manager = _pr_manager(repo)
     fetch_alerts = MagicMock(return_value=[])
     monkeypatch.setattr(
         _pr_feedback_sources, "fetch_code_scanning_alerts", fetch_alerts
