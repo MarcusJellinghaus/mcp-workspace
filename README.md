@@ -193,7 +193,7 @@ All four are safe to delete; they are rebuilt on the next run. A corrupt or vers
 ### Validity
 
 - An entry is valid while its **fingerprint** (the data it depends on) is unchanged.
-- A 6 h maximum age per entry is only a safety net; expiry is spread out so entries are rechecked a few at a time.
+- A maximum age per entry — 6 h, 10 min for problem results (open alerts, unresolved threads or changes requested, `blocked`) — is only a safety net; expiry is spread out so entries are rechecked a few at a time.
 - Not-final results are returned but never stored. Errors are never stored, except a 403/404 on code-scanning alerts (alerts could not be checked), which is stored as a skip.
 - On a rate limit, `GitHubRateLimitError` is raised (`message`, `reset_at`) and nothing is saved for that run.
 - The label cache has no fingerprint: it is kept for up to 24 h and reloaded only when missing, invalid or expired, or on `refresh_labels=True`. A rate-limited reload falls back to the existing entry and marks the footer stale.
@@ -202,21 +202,24 @@ All four are safe to delete; they are rebuilt on the next run. A corrupt or vers
 
 | Entry | Fingerprint | Not final (re-fetched next run) |
 |---|---|---|
-| Open-PR snapshot + base-branch tip SHAs | — (re-fetched after 60 s duplicate protection, or when its PRs lack the list fields) | — |
+| Open-PR snapshot + base-branch tip SHAs + run markers (newest workflow-run `updated_at` per head SHA and per branch) | — (re-fetched after 60 s duplicate protection, or when its PRs lack the list fields) | — |
 | `mergeable_state` | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha`, base tip SHA | `unknown` / `None` |
-| CI status | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha` | any run not `completed`, no runs |
-| Code-scanning alerts | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha` | any CI run not `completed`, no runs (no alerts request is made) |
+| CI status | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha`, run marker of `head_sha` | any run not `completed`, no runs |
+| Code-scanning alerts | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha`, run marker of `head_sha` | any CI run not `completed`, no runs (no alerts request is made) |
+| Branch CI (`branch_ci_status`) | run marker of the branch | any run not `completed` |
 | PR feedback | issue `updated_at` (PR `updated_at` without an issue), PR `updated_at` | any section `unavailable` |
 | Label events | issue `updated_at` | — |
 | Branch lookup (found / not found / ambiguous) | issue `updated_at` | — |
 
 `OpenPullRequest` carries `title`, `html_url`, `assignees` and `requested_reviewers` (user logins, pending requests only); the keys are optional, so read them with `.get()` defaults. `PullRequestCache.open_prs()` returns all open PRs of the repo from the snapshot, with no per-PR request.
 
+Run markers come from one repo-wide listing of the newest 100 workflow runs (2 requests per snapshot, only when CI, alerts or branch CI is asked for). A re-run on the same commit is seen once the snapshot is re-fetched (≤ 60 s protection); a head whose runs are not among those listed falls back to the max age.
+
 A relabel bumps the issue's `updated_at` and so invalidates every entry for that issue. Creating a branch with `create_remote_branch_for_issue` deletes its branch-lookup entry. The cached `mergeable_state` is reliable for conflict detection (`dirty`) only. `mergeable_state`, `ci_status`, `alerts` and `feedback` accept `issue=None` for a PR without an issue; such entries are not invalidated by a relabel. One entry per PR slot: calls with and without the issue replace each other's entry. `PullRequestCache.load(manager, bypass_prs=frozenset({N}))` re-fetches every slot of PR N for that run and replaces its stored entries with the new final results; a non-empty `bypass_prs` also re-fetches the open-PR snapshot within the 60 s protection.
 
 ### What stays live
 
-`set_status` and label transitions; `create_plan` prerequisites; `fix_conflict` mergeability polling; CI wait loops in `check_branch_status` / `create_pr`; CI status for a branch without an open PR; all MCP server tools, except the label lists of `github_label_list` and `github_issue_set_status`.
+`set_status` and label transitions; `create_plan` prerequisites; `fix_conflict` mergeability polling; CI wait loops in `check_branch_status` / `create_pr`; all MCP server tools, except the label lists of `github_label_list` and `github_issue_set_status`.
 
 ### Concurrency
 

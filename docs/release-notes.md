@@ -1,5 +1,12 @@
 # Release notes
 
+## Next minor release — PullRequestCache CI change detection (#479)
+
+- New `PullRequestCache.branch_ci_status(branch) -> CIStatusData`: cached CI status of a branch without a PR, no jobs. Raises `GitHubRateLimitError` like the other query methods. `CIResultsManager.get_latest_ci_status` is unchanged and stays live.
+- `ci_status` / `alerts` see a re-run, new run or finished run on the same commit after the next snapshot, instead of after 6 h. Cost: +2 requests per repo per snapshot, only for callers of CI, alerts or branch CI.
+- Problem results (open alerts, unresolved threads or changes requested, `blocked`) expire after 7.5–10 min (`PROBLEM_MAX_AGE`).
+- No cache version bump; entries written by older installs are fetched again once.
+
 ## Next minor release — PullRequestCache open-PR list fields (#481)
 
 - `OpenPullRequest` gains `title`, `html_url`, `assignees` and `requested_reviewers` (user logins, pending requests only), parsed from the open-PR list without extra requests. The keys are `NotRequired`; read them with `.get()`.

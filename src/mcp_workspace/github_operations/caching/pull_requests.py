@@ -7,16 +7,28 @@ tip SHAs; within ``DUPLICATE_PROTECTION_SECONDS`` of its ``fetched_at``
 neither is re-fetched. On save the newer snapshot wins whole, and results
 for PRs not in it are pruned. Snapshot PRs carry title, URL, assignee logins
 and requested-reviewer logins from the list payload; a loaded snapshot whose
-PRs lack these keys is fetched again even inside the window.
+PRs lack these keys is fetched again even inside the window. The snapshot
+also holds run markers (newest workflow-run ``updated_at`` per head SHA and
+per branch), listed once per snapshot on the first CI, alerts or branch-CI
+call (2 requests).
 
 Layer 2 keeps five result slots per PR (``mergeable_state``, ``ci``,
 ``alerts``, ``feedback``, ``label_events``). Each entry stores a fingerprint
 ``fp`` that starts with the issue's ``updated_at`` (the PR's own without an
-issue); a hit needs a matching ``fp`` and an unexpired entry. Not-final
-results are returned but never stored. Fetch errors propagate without storing
-anything, except a 403/404 on code-scanning alerts, which is stored as a skip.
-``load(..., bypass_prs=...)`` ignores the stored results of the given PRs for
-one run, replaces them on save, and fetches a new snapshot.
+issue); a hit needs a matching ``fp`` and an unexpired entry. The ``ci`` and
+``alerts`` fingerprints include the head SHA's run marker, so a re-run on the
+same commit invalidates them. Not-final results are returned but never stored.
+Fetch errors propagate without storing anything, except a 403/404 on
+code-scanning alerts, which is stored as a skip. ``load(...,
+bypass_prs=...)`` ignores the stored results of the given PRs for one run,
+replaces them on save, and fetches a new snapshot.
+
+``branch_ci_status`` entries live in a top-level ``branch_ci`` section keyed
+by branch, fingerprint = the branch's run marker. ``save()`` merges them
+separately from ``results``; only expiry prunes them.
+
+Problem results (open alerts, unresolved threads or changes requested,
+``blocked``) expire after ``PROBLEM_MAX_AGE``, all others after ``MAX_AGE``.
 """
 
 from __future__ import annotations
