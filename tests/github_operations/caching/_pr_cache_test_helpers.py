@@ -24,6 +24,7 @@ _REPO = RepoIdentifier("o", "r")
 _CREATED = datetime(2026, 10, 27, 9, 0, tzinfo=UTC)
 _PR_UPDATED = "2026-10-27T10:00:00+00:00"
 _ISSUE_UPDATED = "2026-10-27T08:00:00+00:00"
+_RUN_UPDATED = "2026-10-27T09:05:00Z"
 
 
 def _open_pr(number: int = 5, **overrides: Any) -> OpenPullRequest:
@@ -59,7 +60,14 @@ def _issue(number: int = 5, updated_at: str = _ISSUE_UPDATED) -> IssueData:
     )
 
 
-def _run(status: str = "completed", conclusion: str | None = "success") -> Mock:
+def _run(
+    status: str = "completed",
+    conclusion: str | None = "success",
+    *,
+    updated_at: str = _RUN_UPDATED,
+    head_sha: str = "sha5",
+    head_branch: str = "5-x",
+) -> Mock:
     run = Mock()
     run.id = 100
     run.status = status
@@ -67,7 +75,9 @@ def _run(status: str = "completed", conclusion: str | None = "success") -> Mock:
     run.name = "CI"
     run.event = "pull_request"
     run.path = ".github/workflows/ci.yml"
-    run.head_sha = "sha5"
+    run.head_sha = head_sha
+    run.head_branch = head_branch
+    run.updated_at = updated_at
     run.created_at = _CREATED
     run.html_url = "https://example/run/100"
     run.jobs.side_effect = AssertionError("run.jobs() called")
@@ -128,6 +138,8 @@ class _Env:
         self.repo.get_pull.side_effect = lambda _n: Mock(mergeable_state=self.mergeable)
         self.runs: list[Mock] = [_run()]
         self.repo.get_workflow_runs.side_effect = lambda **_kw: list(self.runs)
+        self.repo.url = "https://api.github.com/repos/o/r"
+        self.repo.requester.requestJsonAndCheck.side_effect = self._list_runs
 
         self.manager = Mock(spec=PullRequestManager)
         self.manager.repo_identifier = _REPO
@@ -138,6 +150,28 @@ class _Env:
 
     def load(self, bypass_prs: frozenset[int] = frozenset()) -> PullRequestCache:
         return PullRequestCache.load(self.manager, bypass_prs=bypass_prs)
+
+    def _list_runs(
+        self,
+        _verb: str,
+        _url: str,
+        parameters: dict[str, Any] | None = None,
+        **_kw: Any,
+    ) -> tuple[dict[str, str], dict[str, Any]]:
+        """Answer the repo-wide run listing from ``self.runs`` at call time."""
+        status = (parameters or {}).get("status")
+        runs = [
+            {
+                "id": run.id,
+                "head_sha": run.head_sha,
+                "head_branch": run.head_branch,
+                "status": run.status,
+                "updated_at": run.updated_at,
+            }
+            for run in self.runs
+            if status is None or run.status == status
+        ]
+        return {}, {"total_count": len(runs), "workflow_runs": runs}
 
 
 def _pr_list_item(number: int) -> Mock:

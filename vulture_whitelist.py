@@ -216,6 +216,10 @@ _._mocks  # name="mocks"
 _._fetch  # name="fetch"
 # Fixture for PullRequestCache bypass tests, reached through its name= alias
 _._list_events  # name="list_events"
+# Fixture for PullRequestCache run-marker tests, reached through its name= alias
+_._fetch_alerts  # name="fetch_alerts"
+# Fake PyGithub requester attribute, read by PyGithub when it builds a WorkflowRun
+_.is_not_lazy
 # Autouse fixture defaulting fetch_rules to no rulesets (issue #350, pytest collection only)
 _._default_rules_empty
 # Autouse fixture clearing the per-process repository cache (issue #360, pytest collection only)

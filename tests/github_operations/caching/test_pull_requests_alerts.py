@@ -243,9 +243,9 @@ class TestSlotOnlyRun:
 
 
 class TestSteadyState:
-    """Acceptance: a second pass with unchanged fingerprints only lists PRs."""
+    """Acceptance: a second pass with unchanged fingerprints only lists PRs and runs."""
 
-    def test_one_repo_call_and_pruning(self, fetch: Mock) -> None:
+    def test_three_repo_calls_and_pruning(self, fetch: Mock) -> None:
         env = _Env([1, 2, 3])
 
         def full_pass(numbers: list[int]) -> None:
@@ -265,7 +265,8 @@ class TestSteadyState:
 
         full_pass([1, 2, 3])
 
-        assert len(env.repo.method_calls) == 1
+        assert env.repo.requester.requestJsonAndCheck.call_count == 2
+        assert len(env.repo.method_calls) == 3
         env.repo.get_pulls.assert_called_once()
         env.repo.get_workflow_runs.assert_not_called()
         fetch.assert_not_called()

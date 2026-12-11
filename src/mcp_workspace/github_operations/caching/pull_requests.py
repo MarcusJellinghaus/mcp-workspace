@@ -47,6 +47,7 @@ from ._pr_fetch import (
     _feedback_problem,
     _fetch_ci_status,
     _fetch_open_prs,
+    _fetch_run_markers,
     _mergeable_problem,
     _valid_results,
     _valid_snapshot,
@@ -358,6 +359,24 @@ class PullRequestCache:
             self._snapshot_dirty = True
         return base_tips[base_branch]
 
+    def _run_markers(self) -> dict[str, dict[str, str]]:
+        """Return the snapshot's run markers, listing runs once per snapshot."""
+        snapshot = self._snapshot_or_fetch()
+        if "runs" not in snapshot:
+            snapshot["runs"] = _fetch_run_markers(self._repository())
+            self._snapshot_dirty = True
+        markers: dict[str, dict[str, str]] = snapshot["runs"]
+        return markers
+
+    def _ci_fp(self, pr: OpenPullRequest, issue: IssueData | None) -> list[Any]:
+        """Return the fingerprint shared by the ``ci`` and ``alerts`` slots.
+
+        The head SHA's run marker moves on a re-run, a new run or a finished
+        run of the same commit; ``None`` when the head is not in the listing.
+        """
+        marker = self._run_markers()["by_sha"].get(pr["head_sha"])
+        return [_fp_root(pr, issue), pr["head_sha"], marker]
+
     def _cached(
         self, pr: OpenPullRequest, slot: str, fp: list[Any]
     ) -> tuple[bool, Any]:
@@ -414,7 +433,7 @@ class PullRequestCache:
         return state
 
     def _ci_status(self, pr: OpenPullRequest, issue: IssueData | None) -> CIStatusData:
-        fp = [_fp_root(pr, issue), pr["head_sha"]]
+        fp = self._ci_fp(pr, issue)
         hit, value = self._cached(pr, "ci", fp)
         if hit:
             cached: CIStatusData = value
@@ -427,7 +446,7 @@ class PullRequestCache:
         return status
 
     def _alerts(self, pr: OpenPullRequest, issue: IssueData | None) -> AlertsResult:
-        fp = [_fp_root(pr, issue), pr["head_sha"]]
+        fp = self._ci_fp(pr, issue)
         hit, value = self._cached(pr, "alerts", fp)
         if hit:
             cached: AlertsResult = value
@@ -501,7 +520,7 @@ class PullRequestCache:
         return events
 
     def _merged_snapshot(self, disk: dict[str, Any] | None) -> dict[str, Any] | None:
-        """Pick the newer of disk and my snapshot; on a tie, add my missing tips.
+        """Pick the newer of disk and my snapshot; on a tie, add my missing tips and runs.
 
         Args:
             disk: Valid snapshot currently on disk, or None.
@@ -519,4 +538,7 @@ class PullRequestCache:
         if mine_at > disk_at:
             return mine
         tips = {**mine["base_tips"], **disk["base_tips"]}
-        return {**disk, "base_tips": tips}
+        merged = {**disk, "base_tips": tips}
+        if "runs" not in disk and "runs" in mine:
+            merged["runs"] = mine["runs"]
+        return merged

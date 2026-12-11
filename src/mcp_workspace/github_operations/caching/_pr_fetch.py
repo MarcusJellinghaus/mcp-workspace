@@ -126,6 +126,41 @@ def _fetch_ci_status(
     return CIStatusData(run=run_data, jobs=[]), final
 
 
+_RUNS_PARAMS: dict[str, Any] = {"per_page": 100, "exclude_pull_requests": "true"}
+
+
+def _fetch_run_markers(repo: Repository) -> dict[str, dict[str, str]]:
+    """Return the newest run ``updated_at`` per head SHA and per branch.
+
+    Lists the repo's newest page of workflow runs plus its in-progress runs:
+    two raw requests whose JSON is read directly, so no ``WorkflowRun``
+    objects and no lazy completion GETs. A marker is the maximum raw ISO
+    ``updated_at`` string; runs without a string ``updated_at`` are skipped.
+    Undecorated: all errors propagate.
+
+    Args:
+        repo: Repository to list workflow runs of.
+
+    Returns:
+        ``{"by_sha": {sha: updated_at}, "by_branch": {branch: updated_at}}``.
+    """
+    markers: dict[str, dict[str, str]] = {"by_sha": {}, "by_branch": {}}
+    url = f"{repo.url}/actions/runs"
+    for extra in ({}, {"status": "in_progress"}):
+        _, data = repo.requester.requestJsonAndCheck(
+            "GET", url, parameters={**_RUNS_PARAMS, **extra}
+        )
+        for run in (data or {}).get("workflow_runs") or []:
+            updated_at = run.get("updated_at")
+            if not isinstance(updated_at, str):
+                continue
+            for key, field in (("by_sha", "head_sha"), ("by_branch", "head_branch")):
+                name = run.get(field)
+                if isinstance(name, str) and updated_at > markers[key].get(name, ""):
+                    markers[key][name] = updated_at
+    return markers
+
+
 def _mergeable_problem(state: str | None) -> bool:
     """Return True if the merge state is ``blocked``."""
     return state == "blocked"
@@ -158,11 +193,20 @@ def _valid_snapshot(value: Any) -> dict[str, Any] | None:
         parse_iso_timestamp(fetched_at)
     except ValueError:
         return None
-    return {
+    snapshot: dict[str, Any] = {
         "fetched_at": fetched_at,
         "prs": {k: v for k, v in prs.items() if isinstance(v, dict)},
         "base_tips": {k: v for k, v in base_tips.items() if isinstance(v, str)},
     }
+    # Malformed run markers are dropped, so they are listed again lazily.
+    runs = value.get("runs")
+    if (
+        isinstance(runs, dict)
+        and isinstance(runs.get("by_sha"), dict)
+        and isinstance(runs.get("by_branch"), dict)
+    ):
+        snapshot["runs"] = {"by_sha": runs["by_sha"], "by_branch": runs["by_branch"]}
+    return snapshot
 
 
 def _valid_results(value: Any) -> dict[str, dict[str, Any]]:

@@ -349,9 +349,9 @@ class TestExpiry:
 
 
 class TestSteadyState:
-    """Acceptance: unchanged fingerprints cost two repo calls per run."""
+    """Acceptance: unchanged fingerprints cost the PR list, one tip and the run listing."""
 
-    def test_two_repo_calls(self, list_events: Mock) -> None:
+    def test_four_repo_calls(self, list_events: Mock) -> None:
         numbers = [1, 2, 3]
         env = _Env(numbers)
 
@@ -377,7 +377,8 @@ class TestSteadyState:
 
         assert env.repo.get_pulls.call_count == 1
         assert env.repo.get_branch.call_count == 1
-        assert len(env.repo.method_calls) == 2
+        assert env.repo.requester.requestJsonAndCheck.call_count == 2
+        assert len(env.repo.method_calls) == 4
         env.repo.get_pull.assert_not_called()
         env.repo.get_workflow_runs.assert_not_called()
         env.manager._collect_pr_feedback.assert_not_called()
