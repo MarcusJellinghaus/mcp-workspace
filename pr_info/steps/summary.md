@@ -33,7 +33,7 @@ None. This is a local bug fix:
   it used to raise.
 - For consistency, `CIResultsManager.get_latest_ci_status` switches its
   `list(runs_paged[:25])` to `islice` as well. This also covers a later empty
-  page on that path.
+  page on that path (today: `lookup_failed`), with its own regression test.
 
 ## Files
 
@@ -41,7 +41,8 @@ None. This is a local bug fix:
 |------|--------|------|
 | `src/mcp_workspace/github_operations/caching/_pr_fetch.py` | modify: `islice` on both paths of `_fetch_ci_status` | 1 |
 | `tests/github_operations/caching/test_pull_requests_mcp_coder_compat.py` | modify: 3 new tests (PR head without runs, branch without runs, later empty page) | 1 |
-| `src/mcp_workspace/github_operations/ci_results_manager.py` | modify: `islice` in `get_latest_ci_status` | 2 |
+| `src/mcp_workspace/github_operations/ci_results_manager.py` | modify: `islice` in `get_latest_ci_status` | 1 |
+| `tests/github_operations/test_ci_results_manager_status.py` | modify: 1 new test (later empty page) | 1 |
 
 No folders or files are created apart from `pr_info/steps/`.
 
@@ -53,5 +54,4 @@ No folders or files are created apart from `pr_info/steps/`.
 
 ## Steps
 
-1. [step_1.md](./step_1.md) — fix `_fetch_ci_status` and add regression tests.
-2. [step_2.md](./step_2.md) — switch `CIResultsManager.get_latest_ci_status` to `islice`.
+1. [step_1.md](./step_1.md) — `islice` in `_fetch_ci_status` and `get_latest_ci_status`, with regression tests.
