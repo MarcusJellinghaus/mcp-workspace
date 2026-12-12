@@ -39,7 +39,7 @@ def blocked_markers(manager: "IssueManager", children: list[Any]) -> list[str]: 
 
 ```
 for child in children:
-    n = dependency_summary(child).blocked_by_open or 0 if child.state == "open" else 0
+    n = (dependency_summary(child).blocked_by_open or 0) if child.state == "open" else 0
     if n <= 0: append(BlockerLookup(0, None)); continue
     refs = None if stopped else try dependency_refs(child repo, number, "blocked_by")
            (rate limit -> stopped = True; any other error -> refs None)

@@ -42,7 +42,7 @@ order: Annotated[
 
 ## HOW
 
-- `_work_order.py` imports `rank_work` and `critical_chain` from `mcp_workspace.workflows.work_order` at module level (pure). It imports `blocker_lookups` and `repo_full_name` from `_github_common`. `repo_full_name_from_api_url`, `format_blocked_marker`, `format_dependency_ref`, `DependencyRef` and `dependency_summary` are imported lazily inside the function, which keeps PyGithub off the startup path (`tests/toolset/test_toolset_imports.py`).
+- `_work_order.py` imports `rank_work` and `critical_chain` from `mcp_workspace.workflows.work_order` at module level (pure). It imports `blocker_lookups` and `repo_full_name` from `_github_common`. `repo_full_name_from_api_url`, `format_blocked_marker`, `format_dependency_ref` and `DependencyRef` are imported lazily inside the function, which keeps PyGithub off the startup path (`tests/toolset/test_toolset_imports.py`).
 - `github_subissue_list`:
   - fetch with `max_results=WORK_ORDER_FETCH if order == "work" else max_results`;
   - keep the existing guards (`None` → `repo_access_error`, empty → `"No sub-issues."`) and the existing `allowlist_for`;

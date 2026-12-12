@@ -66,8 +66,11 @@ dag = adj(inner - cycle) (dependents sorted by pos); path(k) = weight(k) + max(p
 
 Critical path:
 
+A chain starts only at a DAG root, i.e. a node with no open blocker inside the set once cycle edges are dropped (the issue's "Critical-path roots" decision). `top` is the largest `path` among the roots. With zero or negative weights, a node in the middle of a chain can have a `path` equal to or above its root's, so a chain must never start from a node just because its `path` is the maximum.
+
 ```
-top = max(path); starts = [k in live if path[k] == top and dag[k]]
+roots = [k in live if k has no DAG blocker]
+top = max(path[r] for r in roots); starts = [r in roots if path[r] == top and dag[r]]
 nxt(k) = [d in dag[k] if path[d] == max(path of dag[k])]
 critical = everything reached from starts via nxt; chain = walk starts[0], nxt(k)[0], ... until nxt is empty
 ranks sorted by (blocked, -blocks_count, -path, pos)
@@ -94,4 +97,6 @@ Use string keys and `is_open = lambda k: k not in closed`. Parametrize the cases
 - `extra_blocked=["a"]`: `a` sorts after the unblocked nodes.
 - weighted path: `weight={"a": 2.0, "b": 0.5}`, edge `a→b`, giving `path` 2.5 and 0.5.
 - tie-break: equal metrics keep the epic order.
+- two equal longest chains `c→d` and `a→b`, with order `c, d, a, b`: all four nodes are on the critical path; `critical_chain` returns `[c, d]`, the chain that comes first in epic order.
+- zero-weight root: `weight={"a": 0.0}` (others 1.0), chain `a→b→c`: the chain starts at the root, so `critical_chain` is `[a, b, c]`, not `[b, c]`.
 - single-node longest chain: no node is critical and the chain is `[]`.

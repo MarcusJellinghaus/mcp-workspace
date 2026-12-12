@@ -30,8 +30,8 @@ The default `order="epic"` output stays byte-identical.
 - **`blocks_count`:** the size of the node's reachable set in the DAG.
 - **`path`:** `weight(k) + max(path of DAG dependents, default 0)`, computed by memoised recursion.
 - **Critical path, without a forward pass or float tolerance:**
-  - A node whose `path` equals the maximum is always a root.
-  - The starts are the nodes with `path == max path` that have a dependent. Requiring a dependent is the "≥ 2 nodes" rule.
+  - Chains start only at DAG roots: nodes with no open blocker inside the set, once cycle edges are dropped. With zero or negative weights, a node in the middle of a chain can match its root's `path`, so a `path` maximum alone is not enough.
+  - The starts are the roots whose `path` equals the largest root `path` and that have a dependent. Requiring a dependent is the "≥ 2 nodes" rule.
   - From each node, follow the dependents whose `path` equals the largest dependent `path`. The comparison is exact because the values are the same floats.
   - Every node reached is `on_critical_path`.
   - `critical_chain` walks the first start and, at each step, the first matching dependent by epic order.
