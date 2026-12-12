@@ -25,3 +25,20 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-12
+
+**Findings**:
+
+`pr_info/steps/step_4.md:74` — low — No tool test covers the lowercased `IssueKey` matching from `summary.md:42`. If the case of a child's `repository_url` and a blocker's `DependencyRef.repo_full_name` differ and one side misses `.lower()`, the inside edge is silently dropped and the ranking is wrong. Add a test where a sibling blocker's ref uses different repo casing (e.g. `Owner/Repo`) and assert that `[blocks N]` and `critical path:` still appear.
+
+**Decisions**:
+
+tasks
+
+- pr_info/steps/step_4.md:74 — Add a tool test in which a sibling blocker's `DependencyRef.repo_full_name` is cased differently from the child's `repository_url` (e.g. `Owner/Repo` against `owner/repo`). Assert that the inside edge is still matched through the lowercased `IssueKey`: `[blocks N]` and the `critical path:` line must both still appear in the output.
+
+**Changes**:
+
+applied
+applied
