@@ -4,6 +4,14 @@
       "default": 30,
       "type": "integer"
     },
+    "order": {
+      "default": "epic",
+      "enum": [
+        "epic",
+        "work"
+      ],
+      "type": "string"
+    },
     "parent_number": {
       "type": "integer"
     },
