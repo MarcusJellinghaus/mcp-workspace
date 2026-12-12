@@ -37,9 +37,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: Split `blocked_markers` into `blocker_lookups` plus a wrapper — [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation (tests + production code)
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code)
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ### Step 4: `github_subissue_list(order="work")`: graph build, ranking, rendering, schema snapshot and README — [step_4.md](./steps/step_4.md)
 

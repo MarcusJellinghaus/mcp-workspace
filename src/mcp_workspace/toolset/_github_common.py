@@ -3,7 +3,7 @@
 import logging
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset.reference import reference_repo_url
@@ -321,36 +321,44 @@ def dependency_lines(
     return texts[0], texts[1]
 
 
-def blocked_markers(manager: "IssueManager", children: list[Any]) -> list[str]:
-    """Build the ``[blocked by ...]`` marker of each sub-issue row.
+class BlockerLookup(NamedTuple):
+    """Blocker data of one sub-issue row."""
 
-    Only open children with open blockers get a marker; each costs one
-    lookup in the child's own repository. After the first rate limit, the
-    remaining markers render their open count without a lookup.
+    open_count: int
+    """Open blockers per the dependency summary; 0 for closed children."""
+    refs: "list[DependencyRef] | None"
+    """The blockers read; None when not looked up, skipped after a rate
+    limit, or failed."""
+
+
+def blocker_lookups(
+    manager: "IssueManager", children: list[Any]
+) -> tuple[list[BlockerLookup], bool]:
+    """Look up the blockers of each open sub-issue that has open blockers.
+
+    Each such child costs one lookup in its own repository. After the first
+    rate limit, the remaining children keep their open count without a lookup.
 
     Args:
         manager: Manager the sub-issues were read with.
         children: Sub-issues as returned by ``list_sub_issues``.
 
     Returns:
-        One marker per child ("" for none), in the order of ``children``.
+        (one lookup per child in the order of ``children``, rate_limited).
     """
     # Lazy imports: keep PyGithub off the server startup import path
     from mcp_workspace.github_operations.base_manager import (
         repo_full_name_from_api_url,
     )
-    from mcp_workspace.github_operations.formatters import format_blocked_marker
     from mcp_workspace.github_operations.issues.types import dependency_summary
 
-    markers: list[str] = []
+    lookups: list[BlockerLookup] = []
     stopped = False
-    base: str | None = None
     for child in children:
         open_count = dependency_summary(child).blocked_by_open or 0
         if child.state != "open" or open_count <= 0:
-            markers.append("")
+            lookups.append(BlockerLookup(0, None))
             continue
-        base = base or repo_full_name(manager) or manager.repo_identifier.full_name
         refs = None
         if not stopped:
             try:
@@ -365,8 +373,39 @@ def blocked_markers(manager: "IssueManager", children: list[Any]) -> list[str]:
                 else:
                     logger.debug("Dependency lookup rate-limited", exc_info=True)
                     stopped = True
-        markers.append(format_blocked_marker(open_count, refs, base))
-    return markers
+        lookups.append(BlockerLookup(open_count, refs))
+    return lookups, stopped
+
+
+def blocked_markers(manager: "IssueManager", children: list[Any]) -> list[str]:
+    """Build the ``[blocked by ...]`` marker of each sub-issue row.
+
+    Only open children with open blockers get a marker; see
+    ``blocker_lookups`` for the lookups and the rate-limit stop. The base
+    repository is resolved only when some row gets a marker.
+
+    Args:
+        manager: Manager the sub-issues were read with.
+        children: Sub-issues as returned by ``list_sub_issues``.
+
+    Returns:
+        One marker per child ("" for none), in the order of ``children``.
+    """
+    # Lazy import: keeps PyGithub off the server startup import path
+    from mcp_workspace.github_operations.formatters import format_blocked_marker
+
+    lookups, _ = blocker_lookups(manager, children)
+    if not any(lookup.open_count > 0 for lookup in lookups):
+        return [""] * len(children)
+    base = repo_full_name(manager) or manager.repo_identifier.full_name
+    return [
+        (
+            format_blocked_marker(lookup.open_count, lookup.refs, base)
+            if lookup.open_count > 0
+            else ""
+        )
+        for lookup in lookups
+    ]
 
 
 def api_error(exc: Exception, reference_name: str | None) -> str:
