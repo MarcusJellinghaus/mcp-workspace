@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock
 
+from github import GithubException
+
 from mcp_workspace.github_operations.issues.types import CommentData, IssueData
 
 
@@ -73,3 +75,52 @@ def mock_pull(
     pr.get_reviews.return_value = []
     pr.get_review_comments.return_value = []
     return pr
+
+
+def make_child(
+    number: int,
+    state: str = "open",
+    title: str = "Title",
+    *,
+    blocked_by: int | None = None,
+    repo_url: str = "https://api.github.com/repos/owner/repo",
+    login: str = "owner",
+    association: str = "OWNER",
+) -> MagicMock:
+    """Build a mock sub-issue; ``blocked_by=None`` omits the summary."""
+    child = MagicMock()
+    child.number = number
+    child.state = state
+    child.title = title
+    child.user.login = login
+    child.author_association = association
+    child.repository_url = repo_url
+    raw: dict[str, object] = {}
+    if blocked_by is not None:
+        raw["issue_dependencies_summary"] = {
+            "blocked_by": blocked_by,
+            "total_blocked_by": blocked_by,
+            "total_blocking": 0,
+        }
+    child._rawData = raw
+    return child
+
+
+def make_sub_manager(
+    mock_manager_cls: MagicMock, children: list[MagicMock]
+) -> MagicMock:
+    """Wire a mock IssueManager whose ``list_sub_issues`` returns ``children``."""
+    mock_mgr = MagicMock()
+    mock_mgr.list_sub_issues.return_value = children
+    mock_mgr._get_repository.return_value.full_name = "owner/repo"
+    mock_manager_cls.return_value = mock_mgr
+    return mock_mgr
+
+
+def rate_limit_error() -> GithubException:
+    """Build a GithubException that reads as an exhausted core rate limit."""
+    return GithubException(
+        403,
+        {"message": "API rate limit exceeded"},
+        {"x-ratelimit-remaining": "0", "x-ratelimit-resource": "core"},
+    )

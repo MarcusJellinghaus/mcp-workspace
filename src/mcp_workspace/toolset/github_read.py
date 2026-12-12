@@ -4,7 +4,7 @@ import logging
 import secrets
 from datetime import datetime
 from itertools import islice
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp_coder_utils.log_utils import log_function_call
 from mcp_coder_utils.tool_spec import ToolSink, tool_spec
@@ -24,6 +24,7 @@ from mcp_workspace.toolset._github_common import (
     tool_error,
 )
 from mcp_workspace.toolset._github_write_helpers import check_body_target, save_body
+from mcp_workspace.toolset._work_order import WORK_ORDER_FETCH, work_order_rows
 
 logger = logging.getLogger(__name__)
 
@@ -582,6 +583,17 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         reference_name: Annotated[
             str | None, Field(description=_REFERENCE_NAME_READ)
         ] = None,
+        order: Annotated[
+            Literal["epic", "work"],
+            Field(
+                description=(
+                    'Row order: "epic" (sub-issue order, default) or "work" '
+                    "(not blocked first, then most issues waiting behind, longest "
+                    "chain, epic order; adds [blocks N] [path N] [critical] "
+                    "[cycle] markers and a critical path line)"
+                )
+            ),
+        ] = "epic",
     ) -> str:
         """List an issue's sub-issues. This only reads from GitHub.
 
@@ -593,9 +605,18 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         readable. Each such child costs one extra request; closed children
         get no marker.
 
+        With order="work", up to 100 sub-issues are read and the open ones are
+        ranked: not blocked first, then by the number of open sub-issues
+        waiting behind, then by the longest chain, then in epic order. Their
+        rows add "[blocks N] [path P]" when others wait behind, "[critical]" on
+        a longest chain and "[cycle]" in a dependency cycle. Closed sub-issues
+        follow; max_results cuts the rows, closed ones first. A
+        "critical path: #a → #b" line and, after a rate limit,
+        "degraded (rate limit)" end the output.
+
         Returns:
             One "#<number>  <state>  <title>" line per sub-issue, with the
-            blocked marker and then "[untrusted @login] " before the title,
+            markers and then "[untrusted @login] " before the title,
             "No sub-issues." when there are none, or error message string.
         """
         # Lazy import: keeps PyGithub off the server startup import path
@@ -614,7 +635,10 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             # No suffix: the message already names the reference project
             return f"Error: {exc}"
         try:
-            children = manager.list_sub_issues(parent_number, max_results=max_results)
+            children = manager.list_sub_issues(
+                parent_number,
+                max_results=WORK_ORDER_FETCH if order == "work" else max_results,
+            )
             if children is None:
                 return repo_access_error(manager)
             if not children:
@@ -627,13 +651,16 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 for c in children
             ]
             trusted = allowlist_for(assoc for _, assoc in authors)
+            prefixes = [
+                untrusted_prefix(login, assoc, trusted) for login, assoc in authors
+            ]
+            if order == "work":
+                return work_order_rows(manager, children, prefixes, max_results)
             markers = blocked_markers(manager, children)
             return "\n".join(
                 f"#{c.number}  {c.state}  {marker + '  ' if marker else ''}"
-                f"{untrusted_prefix(login, assoc, trusted)}{c.title}"
-                for c, (login, assoc), marker in zip(
-                    children, authors, markers, strict=True
-                )
+                f"{prefix}{c.title}"
+                for c, prefix, marker in zip(children, prefixes, markers, strict=True)
             )
         except (GithubException, RetryError, ValueError) as exc:
             return api_error(exc, reference_name)
