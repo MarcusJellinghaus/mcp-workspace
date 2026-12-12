@@ -86,6 +86,7 @@ Use the MagicMock style with `@patch("mcp_workspace.github_operations.issues.Iss
   Assert the exact text.
 - **Closed child:** listed after the open rows, without markers.
 - **External blocker** (`other/proj#9`, open): that child sorts as blocked; the marker shows `other/proj#9`.
+- **Repo case:** children `#1` and `#2` with the default `repo_url` (`owner/repo`); `#2`'s blocker ref is `DependencyRef("Owner/Repo", 1, "open")`. The lowercased `IssueKey` still matches the inside edge: `#1` shows `[blocks 1] [path 2] [critical]` and the output ends with `critical path: #1 → #2`.
 - **`max_results`:** `max_results=1` gives one row, but the critical-path line still prints; `list_sub_issues` is called with `max_results=100`. Closed rows are cut before open ones.
 - **Degraded:** with a rate limit on the first lookup, both blocked children sort as blocked, and the last line is `degraded (rate limit)`.
 - **Cycle:** two children blocking each other both get `[cycle]`.
