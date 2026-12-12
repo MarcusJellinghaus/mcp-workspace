@@ -42,3 +42,17 @@ tasks
 
 applied
 applied
+
+## Round 3 — 2026-12-12
+
+**Findings**:
+
+`pr_info/steps/step_1.md:72` — medium — The issue defines a critical-path root as a node with "no open blocker inside the set". The plan instead uses "no DAG blocker" (blockers counted after cycle edges are dropped; also `summary.md:33`), and cites the issue's decision as its source. With `a↔b, b→c`, the issue's rule gives no roots and no critical path. The plan's rule starts a chain at the cycle node `b` and marks `b→c` critical. The cycle test at `step_1.md:94` doesn't fix the expected `on_critical_path` values, so either rule passes it. Pick one rule and assert it in that test.
+
+**Decisions**:
+
+dismiss
+
+**Changes**:
+
+dismiss
