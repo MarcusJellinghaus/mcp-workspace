@@ -107,6 +107,42 @@ def test_work_order_blocker_repo_case_matches_child(
 
 
 @patch(_MANAGER)
+def test_work_order_cross_repo_child_on_critical_chain(
+    mock_manager_cls: MagicMock, tools: ToolMap
+) -> None:
+    """A child from another repo keeps its own key and renders as owner/repo#N.
+
+    other-owner/other-repo#1 shares its number with owner/repo#1; keyed by
+    repository_url, both stay separate nodes of the chain #1 → other#1 → #2.
+    """
+    other_url = "https://api.github.com/repos/other-owner/other-repo"
+    mock_mgr = make_sub_manager(
+        mock_manager_cls,
+        [
+            make_child(2, blocked_by=1),
+            make_child(1, title="Other", blocked_by=1, repo_url=other_url),
+            make_child(1),
+        ],
+    )
+    refs = {
+        ("owner/repo", 2): [DependencyRef("other-owner/other-repo", 1, "open")],
+        ("other-owner/other-repo", 1): [DependencyRef("owner/repo", 1, "open")],
+    }
+    mock_mgr.list_dependencies.side_effect = lambda repo, number, _kind: refs[
+        (repo, number)
+    ]
+
+    result = tools["github_subissue_list"](parent_number=9, order="work")
+
+    assert result == (
+        "#1  open  [blocks 2] [path 3] [critical]  Title\n"
+        "#1  open  [blocked by #1] [blocks 1] [path 2] [critical]  Other\n"
+        "#2  open  [blocked by other-owner/other-repo#1] [critical]  Title\n"
+        "critical path: #1 → other-owner/other-repo#1 → #2"
+    )
+
+
+@patch(_MANAGER)
 def test_work_order_max_results_cuts_rows_only(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
