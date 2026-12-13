@@ -28,7 +28,8 @@ by branch, fingerprint = the branch's run marker. ``save()`` merges them
 separately from ``results``; only expiry prunes them.
 
 Problem results (open alerts, unresolved threads or changes requested,
-``blocked``) expire after ``PROBLEM_MAX_AGE``, all others after ``MAX_AGE``.
+``blocked``, ``unstable`` or ``draft`` merge states) expire after
+``PROBLEM_MAX_AGE``, all others after ``MAX_AGE``.
 """
 
 from __future__ import annotations

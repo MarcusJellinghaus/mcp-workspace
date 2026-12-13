@@ -175,9 +175,13 @@ def _fetch_run_markers(repo: Repository) -> dict[str, dict[str, str]]:
     return markers
 
 
+# Merge states whose change may not move the mergeable_state fingerprint.
+_MERGEABLE_PROBLEM_STATES = frozenset({"blocked", "unstable", "draft"})
+
+
 def _mergeable_problem(state: str | None) -> bool:
-    """Return True if the merge state is ``blocked``."""
-    return state == "blocked"
+    """Return True if the merge state is ``blocked``, ``unstable`` or ``draft``."""
+    return state in _MERGEABLE_PROBLEM_STATES
 
 
 def _alerts_problem(result: AlertsResult) -> bool:

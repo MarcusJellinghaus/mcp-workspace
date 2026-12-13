@@ -193,7 +193,7 @@ All four are safe to delete; they are rebuilt on the next run. A corrupt or vers
 ### Validity
 
 - An entry is valid while its **fingerprint** (the data it depends on) is unchanged.
-- A maximum age per entry — 6 h, 10 min for problem results (open alerts, unresolved threads or changes requested, `blocked`) — is only a safety net; expiry is spread out so entries are rechecked a few at a time.
+- A maximum age per entry — 6 h, 10 min for problem results (open alerts, unresolved threads or changes requested, `blocked`, `unstable`, `draft`) — is only a safety net; expiry is spread out so entries are rechecked a few at a time.
 - Not-final results are returned but never stored. Errors are never stored, except a 403/404 on code-scanning alerts (alerts could not be checked), which is stored as a skip.
 - On a rate limit, `GitHubRateLimitError` is raised (`message`, `reset_at`) and nothing is saved for that run.
 - The label cache has no fingerprint: it is kept for up to 24 h and reloaded only when missing, invalid or expired, or on `refresh_labels=True`. A rate-limited reload falls back to the existing entry and marks the footer stale.
