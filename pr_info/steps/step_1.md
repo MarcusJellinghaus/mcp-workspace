@@ -37,7 +37,11 @@ WHERE / WHAT:
   `env.mergeable = state`.
 - `TestCleanExpiry.test_mergeable` (`clean` / `dirty` / `behind`) unchanged.
 
-The new `unstable` / `draft` cases fail until part 2 below is done.
+Until part 2 below is done, only the new `unstable` / `draft` cases of
+`TestProblemPredicates.test_mergeable_problem` and
+`TestProblemExpiry.test_mergeable_problem` fail. The
+`test_expired_problem_refetched` cases already pass: `_expire_slot` forces
+`expires_at` into the past for any state.
 
 ## 2. Implementation — `src/mcp_workspace/github_operations/caching/_pr_fetch.py`
 
