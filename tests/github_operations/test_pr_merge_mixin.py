@@ -1,6 +1,7 @@
-"""Tests for PullRequestManager.merge_pull_request() method.
+"""Tests for PullRequestManager.merge_pull_request() and update_branch().
 
-Tests merging a pull request using a mocked GitHub API. A local ``merge_env``
+Tests merging a pull request and updating its branch using a mocked GitHub
+API. A module-level ``merge_env``
 fixture builds a repo_url-mode manager and patches the Github client so the
 per-test boilerplate copied into sibling tests is not repeated here.
 """
@@ -16,25 +17,26 @@ from mcp_workspace.github_operations.pr_manager import PullRequestManager
 from ._pr_test_helpers import create_mock_pr
 
 
+@pytest.fixture
+def merge_env() -> Iterator[tuple[PullRequestManager, MagicMock]]:
+    """Build a patched repo_url-mode manager, yielding (manager, mock_repo)."""
+    mock_repo = MagicMock()
+    mock_github_client = MagicMock()
+    mock_github_client.get_repo.return_value = mock_repo
+
+    with patch(
+        "mcp_workspace.github_operations._client.Github",
+        return_value=mock_github_client,
+    ):
+        manager = PullRequestManager(
+            repo_url="https://github.com/testowner/testrepo.git",
+            github_token="dummy-token",
+        )
+        yield manager, mock_repo
+
+
 class TestMergePullRequest:
     """Tests for merge_pull_request() method."""
-
-    @pytest.fixture
-    def merge_env(self) -> Iterator[tuple[PullRequestManager, MagicMock]]:
-        """Build a patched repo_url-mode manager, yielding (manager, mock_repo)."""
-        mock_repo = MagicMock()
-        mock_github_client = MagicMock()
-        mock_github_client.get_repo.return_value = mock_repo
-
-        with patch(
-            "mcp_workspace.github_operations._client.Github",
-            return_value=mock_github_client,
-        ):
-            manager = PullRequestManager(
-                repo_url="https://github.com/testowner/testrepo.git",
-                github_token="dummy-token",
-            )
-            yield manager, mock_repo
 
     def test_merge_success_squash(
         self, merge_env: tuple[PullRequestManager, MagicMock]
@@ -221,3 +223,108 @@ class TestMergePullRequest:
             commit_message="m",
         )
         assert result["outcome"] == "merged"
+
+
+_REPO_API_URL = "https://api.github.com/repos/testowner/testrepo"
+
+
+class TestUpdateBranch:
+    """Tests for update_branch() method."""
+
+    def test_accepted_with_sha(
+        self, merge_env: tuple[PullRequestManager, MagicMock]
+    ) -> None:
+        """202 with SHA -> outcome='accepted', GitHub's message, SHA forwarded."""
+        manager, mock_repo = merge_env
+        mock_repo.url = _REPO_API_URL
+        mock_repo.requester.requestJsonAndCheck.return_value = (
+            {},
+            {"message": "Updating pull request branch."},
+        )
+
+        result = manager.update_branch(123, expected_head_sha="abc")
+
+        assert result["outcome"] == "accepted"
+        assert result["status"] == 202
+        assert result["message"] == "Updating pull request branch."
+        mock_repo.requester.requestJsonAndCheck.assert_called_once_with(
+            "PUT",
+            f"{_REPO_API_URL}/pulls/123/update-branch",
+            input={"expected_head_sha": "abc"},
+        )
+
+    def test_accepted_fallback_message_without_sha(
+        self, merge_env: tuple[PullRequestManager, MagicMock]
+    ) -> None:
+        """202 without a message -> fallback message; empty body sent."""
+        manager, mock_repo = merge_env
+        mock_repo.url = _REPO_API_URL
+        mock_repo.requester.requestJsonAndCheck.return_value = ({}, {})
+
+        result = manager.update_branch(123)
+
+        assert result["outcome"] == "accepted"
+        assert result["message"]
+        mock_repo.requester.requestJsonAndCheck.assert_called_once_with(
+            "PUT",
+            f"{_REPO_API_URL}/pulls/123/update-branch",
+            input={},
+        )
+
+    @pytest.mark.parametrize(
+        ("status", "data", "outcome", "expected_in_message"),
+        [
+            (422, {"message": "merge conflict"}, "refused", "merge conflict"),
+            (409, {"message": "head moved"}, "refused", "head moved"),
+            (422, "plain text", "refused", "plain text"),
+            (404, {"message": "Not Found"}, "error", "Not Found"),
+            (500, {"message": "boom"}, "error", "boom"),
+        ],
+    )
+    def test_failure_outcomes(
+        self,
+        merge_env: tuple[PullRequestManager, MagicMock],
+        status: int,
+        data: object,
+        outcome: str,
+        expected_in_message: str,
+    ) -> None:
+        """409/422 -> refused; other GitHub errors -> error; GitHub's text kept."""
+        manager, mock_repo = merge_env
+        mock_repo.url = _REPO_API_URL
+        mock_repo.requester.requestJsonAndCheck.side_effect = GithubException(
+            status, data, None
+        )
+
+        result = manager.update_branch(123)
+
+        assert result["outcome"] == outcome
+        assert result["status"] == status
+        assert expected_in_message in result["message"]
+        if isinstance(data, dict):
+            assert "{" not in result["message"]
+
+    @pytest.mark.parametrize("status", [403, 429])
+    def test_reraised(
+        self, merge_env: tuple[PullRequestManager, MagicMock], status: int
+    ) -> None:
+        """403 / 429 -> GithubException reaches the caller."""
+        manager, mock_repo = merge_env
+        mock_repo.url = _REPO_API_URL
+        mock_repo.requester.requestJsonAndCheck.side_effect = GithubException(
+            status, {"message": "x"}, None
+        )
+
+        with pytest.raises(GithubException):
+            manager.update_branch(123)
+
+    def test_invalid_pr_number(
+        self, merge_env: tuple[PullRequestManager, MagicMock]
+    ) -> None:
+        """pr_number=0 -> outcome='error', no request sent."""
+        manager, mock_repo = merge_env
+
+        result = manager.update_branch(0)
+
+        assert result["outcome"] == "error"
+        mock_repo.requester.requestJsonAndCheck.assert_not_called()

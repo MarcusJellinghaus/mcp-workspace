@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — PullRequestManager.update_branch (#490)
+
+- `PullRequestManager.update_branch(pr_number, expected_head_sha=None) -> UpdateBranchResult` merges the base into a PR branch (REST update-branch, merge only); `UpdateBranchResult` (`outcome` `accepted` / `refused` / `error`, `message`, `status`) is exported from `mcp_workspace.github_operations`.
+- 409 / 422 → `refused` with GitHub's message; 404, 5xx, network → `error`; 401 / 403 / 429 raise.
+- `accepted` means GitHub took the request; the merge runs asynchronously — re-read the PR.
+
 ## Next minor release — rebase conflict logged at INFO (#483)
 
 - `rebase_onto_branch` logs a merge conflict at INFO (`Rebase onto origin/<target> stopped on merge conflicts - aborted, branch unchanged`), only after the abort succeeded; a failed abort logs only the `Failed to abort rebase: …` WARNING. Return type (`bool`) and the other WARNINGs are unchanged.

@@ -10,6 +10,7 @@ from mcp_workspace.github_operations import (
     MergeResult,
     PullRequestData,
     RateLimitStatus,
+    UpdateBranchResult,
     detect_base_branch,
     detect_base_branch_with_source,
     get_rate_limit_status,
@@ -19,11 +20,13 @@ from mcp_workspace.github_operations import (
 
 
 def test_merge_result_and_pr_data_exported() -> None:
-    """MergeResult and PullRequestData are importable and in __all__."""
+    """MergeResult, PullRequestData and UpdateBranchResult are importable and in __all__."""
     assert MergeResult is not None
     assert PullRequestData is not None
+    assert UpdateBranchResult is not None
     assert "MergeResult" in github_operations.__all__
     assert "PullRequestData" in github_operations.__all__
+    assert "UpdateBranchResult" in github_operations.__all__
 
 
 def test_issue_identity_mismatch_error_exported() -> None:
