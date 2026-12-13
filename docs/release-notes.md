@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — mergeable_state unstable / draft expire early (#491)
+
+- `PullRequestCache.mergeable_state`: a cached `unstable` or `draft` merge state is re-read after 7.5–10 min (`PROBLEM_MAX_AGE`), like `blocked`, instead of after 6 h.
+- No cache version bump; entries stored before the change keep their old expiry until they expire or the fingerprint moves.
+
 ## Next minor release — PullRequestManager.update_branch (#490)
 
 - `PullRequestManager.update_branch(pr_number, expected_head_sha=None) -> UpdateBranchResult` merges the base into a PR branch (REST update-branch, merge only); `UpdateBranchResult` (`outcome` `accepted` / `refused` / `error`, `message`, `status`) is exported from `mcp_workspace.github_operations`.

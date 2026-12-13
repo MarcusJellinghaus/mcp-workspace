@@ -27,7 +27,8 @@ CACHE_DIR_PARTS = ("mcp_coder", "coordinator_cache")
 
 # Safety-net maximum age of a cache entry; fingerprints decide validity first.
 MAX_AGE = timedelta(hours=6)
-# Results whose change the fingerprint can't see: open alerts, unresolved threads, `blocked`.
+# Results whose change the fingerprint can't see: open alerts, unresolved threads,
+# `blocked`, `unstable`, `draft`.
 PROBLEM_MAX_AGE = timedelta(minutes=10)
 
 # Lock wait for one cache reload-merge-save; read at call time so tests can shorten it.

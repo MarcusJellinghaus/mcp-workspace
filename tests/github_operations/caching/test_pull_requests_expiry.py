@@ -106,7 +106,8 @@ class TestProblemPredicates:
             ("clean", False),
             ("dirty", False),
             ("behind", False),
-            ("unstable", False),
+            ("unstable", True),
+            ("draft", True),
             (None, False),
         ],
     )
@@ -143,9 +144,10 @@ class TestProblemPredicates:
 class TestProblemExpiry:
     """Problem results are stored with the short expiry."""
 
-    def test_mergeable_blocked(self) -> None:
+    @pytest.mark.parametrize("state", ["blocked", "unstable", "draft"])
+    def test_mergeable_problem(self, state: str) -> None:
         env = _Env()
-        env.mergeable = "blocked"
+        env.mergeable = state
         _one_run(env, "mergeable_state", _open_pr(), _issue())
         _assert_short("mergeable_state")
 
@@ -200,9 +202,10 @@ class TestCleanExpiry:
 class TestRefetch:
     """An expired problem entry is fetched again; a clean one is served."""
 
-    def test_expired_blocked_refetched(self) -> None:
+    @pytest.mark.parametrize("state", ["blocked", "unstable", "draft"])
+    def test_expired_problem_refetched(self, state: str) -> None:
         env = _Env()
-        env.mergeable = "blocked"
+        env.mergeable = state
         _one_run(env, "mergeable_state", _open_pr(), _issue())
         _expire_slot(5, "mergeable_state")
         _one_run(env, "mergeable_state", _open_pr(), _issue())
