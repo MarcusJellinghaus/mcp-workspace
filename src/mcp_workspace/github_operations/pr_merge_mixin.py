@@ -1,7 +1,7 @@
 """PR merge mixin for PullRequestManager.
 
 This module provides the PRMergeMixin class containing the merge_pull_request
-operation for GitHub pull requests.
+and update_branch operations for GitHub pull requests.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from github.GithubException import GithubException
 from mcp_coder_utils.log_utils import log_function_call
 
 from .base_manager import _handle_github_errors
-from .pr_types import MergeResult
+from .pr_types import MergeResult, UpdateBranchResult
 
 if TYPE_CHECKING:
     from .pr_manager import PullRequestManager
@@ -31,8 +31,13 @@ def _failed_merge_result() -> MergeResult:
     }
 
 
+def _failed_update_result() -> UpdateBranchResult:
+    """Return a fresh UpdateBranchResult for the decorator default (outcome='error')."""
+    return {"outcome": "error", "message": "", "status": None}
+
+
 class PRMergeMixin:
-    """Mixin providing the merge_pull_request operation.
+    """Mixin providing the merge_pull_request and update_branch operations.
 
     This mixin is designed to be used with PullRequestManager, which supplies
     _validate_pr_number and _get_repository.
@@ -177,3 +182,83 @@ class PRMergeMixin:
                 "message": f"Merge error ({e.status}): {e.data}",
                 "status": e.status,
             }
+
+    @log_function_call
+    @_handle_github_errors(default_return=_failed_update_result)
+    def update_branch(
+        self: PullRequestManager,
+        pr_number: int,
+        expected_head_sha: str | None = None,
+    ) -> UpdateBranchResult:
+        """Merge HEAD of the base branch into a PR branch (REST update-branch).
+
+        Merge only; rebase updates are not supported by this endpoint. A 202
+        means GitHub accepted the request: the merge runs asynchronously, so
+        the caller re-reads the PR to see its result.
+
+        Outcomes:
+
+        - request accepted (202) -> ``accepted``, GitHub's message
+        - 409 / 422 (head moved, conflict, nothing to update) -> ``refused``
+        - 404, 5xx, network, invalid PR number, no repository -> ``error``
+        - 401 / 403 / 429 -> *raises*
+
+        The request goes through ``requestJsonAndCheck`` rather than
+        ``PullRequest.update_branch()``: PyGithub's helper never raises on HTTP
+        errors and returns only a bool, losing the status and GitHub's message.
+
+        Args:
+            pr_number: Pull request number whose branch is updated
+            expected_head_sha: Expected head SHA; when set, GitHub refuses (422)
+                if the PR head moved
+
+        Returns:
+            UpdateBranchResult describing the outcome of the request.
+
+        Raises:
+            GithubException: If GitHub returns 401/403/429 (authentication,
+                permission or rate-limit error); re-raised to the caller
+                instead of being mapped to an UpdateBranchResult.
+        """
+        if not self._validate_pr_number(pr_number):
+            return _failed_update_result()
+
+        repo = self._get_repository()
+        if repo is None:
+            return _failed_update_result()
+
+        body = (
+            {}
+            if expected_head_sha is None
+            else {"expected_head_sha": expected_head_sha}
+        )
+        try:
+            _, data = repo.requester.requestJsonAndCheck(
+                "PUT", f"{repo.url}/pulls/{pr_number}/update-branch", input=body
+            )
+        except GithubException as e:
+            if e.status in (401, 403, 429):
+                raise  # auth / permission / rate limit — decorator re-raises
+            text = (
+                e.data.get("message", str(e.data))
+                if isinstance(e.data, dict)
+                else str(e.data)
+            )
+            if e.status in (409, 422):
+                return {
+                    "outcome": "refused",
+                    "message": f"Update refused ({e.status}): {text}",
+                    "status": e.status,
+                }
+            return {
+                "outcome": "error",
+                "message": f"Update error ({e.status}): {text}",
+                "status": e.status,
+            }
+
+        message = data.get("message") if isinstance(data, dict) else None
+        return {
+            "outcome": "accepted",
+            "message": message or "Update branch request accepted.",
+            "status": 202,
+        }

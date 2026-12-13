@@ -22,7 +22,7 @@ from .caching.errors import GitHubRateLimitError
 from .ci_results_manager import CIResultsManager, CIStatusData
 from .labels_manager import LabelData, LabelsManager
 from .pr_manager import PullRequestManager
-from .pr_types import MergeResult, PullRequestData
+from .pr_types import MergeResult, PullRequestData, UpdateBranchResult
 from .rate_limit_status import RateLimitStatus, get_rate_limit_status
 from .security_rows import github_security_rows
 from .trust import is_trusted_author
@@ -52,6 +52,7 @@ __all__ = [
     "RateLimitStatus",
     "RepoIdentifier",
     "RetryError",
+    "UpdateBranchResult",
     "clear_login_cache",
     "clear_repository_cache",
     "detect_base_branch",

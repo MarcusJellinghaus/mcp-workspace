@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: `update_branch` with `UpdateBranchResult` — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation (tests + production code): `UpdateBranchResult`, `update_branch`, package export, `merge_env` fixture move, `TestUpdateBranch`, release note
-- [ ] Quality checks — fix all issues (step's "Done when" also requires vulture clean, whitelisting an `UpdateBranchResult` field only if flagged)
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `UpdateBranchResult`, `update_branch`, package export, `merge_env` fixture move, `TestUpdateBranch`, release note
+- [x] Quality checks — fix all issues (step's "Done when" also requires vulture clean, whitelisting an `UpdateBranchResult` field only if flagged)
+- [x] Commit message prepared
 
 ## Pull Request
 

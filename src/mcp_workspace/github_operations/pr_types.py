@@ -116,3 +116,11 @@ class MergeResult(TypedDict):
     sha: str | None  # merge commit SHA when merged
     message: str  # GitHub's message, or the local failure reason
     status: int | None  # HTTP status when GitHub answered (405, 409, 5xx...)
+
+
+class UpdateBranchResult(TypedDict):
+    """Outcome of an update-branch request (merge of the base into the PR branch)."""
+
+    outcome: Literal["accepted", "refused", "error"]
+    message: str  # GitHub's message, or the local failure reason
+    status: int | None  # HTTP status when GitHub answered (202, 409, 422, 404, 5xx...)
