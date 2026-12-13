@@ -23,6 +23,13 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: `update_branch` with `UpdateBranchResult` — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation (tests + production code): `UpdateBranchResult`, `update_branch`, package export, `merge_env` fixture move, `TestUpdateBranch`, release note
+- [ ] Quality checks — fix all issues (step's "Done when" also requires vulture clean, whitelisting an `UpdateBranchResult` field only if flagged)
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review — review the full branch diff against `main`
+- [ ] PR summary prepared
