@@ -125,4 +125,6 @@ file unchanged.
 
 ## Done when
 - All tests above pass along with the unit suite; required checks pass.
+- `mcp__mcp-tools-py__run_vulture_check` is clean (whitelist per the Vulture section above if
+  it flags an `UpdateBranchResult` field).
 - One commit containing the source, test, release-note (and, if needed, whitelist) changes.
