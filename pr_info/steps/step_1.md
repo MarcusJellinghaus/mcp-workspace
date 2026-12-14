@@ -7,7 +7,8 @@
 
 ## WHERE
 
-- `pyproject.toml`: `[tool.ruff.lint] select` and `[tool.pylint.messages_control] disable`
+- `pyproject.toml`: `[tool.ruff.lint] select`, `[tool.pylint.messages_control] disable`, and the jenkins_watch
+  comment in `[tool.ruff.lint.per-file-ignores]`
 - `src/mcp_workspace/_ssl.py`
 - `src/mcp_workspace/github_operations/_client.py`
 - `src/mcp_workspace/github_operations/_network.py`: `maybe_log_network_diagnostics` and `_reset_network_diagnostics_guard`
@@ -49,7 +50,29 @@ Insert this line directly after the `"W0611"` entry:
     "W0603",   # global-statement — owned by ruff PLW0603
 ```
 
-### 3. The five `global` lines
+### 3. `pyproject.toml`: reword the stale jenkins_watch comment
+
+In `[tool.ruff.lint.per-file-ignores]`, replace:
+
+```toml
+# The Jenkins watcher is copied verbatim from mcp_coder, whose import sorting
+# treats mcp_coder as first-party; re-sorting here would make every sync a diff.
+"tools/jenkins_watch*.py" = ["I001"]
+```
+
+with:
+
+```toml
+# The Jenkins watcher started as a copy of mcp_coder's (now in
+# src/mcp_coder/jenkins_tools/watch_*.py), whose import sorting treats
+# mcp_coder as first-party; its imports keep that order.
+"tools/jenkins_watch*.py" = ["I001"]
+```
+
+Change only the comment and keep the `I001` ignore. mcp_coder moved that code, so no sync keeps the two copies identical any
+more.
+
+### 4. The five `global` lines
 
 Replace `# pylint: disable=global-statement` with a ruff `noqa` and a reason. Leave the rest of each line as it is.
 
@@ -63,7 +86,7 @@ Replace `# pylint: disable=global-statement` with a ruff `noqa` and a reason. Le
 `_ssl.py`'s `_activated` stays a plain flag. Don't convert it to `functools.cache`: after a failed
 `inject_into_ssl()` the flag stays False, so a later call retries.
 
-### 4. `tree_listing.py`: `PLW2901`
+### 5. `tree_listing.py`: `PLW2901`
 
 ```python
 for raw_path in file_paths:
@@ -79,12 +102,17 @@ No imports, decorators or signatures change. The edits touch config and comments
 ## ALGORITHM
 
 ```
-1. run ruff with select PLE, PLW on src, tests, tools  -> expect the 6 hits listed in summary.md (the failing "test")
-2. apply the pyproject.toml edits (select, pylint disable)
+1. mcp__mcp-tools-py__run_ruff_check(select=["PLE", "PLW"], target_directories=["src", "tests", "tools"])
+                                                   -> expect the 6 hits listed in summary.md (the failing "test")
+2. apply the pyproject.toml edits (select, pylint disable, jenkins_watch comment)
 3. apply the noqa edits and the loop rename
-4. run ruff on src, tests, tools                   -> must be clean
+4. mcp__mcp-tools-py__run_ruff_check(target_directories=["src", "tests", "tools"])
+                                                   -> must be clean
 5. run the project's checks per CLAUDE.md
 ```
+
+The default `run_ruff_check` call scans only `src` and `tests` and skips `tools/`. List `tools` explicitly so the
+local run matches CI ruff (`src tests tools`).
 
 If step 1 or 4 reports a hit that isn't one of the 6 in `summary.md` and isn't a `PLW0603` or `PLW2901` site that
 can be fixed the same way, write one line to `pr_info/.blocked.txt` naming the rule and location, and stop.
@@ -100,4 +128,4 @@ No new tests. ruff's findings act as the failing test, and the existing tests co
 ## Commit
 
 `chore(lint): ruff selects PLE and PLW; pylint W0603 owned by ruff`.
-The body mentions mcp_coder#1860 and lists the 6 fixed sites.
+The body mentions mcp_coder#1860, lists the 6 fixed sites, and notes the reworded jenkins_watch comment.

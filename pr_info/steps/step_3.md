@@ -38,7 +38,11 @@ Leave the rest of the file as is.
 ### 4. `.claude/knowledge_base/python.md`
 
 Overwrite it with the copy from reference project `mcp_coder`, path `.claude/knowledge_base/python.md`
-(`copy_reference_files`; it reads the reference's `main`).
+(`copy_reference_files`; it reads the reference's `main`). This takes two calls:
+
+1. `copy_reference_files(..., dry_run=True)`: writes nothing and returns the diff that ALGORITHM step 4 needs.
+2. `copy_reference_files(..., overwrite=True)`: replaces the file. Without `overwrite=True` the tool refuses to
+   replace a destination that differs.
 
 ## HOW
 
@@ -51,8 +55,9 @@ Overwrite it with the copy from reference project `mcp_coder`, path `.claude/kno
 ```
 1. edit CLAUDE.md: drop the old sentence, add the Pylint paragraph
 2. swap run_pylint_check -> run_ruff_check in refactoring-guide.md and rebase/SKILL.md
-3. copy python.md from mcp_coder
-4. diff python.md against the previous version; note any convention change besides the pylint line
+3. dry-run copy of python.md from mcp_coder -> diff
+4. from that diff, note any convention change besides the pylint line
+5. copy python.md from mcp_coder with overwrite=True
 ```
 
 ## DATA

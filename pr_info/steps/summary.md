@@ -28,7 +28,7 @@ flag, not a `functools.cache`: if `inject_into_ssl()` fails, a later call must r
 
 | File | Step | Change |
 |------|------|--------|
-| `pyproject.toml` | 1, 4 | ruff `select` gets `PLE`/`PLW`; pylint disables `W0603`; jenkins_watch comment reworded |
+| `pyproject.toml` | 1 | ruff `select` gets `PLE`/`PLW`; pylint disables `W0603`; jenkins_watch comment reworded |
 | `src/mcp_workspace/_ssl.py` | 1 | pragma → `noqa: PLW0603` |
 | `src/mcp_workspace/github_operations/_client.py` | 1 | pragma → `noqa: PLW0603` |
 | `src/mcp_workspace/github_operations/_network.py` | 1 | 2 pragmas → `noqa: PLW0603` |
@@ -53,7 +53,6 @@ layout or the CLAUDE.md text. In step 1, the failing "test" is ruff itself: the 
 
 ## Steps
 
-1. ruff `PLE`/`PLW` + pylint `W0603` off + fix the 6 hits. These go in one commit: once mcp-tools-py#335 is in, the ruff gate fails on any finding.
+1. ruff `PLE`/`PLW` + pylint `W0603` off + fix the 6 hits, plus the reworded jenkins_watch comment in `pyproject.toml`. The rules and fixes go in one commit: once mcp-tools-py#335 is in, the ruff gate fails on any finding.
 2. CI pylint `--jobs 0`.
 3. Rules text: CLAUDE.md, refactoring guide, rebase skill, python.md.
-4. `pyproject.toml`: reword the stale jenkins_watch comment.
