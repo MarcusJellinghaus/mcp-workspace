@@ -4,7 +4,7 @@ For repos with the `mcp-tools-py` toolkit. Skills and agents name steps by purpo
 
 ## Tools by purpose
 
-- **Checks:** pylint, mypy, ruff (`run_pylint_check`, `run_mypy_check`, `run_ruff_check`).
+- **Checks:** mypy, ruff, pylint (`run_mypy_check`, `run_ruff_check`, `run_pylint_check`). pylint is not part of the local check gates. Run it only when CI reports a pylint finding, or when the issue or the user asks for it.
 - **Tests:** pytest (`run_pytest_check`), with the arguments and marker filters CLAUDE.md requires.
 - **Format:** `run_format_code`.
 - **Dead code and architecture:** vulture (`run_vulture_check`), import-linter (`run_lint_imports_check`), tach (`run_tach_check`). The implementation-review supervisor runs vulture and lint-imports itself before its final status: import-contract violations go to the user (fixes may move code between layers); simple vulture whitelist additions go to `code-engineer`, then re-run until clean.
@@ -14,7 +14,8 @@ For repos with the `mcp-tools-py` toolkit. Skills and agents name steps by purpo
 
 - **f-strings are preferred.**
 - **Use type hint syntax appropriate for the project's minimum supported Python version.**
-- **Avoid conditional imports.** If a dependency is missing, stop and escalate to the user rather than working around it.
+- **Conditional imports only for declared optional extras.** A dependency the project declares as an optional extra gets a guarded import (inside the function, or `try`/`except ImportError`) that raises with an install hint naming the extra. For anything else, don't add conditional imports: if a dependency is missing, stop and escalate to the user rather than working around it.
+- **Function-local imports need a reason** (repos selecting ruff `PLC0415`): import at module level; otherwise mark the import's first line `# noqa: PLC0415  # <reason>` with one of `optional extra`, `provider loading`, `import cycle`, `startup`. Don't import inside a function just so tests can patch the defining module — patch the name where it is looked up.
 - **Tests for optional resources should skip, not fake.** When a test depends on something that may not be available (an optional SDK, a database, an API, a CLI tool), use `pytest.importorskip` or `pytest.mark.skipif` to skip transparently. Don't mock the resource just to make the test run everywhere — skipping is honest and avoids false confidence.
 - **Test layout:** tests for `src/foo/bar.py` go in `tests/foo/test_bar.py`.
 - **Config names:** the dependency manifest is `pyproject.toml` (dependencies, extras, `[tool.*]` check config such as mypy overrides); architecture-check config is `.importlinter` and `tach.toml`. Apply requirement changes during planning so implementation starts in the updated Python environment.

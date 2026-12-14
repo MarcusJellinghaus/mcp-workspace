@@ -37,9 +37,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 3: Rules text — pylint runs in CI only — [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation: `.claude/CLAUDE.md` Pylint paragraph, `run_pylint_check` → `run_ruff_check` in refactoring guide and rebase skill, `python.md` copied from mcp_coder
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `.claude/CLAUDE.md` Pylint paragraph, `run_pylint_check` → `run_ruff_check` in refactoring guide and rebase skill, `python.md` copied from mcp_coder
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
