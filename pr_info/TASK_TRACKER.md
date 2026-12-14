@@ -23,6 +23,25 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: ruff selects PLE and PLW; pylint W0603 owned by ruff; fix the 6 hits — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: `pyproject.toml` (ruff `select` gets `PLE`/`PLW`, pylint disables `W0603`, reworded jenkins_watch comment), `noqa: PLW0603` at the 5 `global` sites, loop-variable rename in `tree_listing.py`
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: CI pylint runs with `--jobs 0` — [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation: `push-checks` pylint row in `.github/workflows/ci.yml` gets `--jobs 0` and its comment
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
+
+### Step 3: Rules text — pylint runs in CI only — [step_3.md](./steps/step_3.md)
+
+- [ ] Implementation: `.claude/CLAUDE.md` Pylint paragraph, `run_pylint_check` → `run_ruff_check` in refactoring guide and rebase skill, `python.md` copied from mcp_coder
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against `main`; address findings
+- [ ] PR summary prepared
