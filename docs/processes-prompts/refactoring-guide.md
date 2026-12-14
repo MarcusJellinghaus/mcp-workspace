@@ -126,7 +126,7 @@ When splitting a module into sub-modules, the new files may have internal depend
 
 # Functionality (Claude Code MCP tools)
 mcp__mcp-tools-py__run_pytest_check
-mcp__mcp-tools-py__run_pylint_check
+mcp__mcp-tools-py__run_ruff_check
 mcp__mcp-tools-py__run_mypy_check
 ```
 

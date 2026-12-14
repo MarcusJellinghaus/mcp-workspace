@@ -91,7 +91,9 @@ mcp__mcp-tools-py__run_ruff_check
 mcp__mcp-tools-py__run_pytest_check
 ```
 
-All must pass. Pylint only when CI reports a finding or the user asks. Never call `ruff` directly.
+All must pass. Never call `ruff` directly.
+
+**Pylint:** runs in CI only, on every push — not per change, and not in the local check gates (`implement_final`, `mcp-coder rebase`). Run `mcp__mcp-tools-py__run_pylint_check` only when CI reports a pylint finding, or when the issue or the user asks for it. A check list in a plan step or tracker sub-task does not count as asking.
 
 **Pytest:** while working, run the changed modules' unit and `git_integration` tests; run the unit suite once before you finish. `github_integration` only for GitHub API changes. Use `markers=` (not `-m`) and relative paths (an absolute one runs the whole suite). `addopts` sets `-n auto` and `--tb=short`.
 

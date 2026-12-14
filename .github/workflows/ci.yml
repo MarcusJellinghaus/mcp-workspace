@@ -118,7 +118,7 @@ jobs:
           - {name: "ruff", cmd: "ruff version && ruff check src tests tools"}
           - {name: "mypy", cmd: "mypy --version && mypy --strict src tests"}
           - {name: "no-url-deps", cmd: "python tools/check_no_url_deps.py"}
-          - {name: "pylint", cmd: "pylint --version && pylint ./src ./tests"}
+          - {name: "pylint", cmd: "pylint --version && pylint --jobs 0 ./src ./tests"}  # configuration via pyproject.toml; --jobs 0: runners aren't shared
     name: ${{ matrix.check.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

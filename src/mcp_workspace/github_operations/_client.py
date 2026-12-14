@@ -231,7 +231,7 @@ def _install_traffic_log(client: Github, api_host: str | None) -> None:
     The wrapper is an instance attribute, so PyGithub's own recursive
     ``self.__requestRaw(...)`` calls for 202/301/302 hops pass it again.
     """
-    global _warned_missing  # pylint: disable=global-statement
+    global _warned_missing  # noqa: PLW0603  # module-level state, reset by tests
     # Any: this function patches a private, name-mangled PyGithub attribute.
     requester: Any = client.requester
     original = getattr(requester, "_Requester__requestRaw", None)

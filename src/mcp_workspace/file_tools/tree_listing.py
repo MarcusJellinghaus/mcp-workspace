@@ -35,9 +35,9 @@ def _build_tree(file_paths: list[str], base_path: str) -> _TreeNode:
     if base_path not in (".", ""):
         strip_prefix = base_path.rstrip("/") + "/"
 
-    for file_path in file_paths:
+    for raw_path in file_paths:
         # Normalize separators so split("/") works on Windows
-        file_path = file_path.replace("\\", "/")
+        file_path = raw_path.replace("\\", "/")
         # Strip base_path prefix for tree building
         rel_path = file_path
         if strip_prefix and file_path.startswith(strip_prefix):
