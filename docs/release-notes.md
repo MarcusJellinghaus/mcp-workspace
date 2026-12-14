@@ -2,6 +2,7 @@
 
 ## Next minor release — query_issue_prs: PR times, public API (#494)
 
+- `IssuePR`, `IssuePRs` and `query_issue_prs` are exported from `mcp_workspace.github_operations.issues`. Call `query_issue_prs(issue_manager, n) -> IssuePRs | None` (an issue's closing PRs, open, merged and closed; how it was closed); it returns `None` on any failure and never raises.
 - `IssuePR` gains `created_at`, `merged_at` and `closed_at` (`str | None`, default `None`), fetched in the same GraphQL request: raw ISO 8601 strings with `Z` (e.g. `2026-12-01T10:20:30Z`). `merged_at` / `closed_at` are `None` unless the PR is merged / closed. Existing positional constructions keep working.
 - `github_issue_view` output is unchanged.
 
