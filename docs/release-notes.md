@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — query_issue_prs: PR times, public API (#494)
+
+- `IssuePR` gains `created_at`, `merged_at` and `closed_at` (`str | None`, default `None`), fetched in the same GraphQL request: raw ISO 8601 strings with `Z` (e.g. `2026-12-01T10:20:30Z`). `merged_at` / `closed_at` are `None` unless the PR is merged / closed. Existing positional constructions keep working.
+- `github_issue_view` output is unchanged.
+
 ## Next minor release — mergeable_state unstable / draft expire early (#491)
 
 - `PullRequestCache.mergeable_state`: a cached `unstable` or `draft` merge state is re-read after 7.5–10 min (`PROBLEM_MAX_AGE`), like `blocked`, instead of after 6 h.

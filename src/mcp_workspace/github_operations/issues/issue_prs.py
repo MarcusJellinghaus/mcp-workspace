@@ -25,7 +25,13 @@ __all__ = ["IssuePR", "IssuePRs", "query_issue_prs"]
 
 
 class IssuePR(NamedTuple):
-    """One pull request linked to an issue as closing it."""
+    """One pull request linked to an issue as closing it.
+
+    created_at / merged_at / closed_at are GraphQL's raw ISO 8601 strings
+    with "Z" (e.g. "2026-12-01T10:20:30Z"); merged_at / closed_at are None
+    unless the PR is merged / closed, and any of them is None when the
+    response lacks the key.
+    """
 
     ref: str  # "#12" or "owner/repo#12"
     state: str  # "open" | "merged" | "closed"
@@ -33,6 +39,9 @@ class IssuePR(NamedTuple):
     base: str  # baseRefName
     author: str  # bot_login(...) form, "" for ghost
     association: str | None  # None for a PR in another repo
+    created_at: str | None = None
+    merged_at: str | None = None
+    closed_at: str | None = None
 
 
 class IssuePRs(NamedTuple):
@@ -61,6 +70,9 @@ query($owner: String!, $repo: String!, $issueNumber: Int!) {
           repository { nameWithOwner }
           author { __typename login }
           authorAssociation
+          createdAt
+          mergedAt
+          closedAt
         }
       }
       timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
@@ -140,6 +152,9 @@ def _parse(issue: dict[str, Any], this_repo: str) -> IssuePRs:
                 if other
                 else normalize_author_association(node.get("authorAssociation"))
             ),
+            created_at=node.get("createdAt"),
+            merged_at=node.get("mergedAt"),
+            closed_at=node.get("closedAt"),
         )
         keyed.append(((other is not None, (other or "").lower(), number), pr))
     keyed.sort(key=lambda item: item[0])

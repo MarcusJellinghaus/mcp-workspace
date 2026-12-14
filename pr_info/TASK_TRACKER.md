@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation (tests + production code): `created_at` / `merged_at` / `closed_at` on `IssuePR`, query fields, `_parse`, release note
-- [ ] Quality checks — fix all issues (includes vulture, required by the issue; whitelist only flagged fields)
-- [ ] Commit message prepared
+- [x] Implementation (tests + production code): `created_at` / `merged_at` / `closed_at` on `IssuePR`, query fields, `_parse`, release note
+- [x] Quality checks — fix all issues (includes vulture, required by the issue; whitelist only flagged fields)
+- [x] Commit message prepared
 
 ### Step 2: Export IssuePR, IssuePRs and query_issue_prs from github_operations.issues
 
