@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: ruff selects PLE and PLW; pylint W0603 owned by ruff; fix the 6 hits — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: `pyproject.toml` (ruff `select` gets `PLE`/`PLW`, pylint disables `W0603`, reworded jenkins_watch comment), `noqa: PLW0603` at the 5 `global` sites, loop-variable rename in `tree_listing.py`
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `pyproject.toml` (ruff `select` gets `PLE`/`PLW`, pylint disables `W0603`, reworded jenkins_watch comment), `noqa: PLW0603` at the 5 `global` sites, loop-variable rename in `tree_listing.py`
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: CI pylint runs with `--jobs 0` — [step_2.md](./steps/step_2.md)
 

@@ -156,7 +156,7 @@ def maybe_log_network_diagnostics(exc: BaseException, api_base_url: str) -> None
         exc: The exception caught at the call site.
         api_base_url: The API base URL the failing call targeted.
     """
-    global _LOGGED  # pylint: disable=global-statement
+    global _LOGGED  # noqa: PLW0603  # module-level state, reset by tests
     if not isinstance(exc, (RequestsConnectionError, RequestsTimeout)):
         return
     if _LOGGED:
@@ -172,5 +172,5 @@ def maybe_log_network_diagnostics(exc: BaseException, api_base_url: str) -> None
 
 def _reset_network_diagnostics_guard() -> None:
     """Reset the once-per-process guard (test-only)."""
-    global _LOGGED  # pylint: disable=global-statement
+    global _LOGGED  # noqa: PLW0603  # module-level state, reset by tests
     _LOGGED = False

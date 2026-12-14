@@ -46,7 +46,7 @@ def set_traffic_log_context(command: str) -> None:
     Args:
         command: Command name, e.g. ``"mcp-workspace server"``.
     """
-    global _command  # pylint: disable=global-statement
+    global _command  # noqa: PLW0603  # module-level state, reset by tests
     _command = command
 
 

@@ -141,10 +141,13 @@ select = [
     "F",
     "C4", "B",
     "S",
-    # PLW1510 only: the PL prefix would re-enable pylint's disabled R category (PLR09xx).
-    "PLW1510",
-    # PLE2502 bidirectional-unicode: covers bandit B613 (trojansource), which has no S port.
-    "PLE2502",
+    # PLE and PLW: ruff takes over pylint's E/W checks while developing, because
+    # pylint runs only in CI (mcp_coder#1860).
+    # Not PL as a whole: PL would also enable PLR, pylint's refactor
+    # category, which is off here (mcp_coder#1163).
+    # PLE includes PLE2502 bidirectional-unicode: covers bandit B613 (trojansource), which has no S port.
+    "PLE",
+    "PLW",
     "UP",
     "I",
 ]
@@ -172,8 +175,9 @@ ignore = [
 # tools/: low-priority helper scripts that may move to an MCP server or be deleted;
 # Returns sections are not required there. S603: the argv is built in the script.
 "tools/**" = ["DOC201", "S603"]
-# The Jenkins watcher is copied verbatim from mcp_coder, whose import sorting
-# treats mcp_coder as first-party; re-sorting here would make every sync a diff.
+# The Jenkins watcher started as a copy of mcp_coder's (now in
+# src/mcp_coder/jenkins_tools/watch_*.py), whose import sorting treats
+# mcp_coder as first-party; its imports keep that order.
 "tools/jenkins_watch*.py" = ["I001"]
 
 [tool.ruff.lint.pydocstyle]
@@ -227,6 +231,7 @@ disable = [
     "W0212",   # protected-access — legitimate in tests and controlled src usage
     "W0613",   # unused-argument — pytest fixtures injected by name
     "W0611",   # unused-import — owned by ruff F401 (pylint flags the X-as-X re-export convention)
+    "W0603",   # global-statement — owned by ruff PLW0603
     "W0404",   # reimported — reimports across test functions
     "W0718",   # broad-exception-caught — intentional catch-all in CLI/workflow error handling
     "W0706",   # try-except-raise — explicit re-raise for clarity in error chains
