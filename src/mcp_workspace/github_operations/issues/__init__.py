@@ -6,6 +6,7 @@ This package provides:
 - Type definitions: IssueData, IssueRefData, CommentData, EventData, IssueEventType
 - Cache functions: get_all_cached_issues, refresh_issue_in_cache,
   update_issue_labels_in_cache
+- Issue PRs lookup: query_issue_prs, IssuePR, IssuePRs
 - Utilities: generate_branch_name_from_issue, BranchCreationResult, CacheData
 """
 
@@ -30,6 +31,9 @@ from .branch_naming import BranchCreationResult, generate_branch_name_from_issue
 from .cache import _log_stale_cache_entries, get_all_cached_issues
 from .cache_labels import update_issue_labels_in_cache
 from .cache_links import refresh_issue_in_cache
+
+# Issue PRs lookup
+from .issue_prs import IssuePR, IssuePRs, query_issue_prs
 from .linked_branches_mixin import ClosingPRRef
 
 # Main managers
@@ -65,6 +69,10 @@ __all__ = [
     "BranchCreationResult",
     "generate_branch_name_from_issue",
     "ClosingPRRef",
+    # Issue PRs lookup
+    "IssuePR",
+    "IssuePRs",
+    "query_issue_prs",
     # Cache
     "CacheData",
     "get_all_cached_issues",

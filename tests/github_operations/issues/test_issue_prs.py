@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
 from github import GithubException
 
 from mcp_workspace.github_operations.issues.issue_prs import (
@@ -13,6 +14,9 @@ from mcp_workspace.github_operations.issues.issue_prs import (
 )
 
 THIS_REPO = "owner/repo"
+_CREATED = "2026-12-01T10:20:30Z"
+_MERGED = "2026-12-02T11:00:00Z"
+_CLOSED = "2026-12-03T12:00:00Z"
 
 
 def _pr_node(  # pylint: disable=too-many-arguments
@@ -130,6 +134,33 @@ class TestParsePRs:
             THIS_REPO,
         )
         assert result == IssuePRs()
+
+    @pytest.mark.parametrize(
+        ("times", "expected"),
+        [
+            (
+                {"createdAt": _CREATED, "mergedAt": None, "closedAt": None},
+                (_CREATED, None, None),
+            ),
+            (
+                {"createdAt": _CREATED, "mergedAt": _MERGED, "closedAt": _MERGED},
+                (_CREATED, _MERGED, _MERGED),
+            ),
+            (
+                {"createdAt": _CREATED, "mergedAt": None, "closedAt": _CLOSED},
+                (_CREATED, None, _CLOSED),
+            ),
+            ({}, (None, None, None)),
+        ],
+        ids=["open", "merged", "closed", "keys-missing"],
+    )
+    def test_times(
+        self, times: dict[str, Any], expected: tuple[str | None, ...]
+    ) -> None:
+        node = _pr_node(12)
+        node |= times
+        pr = _parse(_issue([node]), THIS_REPO).prs[0]
+        assert (pr.created_at, pr.merged_at, pr.closed_at) == expected
 
 
 class TestParseCloser:
@@ -265,6 +296,8 @@ class TestQueryIssuePRs:
         assert args == ("POST", requester.graphql_url)
         payload = kwargs["input"]
         assert "includeClosedPrs: true" in payload["query"]
+        for field in ("createdAt", "mergedAt", "closedAt"):
+            assert field in payload["query"]
         assert payload["variables"] == {
             "owner": "owner",
             "repo": "repo",
