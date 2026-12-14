@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: CI pylint runs with `--jobs 0` — [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: `push-checks` pylint row in `.github/workflows/ci.yml` gets `--jobs 0` and its comment
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `push-checks` pylint row in `.github/workflows/ci.yml` gets `--jobs 0` and its comment
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ### Step 3: Rules text — pylint runs in CI only — [step_3.md](./steps/step_3.md)
 
