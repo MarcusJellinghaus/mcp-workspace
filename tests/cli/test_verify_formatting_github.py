@@ -1,11 +1,12 @@
 """Tests for the GITHUB and GITHUB SECURITY verify section formatters."""
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
-from mcp_coder_utils.verify_render import STATUS_SYMBOLS
+from mcp_coder_utils.verify_render import STATUS_SYMBOLS, Row
 
 from mcp_workspace.cli.verify_formatting import (
     _LABEL_MAP,
@@ -20,6 +21,7 @@ from mcp_workspace.github_operations._ruleset_protection import ProtectionFacts
 from mcp_workspace.github_operations.verification import (
     _protection_rows,
     _rows_from_facts,
+    verify_github,
 )
 
 from .verify_test_helpers import (
@@ -561,19 +563,69 @@ def _unprotected_repo_inaccessible() -> dict[str, Any]:
     return result
 
 
+def _connection_rows_no_token_unreachable(project_dir: Path) -> dict[str, Any]:
+    """verify_github's rows before Branch protection: no token, no remote, offline.
+
+    Token configured and Repo URL fail at error severity; API base URL,
+    Network / proxy, Authenticated user and Repo accessible fail at warning
+    severity.
+    """
+    module = "mcp_workspace.github_operations.verification"
+    diag = {
+        "api_base_url": "https://api.github.com",
+        "host": "api.github.com",
+        "python_proxies": "none",
+        "proxy_env": "none",
+        "pac": "absent",
+        "tcp_probe": "timeout",
+    }
+    with (
+        patch(f"{module}.get_github_token_with_source", return_value=(None, None)),
+        patch(f"{module}.get_repository_identifier", return_value=None),
+        patch(f"{module}._collect_network_diagnostics", return_value=diag),
+        patch(f"{module}.has_applicable_proxy", return_value=False),
+    ):
+        result = verify_github(project_dir)
+    rows: dict[str, Any] = {}
+    for key, entry in result.items():
+        if key == "branch_protection":
+            break
+        rows[key] = entry
+    return rows
+
+
 @pytest.mark.parametrize(
     "build",
     [_protected_with_denied_permissions, _unprotected_repo_inaccessible],
     ids=["protected-denied", "unprotected-inaccessible"],
 )
 def test_github_section_err_rows_are_error_severity(
-    build: Callable[[], dict[str, Any]],
+    build: Callable[[], dict[str, Any]], tmp_path: Path
 ) -> None:
     """GITHUB [ERR] rows are exactly the failed error-severity checks."""
-    result = build()
-    assert err_labels(format_github_section(result, SYMBOLS)) == failed_error_labels(
-        result
-    )
+    result = {**_connection_rows_no_token_unreachable(tmp_path), **build()}
+    lines = format_github_section(result, SYMBOLS)
+    markers = {line.label: line.marker for line in lines if isinstance(line, Row)}
+
+    assert err_labels(lines) == {"Token configured", "Repo URL"}
+    assert err_labels(lines) == failed_error_labels(result)
+
+    failed_warning = {  # strict_mode renders without a marker
+        _LABEL_MAP[key]
+        for key, entry in result.items()
+        if key != "strict_mode"
+        and entry["ok"] is False
+        and entry["severity"] == "warning"
+    }
+    rendered_warning = failed_warning & markers.keys()
+    assert {
+        "API base URL",
+        "Network / proxy",
+        "Authenticated user",
+        "Repo accessible",
+    } <= rendered_warning
+    for label in rendered_warning:
+        assert markers[label] == "[WARN]", label
 
 
 class TestGitHubSecuritySection:
