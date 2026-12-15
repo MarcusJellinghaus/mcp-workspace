@@ -23,6 +23,19 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: Row marker follows severity — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation (tests + production code): `_marker` helper in `verify_formatting.py`, `_combine_codeql` docstring, test helpers, fixture updates and new tests
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: Docs and release notes — [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation: `docs/verify.md` (CodeQL marker, exit-code wording, marker meaning) and `docs/release-notes.md` entry
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review full branch diff against base branch, address findings
+- [ ] PR summary prepared
