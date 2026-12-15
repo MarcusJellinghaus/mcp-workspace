@@ -8,7 +8,9 @@ from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 from github.GithubException import GithubException
+from mcp_coder_utils.verify_render import Row
 
+from mcp_workspace.cli.verify_formatting import format_github_section
 from mcp_workspace.github_operations._permission_probes import _PROBE_KEYS
 from mcp_workspace.github_operations._types import (
     ProtectionOutcome,
@@ -19,6 +21,12 @@ from mcp_workspace.github_operations.verification import (
     CheckResult,
     _protection_result,
     verify_github,
+)
+from tests.cli.verify_test_helpers import (
+    SYMBOLS,
+    err_labels,
+    failed_error_labels,
+    render,
 )
 
 MODULE = "mcp_workspace.github_operations.verification"
@@ -1579,6 +1587,18 @@ class TestNetworkProbeUnreachableNoProxy:
         # only error-severity checks (api_base_url, repo_url, token_configured)
         # all pass — overall_ok is not hard-failed by the skipped checks.
         assert result["overall_ok"] is True
+
+    def test_formatted_section_has_no_err(self, tmp_path: Path) -> None:
+        """The skipped warning rows render [WARN]; no row renders [ERR]."""
+        result, _, _ = _run_short_circuit(
+            tmp_path, tcp_probe="timeout", proxy_applies=False
+        )
+        lines = format_github_section(result, SYMBOLS)
+        assert "[ERR]" not in render(lines)
+        markers = {line.label: line.marker for line in lines if isinstance(line, Row)}
+        for label in ("Network / proxy", "Authenticated user", "Repo accessible"):
+            assert markers[label] == "[WARN]", label
+        assert err_labels(lines) == failed_error_labels(result)
 
 
 class TestNetworkProbeUnreachableProxyApplies:

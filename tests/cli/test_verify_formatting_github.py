@@ -1,6 +1,8 @@
 """Tests for the GITHUB and GITHUB SECURITY verify section formatters."""
 
+from collections.abc import Callable
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from mcp_coder_utils.verify_render import STATUS_SYMBOLS
@@ -10,6 +12,15 @@ from mcp_workspace.cli.verify_formatting import (
     format_github_section,
     format_github_security_section,
 )
+from mcp_workspace.github_operations._permission_probes import (
+    _classify_permission_response,
+    run_permission_probes,
+)
+from mcp_workspace.github_operations._ruleset_protection import ProtectionFacts
+from mcp_workspace.github_operations.verification import (
+    _protection_rows,
+    _rows_from_facts,
+)
 
 from .verify_test_helpers import (
     MARKER_RE,
@@ -17,6 +28,8 @@ from .verify_test_helpers import (
     VALUE_COL,
     assert_section_aligned,
     assert_value_at_column,
+    err_labels,
+    failed_error_labels,
     has_row,
     render,
     row,
@@ -64,7 +77,22 @@ class TestBranchProtectionNesting:
             "overall_ok": False,
         }
         output = render(format_github_section(result, SYMBOLS))
-        assert output == row("Branch protection", "[ERR]", "not configured")
+        assert output == row("Branch protection", "[WARN]", "not configured")
+
+    def test_failed_warning_child_renders_warn(self) -> None:
+        """A failed warning-severity child under an [OK] parent shows [WARN]."""
+        result: dict[str, Any] = {
+            "branch_protection": {"ok": True, "value": "main protected"},
+            "require_pull_request": {
+                "ok": False,
+                "value": "not required",
+                "severity": "warning",
+            },
+            "overall_ok": True,
+        }
+        output = render(format_github_section(result, SYMBOLS))
+        expected = row("Require pull request", "[WARN]", "not required", indent=4)
+        assert expected in output.splitlines()
 
     def test_children_suppressed_when_parent_unverifiable(self) -> None:
         """Parent shows [WARN] plus its error note; children suppressed."""
@@ -206,14 +234,14 @@ class TestGitHubLabelMappings:
         result: dict[str, Any] = {
             "token_configured": {"ok": True, "value": "YES"},
             "repo_accessible": {"ok": True, "value": "owner/repo"},
-            "network_proxy": {"ok": False, "value": proxy},
+            "network_proxy": {"ok": False, "value": proxy, "severity": "warning"},
             "overall_ok": True,
         }
         output = render(format_github_section(result, SYMBOLS))
         assert output.splitlines() == [
             row("Token configured", "[OK]", "YES"),
             row("Repo accessible", "[OK]", "owner/repo"),
-            row("Network / proxy", "[ERR]", proxy),
+            row("Network / proxy", "[WARN]", proxy),
         ]
         assert "network_proxy" not in output
 
@@ -240,14 +268,19 @@ class TestAutoDeleteBranches:
         "entry, marker, value",
         [
             ({"ok": True, "value": "enabled"}, "[OK]", "enabled"),
-            ({"ok": False, "value": "disabled"}, "[ERR]", "disabled"),
+            (
+                {"ok": False, "value": "disabled", "severity": "warning"},
+                "[WARN]",
+                "disabled",
+            ),
             (
                 {
                     "ok": False,
                     "value": "unknown",
                     "error": "repository not accessible",
+                    "severity": "warning",
                 },
-                "[ERR]",
+                "[WARN]",
                 "unknown (repository not accessible)",
             ),
         ],
@@ -264,7 +297,11 @@ class TestAutoDeleteBranches:
     def test_renders_when_branch_protection_failed(self) -> None:
         """auto_delete_branches is not suppressed when branch_protection failed."""
         result: dict[str, Any] = {
-            "branch_protection": {"ok": False, "value": "main is not protected"},
+            "branch_protection": {
+                "ok": False,
+                "value": "main is not protected",
+                "severity": "warning",
+            },
             "auto_delete_branches": {"ok": True, "value": "enabled"},
             "overall_ok": False,
         }
@@ -291,10 +328,10 @@ class TestApiBaseUrlRendering:
                     "value": "https://api.github.com (fallback - identifier unresolved)",
                     "error": "Could not determine repository URL from git remote",
                 },
-                "[ERR]",
+                "[WARN]",
                 "https://api.github.com (fallback - identifier unresolved) "
                 "(Could not determine repository URL from git remote)",
-                id="fallback-severity-warning-renders-err",
+                id="fallback-severity-warning-renders-warn",
             ),
         ],
     )
@@ -421,18 +458,19 @@ class TestPermissionProbes:
         assert assert_section_aligned(output) == 7
 
     def test_one_missing(self) -> None:
-        """A denied permission renders [ERR] with its error; others stay [OK]."""
+        """A denied permission renders [WARN] with its error; others stay [OK]."""
         result = self._all_ok_result()
         result["perm_workflows_read"] = {
             "ok": False,
             "value": "denied",
             "error": "https://docs.github.com/...#workflows",
+            "severity": "warning",
         }
         output = render(format_github_section(result, SYMBOLS))
         assert has_row(
             output,
             "Actions: Read",
-            "[ERR]",
+            "[WARN]",
             "denied (https://docs.github.com/...#workflows)",
         )
         for label in _PERM_LABELS:
@@ -441,17 +479,22 @@ class TestPermissionProbes:
         assert_section_aligned(output)
 
     def test_repo_inaccessible(self) -> None:
-        """Unchecked permissions render [ERR] with the shared error."""
+        """Unchecked permissions render [WARN] with the shared error."""
         err = "repository not accessible"
         result: dict[str, Any] = {
             "auto_delete_branches": {"ok": True, "value": "enabled"},
         }
         for key in _PERM_KEYS:
-            result[key] = {"ok": False, "value": "not checked", "error": err}
+            result[key] = {
+                "ok": False,
+                "value": "not checked",
+                "error": err,
+                "severity": "warning",
+            }
         result["overall_ok"] = False
         output = render(format_github_section(result, SYMBOLS))
         for label in _PERM_LABELS:
-            assert has_row(output, label, "[ERR]", f"not checked ({err})"), label
+            assert has_row(output, label, "[WARN]", f"not checked ({err})"), label
         assert_section_aligned(output)
 
     def test_header_appears_once_after_auto_delete_branches(self) -> None:
@@ -488,6 +531,51 @@ def test_github_permissions_section_aligned_with_token_hint() -> None:
     assert hint == " " * col + "from GITHUB_TOKEN env var"
 
 
+def _protected_with_denied_permissions() -> dict[str, Any]:
+    """Protected branch with failed child rules and two denied permissions."""
+    facts = ProtectionFacts(
+        protected=True,
+        require_pr=False,
+        checks_required=None,
+        force_push_blocked=False,
+    )
+    result: dict[str, Any] = dict(
+        _rows_from_facts(facts, "main protected", reason=None, error="")
+    )
+    url = "https://api.github.com/repos/owner/repo"
+    result["perm_workflows_read"] = _classify_permission_response(
+        "Actions: Read", 403, url, None
+    )
+    result["perm_issues_read"] = _classify_permission_response(
+        "Issues: Read", 404, url, None
+    )
+    return result
+
+
+def _unprotected_repo_inaccessible() -> dict[str, Any]:
+    """Unprotected branch and permission placeholders for an inaccessible repo."""
+    result: dict[str, Any] = dict(
+        _protection_rows(False, "not configured", "no branch protection")
+    )
+    result.update(run_permission_probes(MagicMock(), None, protection_outcome=None))
+    return result
+
+
+@pytest.mark.parametrize(
+    "build",
+    [_protected_with_denied_permissions, _unprotected_repo_inaccessible],
+    ids=["protected-denied", "unprotected-inaccessible"],
+)
+def test_github_section_err_rows_are_error_severity(
+    build: Callable[[], dict[str, Any]],
+) -> None:
+    """GITHUB [ERR] rows are exactly the failed error-severity checks."""
+    result = build()
+    assert err_labels(format_github_section(result, SYMBOLS)) == failed_error_labels(
+        result
+    )
+
+
 class TestGitHubSecuritySection:
     """format_github_security_section renders the security labels."""
 
@@ -498,7 +586,11 @@ class TestGitHubSecuritySection:
             "dependabot_alerts": {"ok": True, "value": "enabled"},
             "dependabot_security_updates": {"ok": None, "value": "unknown"},
             "secret_scanning": {"ok": True, "value": "enabled"},
-            "secret_scanning_push_protection": {"ok": False, "value": "disabled"},
+            "secret_scanning_push_protection": {
+                "ok": False,
+                "value": "disabled",
+                "severity": "warning",
+            },
             "codeql": {"ok": True, "value": "found in codeql.yml"},
             "code_scanning_alerts": {"ok": True, "value": "scope present"},
         }
@@ -508,7 +600,7 @@ class TestGitHubSecuritySection:
             row("Dependabot alerts", "[OK]", "enabled"),
             row("Dependabot security", "[WARN]", "unknown"),
             row("Secret scanning", "[OK]", "enabled"),
-            row("Secret push protection", "[ERR]", "disabled"),
+            row("Secret push protection", "[WARN]", "disabled"),
             row("CodeQL", "[OK]", "found in codeql.yml"),
             row("Code scanning alerts", "[OK]", "scope present"),
         ]

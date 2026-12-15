@@ -561,7 +561,7 @@ class TestRealProbeCodeScanning:
             pytest.param(None, "[OK]", "scope present", id="200"),
             pytest.param(
                 GithubException(403, {"message": "x"}, None),
-                "[ERR]",
+                "[WARN]",
                 "scope missing or Advanced Security not enabled",
                 id="403",
             ),
@@ -594,6 +594,29 @@ class TestRealProbeCodeScanning:
         assert value in line
 
 
+@pytest.mark.parametrize(
+    "effect",
+    [
+        None,
+        GithubException(403, {"message": "x"}, None),
+        GithubException(404, {"message": "x"}, None),
+        ConnectionError("boom"),
+        "no-token",
+    ],
+    ids=["200", "403", "404", "error", "no-token"],
+)
+def test_security_section_never_err(
+    effect: BaseException | str | None, tmp_path: Path
+) -> None:
+    """GITHUB SECURITY rows are all warning severity, so none renders [ERR]."""
+    repo: MagicMock | None = None
+    if effect != "no-token":
+        assert not isinstance(effect, str)
+        repo = _make_repo(code_scanning_effect=effect)
+
+    assert "[ERR]" not in _render(tmp_path, repo)
+
+
 class TestRealProbeCodeql:
     """The combined CodeQL row through the real default-setup probe."""
 
@@ -607,7 +630,7 @@ class TestRealProbeCodeql:
         assert "[OK]" in line
         assert "default setup (python)" in line
 
-    def test_upload_sarif_only_is_err(self, tmp_path: Path) -> None:
+    def test_upload_sarif_only_is_warn(self, tmp_path: Path) -> None:
         _write_workflow(
             tmp_path,
             "scorecard.yml",
@@ -616,7 +639,7 @@ class TestRealProbeCodeql:
 
         line = _line(_render(tmp_path, _make_repo()), "CodeQL")
 
-        assert "[ERR]" in line
+        assert "[WARN]" in line
         assert "no default setup and no CodeQL analyze workflow" in line
 
     def test_analyze_workflow_when_probe_forbidden(self, tmp_path: Path) -> None:
