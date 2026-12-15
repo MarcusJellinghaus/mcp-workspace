@@ -14,6 +14,7 @@
 - `tests/cli/test_verify_formatting.py`
 - `tests/cli/test_verify_formatting_github.py`
 - `tests/github_operations/test_security_rows.py`
+- `tests/github_operations/test_verification.py`
 
 ## WHAT
 
@@ -119,6 +120,22 @@ New tests:
   `mcp_workspace.github_operations._ruleset_protection`;
   `run_permission_probes`, `_classify_permission_response` from
   `mcp_workspace.github_operations._permission_probes`.
+
+### `tests/github_operations/test_verification.py`
+
+- New `TestNetworkProbeUnreachableNoProxy::test_formatted_section_has_no_err`
+  (GitHub host unreachable; `verify_github` builds these rows inline, so the
+  real producer is `verify_github` itself):
+  - `result, _, _ = _run_short_circuit(tmp_path, tcp_probe="timeout", proxy_applies=False)`
+    (existing helper in this file);
+  - `lines = format_github_section(result, SYMBOLS)`;
+  - assert `"[ERR]"` not in `render(lines)`;
+  - assert `[WARN]` on the `Network / proxy`, `Authenticated user` and
+    `Repo accessible` rows;
+  - assert `err_labels(lines) == failed_error_labels(result)`.
+  - Imports: `format_github_section` from `mcp_workspace.cli.verify_formatting`;
+    `SYMBOLS`, `render`, `err_labels`, `failed_error_labels` from
+    `tests.cli.verify_test_helpers`.
 
 ### `tests/github_operations/test_security_rows.py`
 

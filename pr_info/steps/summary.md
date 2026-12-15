@@ -50,7 +50,8 @@ unreachable", all GITHUB SECURITY rows incl. CodeQL) show `[WARN]`.
   (no hand-built dicts):
   - GIT: `_signing_helpers` builders;
   - GITHUB: `_rows_from_facts`, `_protection_rows`, `run_permission_probes`,
-    `_classify_permission_response`;
+    `_classify_permission_response`; plus `verify_github` with the GitHub
+    host unreachable (only `[WARN]` rows);
   - GITHUB SECURITY: `github_security_rows` through the real probe
     (`_render` / `_make_repo`), asserting no `[ERR]` for any probe outcome.
 - Two shared test helpers in `tests/cli/verify_test_helpers.py`:
@@ -66,6 +67,7 @@ Modified:
 - `tests/cli/test_verify_formatting.py` — marker-by-severity test, GIT invariant test
 - `tests/cli/test_verify_formatting_github.py` — fixture updates, child `[WARN]` test, GITHUB invariant test
 - `tests/github_operations/test_security_rows.py` — flipped cases, no-`[ERR]` test
+- `tests/github_operations/test_verification.py` — host-unreachable formatted-section test
 - `docs/verify.md` — CodeQL marker, exit-code wording, marker meaning
 - `docs/release-notes.md` — new entry
 
