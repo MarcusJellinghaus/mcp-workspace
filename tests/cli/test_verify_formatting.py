@@ -11,12 +11,20 @@ from mcp_workspace.cli.verify_formatting import (
     format_git_section,
     format_github_section,
 )
+from mcp_workspace.git_operations._signing_helpers import (
+    build_signing_consistency_result,
+    build_signing_key_result,
+    build_user_identity_result,
+    classify_signing_format,
+)
 
 from .verify_test_helpers import (
     DEFAULT_LABEL_WIDTH,
     SYMBOLS,
     VALUE_COL,
     assert_value_at_column,
+    err_labels,
+    failed_error_labels,
     render,
     row,
 )
@@ -60,6 +68,22 @@ class TestFormatSection:
         }
         output = render(format_git_section(result, SYMBOLS))
         assert output == row("Repository", "[ERR]", "missing (not a repo)")
+
+    @pytest.mark.parametrize(
+        ("severity", "marker"),
+        [("error", "[ERR]"), ("warning", "[WARN]"), (None, "[ERR]")],
+        ids=["error", "warning", "no-severity"],
+    )
+    def test_failed_entry_marker_by_severity(
+        self, severity: str | None, marker: str
+    ) -> None:
+        """A failed row is [WARN] only at warning severity; the error shows."""
+        entry: dict[str, Any] = {"ok": False, "value": "missing", "error": "why"}
+        if severity is not None:
+            entry["severity"] = severity
+        result: dict[str, Any] = {"git_repo": entry, "overall_ok": False}
+        output = render(format_git_section(result, SYMBOLS))
+        assert output == row("Repository", marker, "missing (why)")
 
     def test_install_hint_rendered_when_failed(self) -> None:
         """install_hint renders as a '-> hint' row at the value column."""
@@ -162,6 +186,24 @@ class TestGitLabelMappings:
             row("Signing enabled", "[OK]", "not configured"),
             row("Signing key", "[ERR]", "missing (user.signingkey unset)"),
         ]
+
+
+@pytest.mark.parametrize("commit_gpgsign", [True, False])
+def test_git_section_err_rows_are_error_severity(commit_gpgsign: bool) -> None:
+    """[ERR] rows of the GIT section are exactly its failed error-severity checks."""
+    result: dict[str, Any] = {
+        "user_identity": build_user_identity_result(None, None),
+        "signing_consistency": build_signing_consistency_result(
+            {"commit.gpgsign": True, "rebase.gpgSign": False, "tag.gpgsign": False}
+        ),
+        "signing_format": classify_signing_format("bogus")[1],
+        "signing_key": build_signing_key_result(None, commit_gpgsign),
+        "overall_ok": False,
+    }
+    errs = err_labels(format_git_section(result, SYMBOLS))
+    assert errs == failed_error_labels(result)
+    assert "Signing consistency" not in errs
+    assert ("Signing key" in errs) is commit_gpgsign
 
 
 def test_fixed_labels_fit_default_width() -> None:

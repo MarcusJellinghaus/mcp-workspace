@@ -172,9 +172,10 @@ def _combine_codeql(
 ) -> CheckResult:
     """Combine the CodeQL default-setup probe with the workflow scan into one row.
 
-    Either source being positive is enough for ``[OK]``. ``[ERR]`` needs the
-    probe to confirm default setup is off and no workflow to match. A probe
-    that could not tell (``ok=None``) with no workflow reads as not accessible.
+    Either source being positive is enough for ``[OK]``. ``[WARN]`` (failed)
+    needs the probe to confirm default setup is off and no workflow to match.
+    A probe that could not tell (``ok=None``) with no workflow reads as not
+    accessible.
 
     Args:
         default_setup: The ``codeql_default_setup`` probe result.

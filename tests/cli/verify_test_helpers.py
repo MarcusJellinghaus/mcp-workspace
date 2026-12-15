@@ -5,9 +5,12 @@ value column is 32 (2 indent + 22 label + 1 + 6 marker slot + 1).
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
-from mcp_coder_utils.verify_render import Line, render_rows
+from mcp_coder_utils.verify_render import Line, Row, render_rows
+
+from mcp_workspace.cli.verify_formatting import _LABEL_MAP
 
 SYMBOLS: dict[str, str] = {"success": "[OK]", "failure": "[ERR]", "warning": "[WARN]"}
 DEFAULT_LABEL_WIDTH = 22
@@ -18,6 +21,26 @@ MARKER_RE = re.compile("|".join(re.escape(s) for s in SYMBOLS.values()))
 def render(lines: Sequence[Line]) -> str:
     """Render a section's lines to text."""
     return "\n".join(render_rows(lines))
+
+
+def err_labels(lines: Sequence[Line]) -> set[str]:
+    """Labels of the rows rendered with the failure marker."""
+    return {
+        line.label
+        for line in lines
+        if isinstance(line, Row) and line.marker == SYMBOLS["failure"]
+    }
+
+
+def failed_error_labels(result: Mapping[str, Any]) -> set[str]:
+    """Labels of the ok=False, severity="error" entries of a verify result."""
+    return {
+        _LABEL_MAP.get(key, key)
+        for key, entry in result.items()
+        if isinstance(entry, dict)
+        and entry.get("ok") is False
+        and entry.get("severity") == "error"
+    }
 
 
 def row(

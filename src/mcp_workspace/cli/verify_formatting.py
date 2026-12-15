@@ -69,6 +69,29 @@ _BRANCH_PROTECTION_CHILDREN = frozenset(
 )
 
 
+def _marker(ok: bool | None, severity: str | None, symbols: dict[str, str]) -> str:
+    """Return the row marker: a failed warning-severity check is a warning.
+
+    Only a failed check that is not warning severity gets the failure marker,
+    so every failure-marked row is one that makes ``overall_ok`` false. A
+    missing severity keeps the failure marker.
+
+    Args:
+        ok: The check's ``ok`` value (``None`` = not verifiable).
+        severity: The check's ``severity`` (``"error"``, ``"warning"`` or None).
+        symbols: Dict with 'success', 'failure', 'warning' keys.
+
+    Returns:
+        One of ``symbols["success"]``, ``symbols["failure"]``,
+        ``symbols["warning"]``.
+    """
+    if ok is True:
+        return symbols["success"]
+    if ok is False and severity != "warning":
+        return symbols["failure"]
+    return symbols["warning"]
+
+
 def _format_section(result: Mapping[str, Any], symbols: dict[str, str]) -> list[Line]:
     """Build the rows of a verification section.
 
@@ -101,12 +124,7 @@ def _format_section(result: Mapping[str, Any], symbols: dict[str, str]) -> list[
             if key == "strict_mode":
                 lines.append(Row(label, "", value, 4))
             else:
-                if ok is True:
-                    symbol = symbols["success"]
-                elif ok is False:
-                    symbol = symbols["failure"]
-                else:
-                    symbol = symbols["warning"]
+                symbol = _marker(ok, entry.get("severity"), symbols)
                 row_value = value
                 error = entry.get("error")
                 if error and ok is not True:
@@ -117,12 +135,7 @@ def _format_section(result: Mapping[str, Any], symbols: dict[str, str]) -> list[
             lines.append("")
             lines.append("  [Permissions]")
             permissions_header_emitted = True
-        if ok is True:
-            symbol = symbols["success"]
-        elif ok is False:
-            symbol = symbols["failure"]
-        else:
-            symbol = symbols["warning"]
+        symbol = _marker(ok, entry.get("severity"), symbols)
         row_value = value
         error = entry.get("error")
         if error and (ok is False or (ok is None and key == "branch_protection")):

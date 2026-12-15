@@ -72,7 +72,7 @@ The `CodeQL` row:
   or when a workflow step uses `github/codeql-action/init` or
   `github/codeql-action/analyze`. `upload-sarif` and other sub-actions don't
   count, and neither do job-level `uses:`.
-- `[ERR]` when default setup is not configured and no such step exists.
+- `[WARN]` when default setup is not configured and no such step exists.
 - Reading default setup needs **Administration: Read** (fine-grained token), or
   `repo` (`public_repo` for public repositories only) for a classic token.
   Without that access the row falls back to the workflow scan: `[OK]` if a
@@ -83,8 +83,10 @@ The `CodeQL` row:
 | Code | Meaning |
 |------|---------|
 | `0` | All checks ok |
-| `1` | A FILE ACCESS `[ERR]` row, a failed GIT or GITHUB check, or a setup error |
+| `1` | A FILE ACCESS `[ERR]` row, a failed error-severity GIT or GITHUB check, or a setup error |
 | `2` | Usage error (unknown or invalid option) |
+
+`[ERR]` marks a failed error-severity check; `[WARN]` marks a failed warning-severity check or one that could not be verified.
 
 A setup error — e.g. `--project-dir` is not an existing directory, or a
 reference `url=` does not match the detected remote — is printed as
