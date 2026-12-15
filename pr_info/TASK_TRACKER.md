@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: Docs and release notes — [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: `docs/verify.md` (CodeQL marker, exit-code wording, marker meaning) and `docs/release-notes.md` entry
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `docs/verify.md` (CodeQL marker, exit-code wording, marker meaning) and `docs/release-notes.md` entry
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

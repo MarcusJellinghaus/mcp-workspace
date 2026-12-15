@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — verify: [WARN] for failed warning-severity rows (#498)
+
+- GIT, GITHUB and GITHUB SECURITY show `[WARN]`, not `[ERR]`, for a failed warning-severity check (e.g. signing consistency, branch protection, permissions, network / proxy, CodeQL). `[ERR]` now always means a failed error-severity check, which fails the run.
+- With the GitHub host unreachable, GITHUB shows only `[WARN]` rows (`Network / proxy`, `Authenticated user`, `Repo accessible`).
+- Exit codes are unchanged.
+
 ## Next minor release — query_issue_prs: PR times, public API (#494)
 
 - `IssuePR`, `IssuePRs` and `query_issue_prs` are exported from `mcp_workspace.github_operations.issues`. Call `query_issue_prs(issue_manager, n) -> IssuePRs | None` (an issue's closing PRs, open, merged and closed; how it was closed); it returns `None` on any failure and never raises.
