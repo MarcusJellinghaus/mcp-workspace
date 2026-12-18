@@ -33,7 +33,7 @@ _KIND_URLS = {
 }
 
 
-def _dependabot_alert(n: int, severity: str = "high") -> dict[str, Any]:
+def _dependabot_alert(n: int, severity: Any = "high") -> dict[str, Any]:
     return {
         "number": n,
         "html_url": f"https://github.com/o/r/security/dependabot/{n}",
@@ -121,10 +121,20 @@ def _read() -> dict[str, Any]:
 
 
 def _kind(count: int = 0) -> dict[str, Any]:
-    return {"count": count, "truncated": False, "items": [], "unavailable": None}
+    return {
+        "count": count,
+        "truncated": False,
+        "items": [],
+        "unavailable": None,
+        "severity_counts": {},
+    }
 
 
-def _write_entry(expired: bool = False, alerts: Any = None) -> Path:
+def _write_entry(
+    expired: bool = False,
+    alerts: Any = None,
+    version: int = REPO_ALERTS_CACHE_VERSION,
+) -> Path:
     offset = timedelta(minutes=-1) if expired else timedelta(minutes=5)
     stored = alerts
     if stored is None:
@@ -139,7 +149,7 @@ def _write_entry(expired: bool = False, alerts: Any = None) -> Path:
     path.write_text(
         json.dumps(
             {
-                "version": REPO_ALERTS_CACHE_VERSION,
+                "version": version,
                 "expires_at": format_for_cache(utc_now() + offset),
                 "alerts": stored,
             }
@@ -189,6 +199,34 @@ class TestKinds:
         assert kind["truncated"] is True
         assert len(kind["items"]) == 5
 
+    def test_severity_counts_cover_whole_page(self) -> None:
+        alerts = [
+            _dependabot_alert(n, "high" if n == 6 else "low") for n in range(1, 9)
+        ]
+        manager = _manager({_DEPENDABOT: _ok(alerts)})
+
+        result = get_repo_alerts(manager)
+
+        kind = result["dependabot"]
+        assert len(kind["items"]) == 5
+        assert kind["severity_counts"] == {"low": 7, "high": 1}
+        assert type(kind["severity_counts"]) is dict
+        assert _read()["alerts"] == result
+
+    def test_missing_or_invalid_severity_not_counted(self) -> None:
+        alerts = [
+            _dependabot_alert(1, None),
+            _dependabot_alert(2, ""),
+            _dependabot_alert(3, 3),
+            {"number": 4},
+        ]
+        manager = _manager({_DEPENDABOT: _ok(alerts)})
+
+        kind = get_repo_alerts(manager)["dependabot"]
+
+        assert kind["count"] == 4
+        assert kind["severity_counts"] == {}
+
     def test_secret_scanning_never_keeps_secret(self) -> None:
         manager = _manager({_SECRET: _ok([_SECRET_ALERT])})
         result = get_repo_alerts(manager)
@@ -200,6 +238,7 @@ class TestKinds:
                 "url": "https://github.com/o/r/security/secret-scanning/7",
             }
         ]
+        assert result["secret_scanning"]["severity_counts"] == {}
         assert "s3cr3t" not in json.dumps(result)
         assert "s3cr3t" not in _path().read_text(encoding="utf-8")
         params = _params(manager, _SECRET)
@@ -207,10 +246,17 @@ class TestKinds:
         assert params["state"] == "open"
 
     @pytest.mark.parametrize(
-        ("security", "expected"), [("critical", "critical"), (None, "warning")]
+        ("security", "severity", "expected"),
+        [
+            ("critical", "warning", "critical"),
+            (None, "warning", "warning"),
+            (None, "none", "none"),
+        ],
     )
-    def test_code_scanning_severity(self, security: str | None, expected: str) -> None:
-        manager = _manager({_CODE: _ok([_code_alert(security)])})
+    def test_code_scanning_severity(
+        self, security: str | None, severity: str, expected: str
+    ) -> None:
+        manager = _manager({_CODE: _ok([_code_alert(security, severity)])})
         kind = get_repo_alerts(manager)["code_scanning"]
 
         assert kind["items"] == [
@@ -220,6 +266,7 @@ class TestKinds:
                 "url": "https://github.com/o/r/security/code-scanning/3",
             }
         ]
+        assert kind["severity_counts"] == {expected: 1}
         params = _params(manager, _CODE)
         assert params["ref"] == "main"
         assert params["state"] == "open"
@@ -252,6 +299,7 @@ def test_forbidden_or_missing_kind_is_unavailable(kind: str, status: int) -> Non
         "truncated": False,
         "items": [],
         "unavailable": f"{status}: Resource not accessible",
+        "severity_counts": {},
     }
     for other in _KINDS:
         if other != kind:
@@ -303,6 +351,7 @@ class TestErrors:
         for kind in _KINDS:
             assert result[kind]["unavailable"] == "repository not accessible"  # type: ignore[literal-required]
             assert result[kind]["count"] == 0  # type: ignore[literal-required]
+            assert result[kind]["severity_counts"] == {}  # type: ignore[literal-required]
         assert isinstance(result["fetched_at"], str)
         assert not _path().exists()
 
@@ -339,6 +388,16 @@ class TestCache:
 
         assert result["dependabot"]["count"] == 1
         assert _read()["alerts"]["dependabot"]["count"] == 1
+
+    def test_version_1_entry_fetched_again(self) -> None:
+        _write_entry(version=1)
+        manager = _manager({_DEPENDABOT: _ok([_dependabot_alert(1)])})
+
+        result = get_repo_alerts(manager)
+
+        assert result["dependabot"]["count"] == 1
+        manager._get_repository.assert_called_once_with()
+        assert _read()["version"] == REPO_ALERTS_CACHE_VERSION
 
     def test_force_fetches_and_replaces(self) -> None:
         _write_entry()

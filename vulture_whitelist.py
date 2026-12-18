@@ -166,8 +166,9 @@ _.lookup_failed
 # OpenPullRequest TypedDict fields - accessed via subscript / .get()
 _.head_label
 _.requested_reviewers
-# RepoAlerts TypedDict field - accessed via subscript / _KINDS string keys
+# RepoAlerts / RepoAlertKind TypedDict fields - accessed via subscript / string keys
 _.dependabot
+_.severity_counts
 
 # Test fixtures
 _.mock_zip_content

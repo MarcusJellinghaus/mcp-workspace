@@ -18,6 +18,7 @@ carry the secret itself, so no raw payload is ever logged or stored.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -51,7 +52,7 @@ __all__ = [
     "get_repo_alerts",
 ]
 
-REPO_ALERTS_CACHE_VERSION = 1
+REPO_ALERTS_CACHE_VERSION = 2
 
 _SUFFIX = "alerts"
 
@@ -78,6 +79,8 @@ class RepoAlertKind(TypedDict):
     truncated: bool  # another page exists (Link rel="next")
     items: list[RepoAlertItem]  # first _MAX_ITEMS
     unavailable: str | None  # "<status>: <GitHub message>"; None when read
+    # per severity over the whole first page; non-empty str severities only
+    severity_counts: dict[str, int]
 
 
 class RepoAlerts(TypedDict):
@@ -126,7 +129,13 @@ def _code_item(alert: dict[str, Any]) -> RepoAlertItem:
 
 
 def _unavailable(reason: str) -> RepoAlertKind:
-    return {"count": 0, "truncated": False, "items": [], "unavailable": reason}
+    return {
+        "count": 0,
+        "truncated": False,
+        "items": [],
+        "unavailable": reason,
+        "severity_counts": {},
+    }
 
 
 def _read_kind(
@@ -162,11 +171,16 @@ def _read_kind(
 
     link = next((v for k, v in (headers or {}).items() if k.lower() == "link"), None)
     alerts = [a for a in data or [] if isinstance(a, dict)]
+    mapped = [to_item(a) for a in alerts]
+    severities = [item["severity"] for item in mapped]
+    # A plain dict, not a Counter, so a fresh result equals the reloaded JSON.
+    counts = dict(Counter(s for s in severities if isinstance(s, str) and s))
     return {
         "count": len(alerts),
         "truncated": isinstance(link, str) and 'rel="next"' in link,
-        "items": [to_item(a) for a in alerts[:_MAX_ITEMS]],
+        "items": mapped[:_MAX_ITEMS],
         "unavailable": None,
+        "severity_counts": counts,
     }
 
 
