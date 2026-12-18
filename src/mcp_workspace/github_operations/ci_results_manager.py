@@ -118,12 +118,23 @@ def filter_runs_by_head_sha(runs: list[Any], max_runs: int = 25) -> list[Any]:
     return filtered[:max_runs]
 
 
+_OK_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+
+
 def aggregate_conclusion(
     runs: list[Any],
 ) -> tuple[str | None, str]:
     """Aggregate conclusion and status across multiple workflow runs.
 
-    Priority: failure/cancelled/timed_out > in_progress > success.
+    Priority: failure > not completed > success.
+
+    A run is a failure when its status or conclusion is ``action_required``,
+    or when it is completed with a non-``None`` conclusion outside
+    ``_OK_CONCLUSIONS``. Any other conclusion GitHub adds therefore counts
+    as a failure. A run is not completed when its status is not
+    ``completed``, or when it is completed without a conclusion yet
+    (``None``). Failure must win over not completed: ``_fetch_ci_status``
+    relies on it.
 
     Args:
         runs: List of objects with .conclusion and .status attributes.
@@ -133,15 +144,20 @@ def aggregate_conclusion(
     """
     if not runs:
         return (None, "not_configured")
-    conclusions = [r.conclusion for r in runs]
-    statuses = [r.status for r in runs]
-    if any(c in ("failure", "cancelled", "timed_out") for c in conclusions):
+    failed = any(
+        "action_required" in (r.status, r.conclusion)
+        or (
+            r.status == "completed"
+            and r.conclusion is not None
+            and r.conclusion not in _OK_CONCLUSIONS
+        )
+        for r in runs
+    )
+    if failed:
         return ("failure", "completed")
-    if any(s in ("in_progress", "queued", "pending") for s in statuses):
+    if any(r.status != "completed" or r.conclusion is None for r in runs):
         return (None, "in_progress")
-    if all(c == "success" for c in conclusions):
-        return ("success", "completed")
-    return (None, "in_progress")
+    return ("success", "completed")
 
 
 class CIResultsManager(BaseGitHubManager):
