@@ -76,6 +76,7 @@ new_windows: per resource, sort rate-data lines by reset
 flag_windows: partial if start < bounds[0] or end > bounds[1]
     mixed (new only) if any old line of same resource has start <= ts <= end
     ">100%" if explained > 1; f"<{min}%" if new, core, not partial and explained < min/100
+    both explained checks are skipped when explained is None (spent == 0), so no None comparison
 ```
 
 ## DATA
@@ -106,6 +107,7 @@ Build lines with small helpers, e.g. `_new(ts, resource="core", used=10, reset=R
   - `mixed` when an old `core` line falls inside a new `core` window.
   - `>100%` when logged > spent.
   - `<90%` only on new-format, non-partial `core` windows, never on `search`.
+  - A parametrized case: a new-format `core` window with `max(used) == 0` (e.g. only 304 responses) gets neither `>100%` nor `<90%` and raises nothing.
 - `has_rate_data` returns `False` for a line with `- -`.
 - `selection_bounds` (with an aware `now`):
   - With `last` set, start is `now - last`.
