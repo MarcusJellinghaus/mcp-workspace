@@ -19,3 +19,20 @@ tasks
 applied
 applied
 applied
+
+## Round 2 — 2026-12-18
+
+**Findings**:
+
+`pr_info/steps/step_1.md:64` — low — The plan's "anything not in `_OK_CONCLUSIONS` fails" rule also turns a completed run with a missing (`None`) conclusion into a failure, and pins that with a test row. Today that case reads as in progress. The issue only adds `startup_failure`, `action_required` and `stale` to the failure set, so this is an undecided extra change. Either drop the test row and leave the case alone, or record it as a decision in summary.md and the release note.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_1.md (~line 64), keep a completed run with a `None` conclusion reading as in progress, as it does today. Limit the failure rule to non-`None` conclusions outside `_OK_CONCLUSIONS`, and change the test row so it asserts that a `None` conclusion stays in progress instead of failing.
+
+**Changes**:
+
+applied
+applied
