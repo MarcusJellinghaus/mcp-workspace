@@ -1,5 +1,12 @@
 # Release notes
 
+## Next minor release — traffic log: host, token ID, budget window (#500)
+
+- Traffic-log lines have 12 fields: `timestamp | host | pid | token | command | METHOD path | status | resource remaining | used | reset | duration | call chain`. `token` is an 8-hex sha256 prefix of the token (`-` without one); `used` / `reset` are `X-RateLimit-Used` / `X-RateLimit-Reset`. Parsers of the old 8-field format must change; `tools/traffic_log_report.py` reads both.
+- `traffic_log_dir` expands `~`.
+- A skipped line (lock, folder or write failure) logs a warning once per process instead of being skipped silently.
+- `log_request` takes a keyword `token_id` (default `-`).
+
 ## Next minor release — per-severity counts in repo alerts (#504)
 
 - `RepoAlertKind.severity_counts: dict[str, int]`: alerts per severity over the whole first page (max 100), not only the 5 `items`. Keys are GitHub's severity strings, unnormalised (e.g. `critical`, `high`, `warning`, `none`); alerts with a null, empty or non-string severity are not counted. Secret scanning and unavailable kinds have `{}`.

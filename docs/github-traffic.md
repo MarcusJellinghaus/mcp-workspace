@@ -1,0 +1,70 @@
+# GitHub traffic: where the token budget goes
+
+The traffic log writes one line per GitHub HTTP request (format: README, [GitHub traffic log](../README.md#github-traffic-log)). `tools/traffic_log_report.py` ranks those lines and checks, per budget window, how much of the budget GitHub reports as spent the log explains.
+
+## Switching the log on
+
+Set both keys in the `[github]` section of `config.toml`, for every account and machine that talks to GitHub, including the Jenkins service account:
+
+```toml
+[github]
+traffic_log = true
+traffic_log_dir = "C:/logs/github_traffic"
+```
+
+- `~` in `traffic_log_dir` is expanded, but to the home folder of the account that runs the process. A service account's `~` is its own profile folder. For a folder shared by several accounts, write the same absolute path in each account's `config.toml`.
+- A relative `traffic_log_dir` lands under each process's working directory.
+- Every account that logs to the folder needs write access. A failed lock or write skips the line and logs one warning per process; the request itself goes through.
+- There is no environment-variable override: a process logs only if the `config.toml` of the account it runs under switches the log on.
+
+## Running the report
+
+```
+python tools/traffic_log_report.py                  # today's file
+python tools/traffic_log_report.py --days 3         # last 3 daily files
+python tools/traffic_log_report.py --date 2026-12-17 --date 2026-12-18
+python tools/traffic_log_report.py --last 2h        # last 2 hours
+python tools/traffic_log_report.py --all            # every file
+```
+
+- `--days`, `--date`, `--last` and `--all` select the time range; use one of them.
+- `--dir <folder>` reads a folder other than the one this machine's `config.toml` configures.
+- `--command <text>` and `--filter <text>` narrow the rankings only (command contains the text; path or call chain contains the text). Budget windows and explained shares are always built from all selected lines.
+- `--window-key` sets what the window table counts per window: `command` (default), `endpoint`, `caller`, `pid` or `repo`.
+- `--min-explained <percent>` sets the threshold of the `<N%` flag (default 90).
+- `--windows`, `--top`, `--depth`, `--bucket`, `--width` and `--keep-repo` shape the output; `--help` lists them.
+
+## What the numbers mean
+
+**Budget window.** GitHub resets a budget one hour after its first request (60 s for `search`). New-format lines are grouped by `(resource, reset)`, where `reset` is `X-RateLimit-Reset`; resets up to 5 s apart count as one window. Lines are not grouped by token, because all tokens of one account share one budget. The `tokens` column lists the token IDs seen in a window.
+
+Per window:
+
+- **Spent**: `max(X-RateLimit-Used)` over the window's lines — the budget GitHub reports as used.
+- **Logged**: the number of lines in the window.
+- **Explained**: logged / spent. It is an upper bound: `used` is seen only up to the last logged line, so budget spent after it, unlogged, is not in spent either.
+- **Coverage**: (last logged line − window start) / window length. A low coverage means the window's later part is not seen, so the explained share says little about it.
+
+Old-format lines (8 fields, written before the host and token fields existed) carry no `used` or `reset`. They are grouped by the fall of `X-RateLimit-Remaining` (a heuristic) and reported as `old` windows, without coverage.
+
+Flags:
+
+- `partial`: the window reaches outside the selected time range, so part of its lines may be in another file or outside `--last`.
+- `mixed`: old-format lines of the same resource fall inside a new-format window. Its logged count misses them.
+- `>100%`: more lines logged than budget spent. One cause: two accounts whose resets fall within the 5 s tolerance merge into one window, which then shows the larger `used` and the lines of both.
+- `<90%` (or `<N%` with `--min-explained`): a new-format `core` window, not partial, explained below the threshold.
+
+## The 90 % criterion
+
+On a normal working day, every non-partial new-format `core` window should be at least 90 % explained, i.e. carry no `<90%` flag. Search and GraphQL windows are shown but not judged; GraphQL `used` counts points, not requests, so its explained share is not a request share.
+
+## What stays unexplained
+
+- The `gh` CLI, IDE extensions and other tools using a token of the same account: they share the budget and write no log.
+- Processes with the log off, or running under an account whose `config.toml` doesn't switch it on.
+- This repository's own tests: the autouse fixture `_traffic_log_off` keeps the log off.
+- Lines without rate-limit headers, such as redirect hops to the blob host and network-error retries: they join no window and are counted separately per hour.
+
+## Clock skew
+
+`reset` comes from GitHub's clock, timestamps from each host's clock. Skew between them shifts a window's start against its lines, and with it the `partial` flag and the coverage. The report doesn't correct for it.
