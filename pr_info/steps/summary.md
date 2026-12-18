@@ -26,13 +26,14 @@ The rule is inverted from "list the failures" to "list the successes":
 ```
 OK = {"success", "neutral", "skipped"}
 failed  = any("action_required" in (r.status, r.conclusion)
-              or (r.status == "completed" and r.conclusion not in OK))
-running = any(r.status != "completed")
+              or (r.status == "completed" and r.conclusion is not None
+                  and r.conclusion not in OK))
+running = any(r.status != "completed" or r.conclusion is None)
 failed → ("failure","completed"); running → (None,"in_progress"); else ("success","completed")
 ```
 
 - Covers `startup_failure`, `action_required`, `stale` and any future GitHub
-  conclusion; a completed run with a missing/unknown conclusion is a failure.
+  conclusion; a completed run with a `None` conclusion stays in progress, as today.
 - Priority unchanged: failure wins over not-completed (relied on by `_fetch_ci_status`).
 - Return shape unchanged (`"failure"` / `"success"` / `None`); no caller changes.
   Old CI cache entries age out on their own — no version bump.

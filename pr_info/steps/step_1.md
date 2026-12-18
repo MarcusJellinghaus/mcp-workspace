@@ -26,21 +26,25 @@ _OK_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 ```
 
 Update the docstring: priority failure > not completed > success; "not completed" means
-`status != "completed"`; a failure is a completed run whose conclusion is not in
-`_OK_CONCLUSIONS`, or a run whose status is `action_required`.
+`status != "completed"`, or a completed run with no conclusion yet (`None`); a failure
+is a completed run whose non-`None` conclusion is not in `_OK_CONCLUSIONS`, or a run
+whose status or conclusion is `action_required`.
 
 ## ALGORITHM
 
 ```
 if not runs: return (None, "not_configured")
 failed = any("action_required" in (r.status, r.conclusion)
-             or (r.status == "completed" and r.conclusion not in _OK_CONCLUSIONS) for r in runs)
+             or (r.status == "completed" and r.conclusion is not None
+                 and r.conclusion not in _OK_CONCLUSIONS) for r in runs)
 if failed: return ("failure", "completed")
-if any(r.status != "completed" for r in runs): return (None, "in_progress")
+if any(r.status != "completed" or r.conclusion is None for r in runs): return (None, "in_progress")
 return ("success", "completed")
 ```
 
-`action_required` counts in status or conclusion, as the issue requires.
+`action_required` counts in status or conclusion, as the issue requires. A completed
+run with a `None` conclusion stays in progress, as today — it must not fall through
+to success.
 
 ## DATA
 
@@ -61,7 +65,7 @@ Parametrize one test over (runs → expected):
 | `[success/completed, action_required/completed]` | `("failure","completed")` |
 | `[success/completed, None/action_required]` | `("failure","completed")` |
 | `[success/completed, stale/completed]` | `("failure","completed")` |
-| `[success/completed, None/completed]` | `("failure","completed")` |
+| `[success/completed, None/completed]` | `(None,"in_progress")` |
 | `[success/completed, None/in_progress]` | `(None,"in_progress")` |
 | `[success/completed, None/waiting]` | `(None,"in_progress")` |
 | `[success/completed, None/requested]` | `(None,"in_progress")` |
