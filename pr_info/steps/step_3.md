@@ -8,7 +8,7 @@ See [summary.md](./summary.md), section "Report tool".
 
 ## Precondition
 
-`tools/traffic_log_report.py` must stay one file of at most 750 lines. If it can't, write one line to `pr_info/.blocked.txt` and stop.
+Every file stays at most 750 lines. If `tools/traffic_log_report.py` would go over, move the window logic (`Window`, `new_windows`, `heuristic_windows`, `flag_windows`, `selection_bounds`, `window_length`, `has_rate_data`, `WINDOW_SECONDS`, `RESET_TOLERANCE`, `RESET_JUMP` and the helpers they need) into `tools/traffic_log_windows.py`. `traffic_log_report.py` imports it from there. The window tests then go into their own mirrored file, `tests/tools/test_traffic_log_windows.py`, which imports `from tools.traffic_log_windows import ...`. The same rules apply to the new module: stdlib only, and ruff and the format check run on `tools/`.
 
 ## WHERE
 
@@ -44,7 +44,7 @@ Functions:
 - `new_windows(lines: list[Line], key: str) -> list[Window]`: new-format lines with rate data.
 - `heuristic_windows(lines: list[Line], key: str) -> list[Window]`: the existing `budget_windows` logic for old-format lines. It keeps high, low and last in a private helper dataclass and returns `Window`s with `spent = max(high - low + 1, 0)` and `end = start + window_length`.
 - `flag_windows(windows: list[Window], old_lines: list[Line], bounds: tuple[datetime, datetime], min_explained: int) -> None`: adds flags in place.
-- `selection_bounds(files: list[Path], last: timedelta | None, now: datetime) -> tuple[datetime, datetime]`: start is `now - last`, or local midnight of the first file's date. End is `min(local midnight after the last file's date, now)`.
+- `selection_bounds(files: list[Path], last: timedelta | None, now: datetime) -> tuple[datetime, datetime]`: start is `now - last`, or local midnight of the first file's date. End is `min(local midnight after the last file's date, now)`. `now` must be timezone-aware. Both bounds are returned as timezone-aware UTC datetimes: local midnight is built aware, then converted with `.astimezone(UTC)`. That way they compare with the aware `Line.ts` and with `datetime.fromtimestamp(reset, UTC)`. A naive bound raises `TypeError` in those comparisons.
 - `process_key(line: Line) -> str`: `f"{host} {pid}"` for new lines, `f"{file date} {pid}"` for old lines.
 - `window_key(line, key)`: `"pid"` uses `process_key`. The other choices are unchanged.
 
@@ -53,6 +53,7 @@ Functions:
 - `main()`:
   - `all_lines` are the lines selected by file or `--last`. Windows are built from `all_lines`.
   - `ranked` is `all_lines` filtered by `--command` / `--filter`. Rankings, the per-process list and the time profile use `ranked`.
+  - If `ranked` is empty, whether or not `all_lines` is, `main()` keeps the current behaviour: it prints `No matching lines.` to stderr and returns 1 before `report()` runs. So `report()` always gets a non-empty `ranked`, and `hours_between`, `max()` over the profile buckets and `table()` with `total=0` are never reached.
 - New argument `--min-explained` (int, default 90).
 - `report(all_lines, ranked, bounds, args)` prints these sections, reusing `table()` wherever possible:
   1. Header.
@@ -106,4 +107,10 @@ Build lines with small helpers, e.g. `_new(ts, resource="core", used=10, reset=R
   - `>100%` when logged > spent.
   - `<90%` only on new-format, non-partial `core` windows, never on `search`.
 - `has_rate_data` returns `False` for a line with `- -`.
+- `selection_bounds` (with an aware `now`):
+  - With `last` set, start is `now - last`.
+  - Without `last` (the `--days` and `--all` file lists), start is local midnight of the first file's date.
+  - End is `now` when the last file's date is today, and local midnight after the last file's date for a past file.
+  - Both bounds are timezone-aware and compare with an aware `Line.ts` without `TypeError`.
 - `main(["--dir", str(tmp_path), "--all", "--command", "x"])` on a small file returns 0. The window section still counts lines whose command doesn't match (check with `capsys`).
+- `main(["--dir", str(tmp_path), "--all", "--command", "nomatch"])` on a non-empty file returns 1 and prints `No matching lines.` to stderr.

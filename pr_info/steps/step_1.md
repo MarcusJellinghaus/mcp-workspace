@@ -56,3 +56,4 @@ There are no new return values. `_append` still returns `None` and now raises on
 
 - Line `traffic_log_dir`: add "`~` is expanded".
 - "GitHub traffic log", replace the last sentence of the first paragraph: "Each line is written in one call under a file lock, so concurrent appends don't mix or overwrite lines. A line is skipped when the lock can't be taken in time or the write fails (for example, the folder isn't writable by this account); the first skipped line logs a warning once per process. The request itself is never affected."
+- Delete the separate sentence at the end of the section, "A failed write skips the line and never affects the request." The replaced paragraph above now says this, including the warning.
