@@ -10,6 +10,7 @@ import pytest
 import requests
 
 from mcp_workspace.github_operations import CIResultsManager, get_rate_limit_status
+from mcp_workspace.traffic_log import make_token_id
 
 
 class TestDownloadAndExtractZip:
@@ -189,6 +190,19 @@ class TestDownloadTrafficLog:
         lines = self._lines(log_dir)
         assert len(lines) == 1
         assert " | ERR ReadTimeout | " in lines[0]
+
+    @patch("mcp_workspace.github_operations.ci_results_manager.requests.get")
+    def test_line_has_token_id(
+        self, mock_get: Mock, ci_manager: CIResultsManager, log_dir: Path
+    ) -> None:
+        """The download line carries the manager token's ID, never the token."""
+        mock_get.side_effect = requests.exceptions.ReadTimeout("slow")
+
+        ci_manager._download_and_extract_zip(self.URL)
+
+        lines = self._lines(log_dir)
+        assert lines[0].split(" | ")[3] == make_token_id("test_token")
+        assert "test_token" not in lines[0]
 
     @patch("mcp_workspace.github_operations.ci_results_manager.requests.get")
     def test_http_404_logs_status(

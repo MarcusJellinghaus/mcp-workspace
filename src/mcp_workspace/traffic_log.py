@@ -10,8 +10,10 @@ install locked byte 0, so an old and a new install writing the same log don't
 exclude each other; accepted because the log is opt-in.
 """
 
+import hashlib
 import logging
 import os
+import socket
 import sys
 import threading
 import time
@@ -29,6 +31,9 @@ logger = logging.getLogger(__name__)
 
 _command = ""
 _thread_lock = threading.Lock()
+_warned_skip = False
+
+_HOST = socket.gethostname() or "-"
 
 _LOCK_TRIES = 50
 _LOCK_WAIT_SECONDS = 0.002
@@ -50,17 +55,38 @@ def set_traffic_log_context(command: str) -> None:
     _command = command
 
 
-def log_request(
+def make_token_id(token: str | None) -> str:
+    """Return the token ID written on traffic lines: an 8-hex sha256 prefix.
+
+    The same sha256 as ``base_manager._token_key``. It identifies a token, not
+    an account, and never reveals the token itself.
+
+    Args:
+        token: The GitHub token, or None.
+
+    Returns:
+        The first 8 hex characters of ``sha256(token)``, or ``-`` without a token.
+    """
+    if not token:
+        return "-"
+    return hashlib.sha256(token.encode()).hexdigest()[:8]
+
+
+def log_request(  # pylint: disable=too-many-arguments
     method: str,
     url: str,
     status: str,
     headers: Mapping[str, Any] | None,
     started: float | None,
+    *,
+    token_id: str = "-",  # noqa: S107  # sha256 prefix, not a secret
 ) -> None:
     """Append one traffic line when the log is on. Never raises.
 
     ``started`` is the caller's ``time.monotonic()`` before the request; the duration
-    is computed here. ``None`` (retry lines) prints ``-``.
+    is computed here. ``None`` (retry lines) prints ``-``. A line that can't be
+    written is skipped; the first skip in a process logs a WARNING naming the
+    folder and the exception type, never the line or headers.
 
     Args:
         method: HTTP method.
@@ -68,7 +94,9 @@ def log_request(
         status: Status text, e.g. ``"200"``, ``"retry 502"`` or ``"ERR ..."``.
         headers: Response headers, or None when there is no response.
         started: ``time.monotonic()`` taken before the request, or None.
+        token_id: Token ID from ``make_token_id``, or ``-``.
     """
+    global _warned_skip  # noqa: PLW0603  # module-level state, reset by tests
     directory = config.get_traffic_log_dir()
     if directory is None:
         return
@@ -88,17 +116,29 @@ def log_request(
         line = " | ".join(
             [
                 now.isoformat(timespec="milliseconds"),
+                _HOST,
                 str(os.getpid()),
+                token_id,
                 _command,
                 f"{method} {path}",
                 status,
                 rate,
+                _header(headers, "x-ratelimit-used"),
+                _header(headers, "x-ratelimit-reset"),
                 duration,
                 _call_chain(),
             ]
         )
         _append(directory, now.strftime("%Y-%m-%d"), line)
-    except Exception:  # pylint: disable=broad-exception-caught
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        if not _warned_skip:
+            _warned_skip = True
+            logger.warning(
+                "GitHub traffic log line skipped (%s: %s); "
+                "further skipped lines are not reported",
+                directory,
+                type(exc).__name__,
+            )
         logger.debug("Could not write traffic log line", exc_info=True)
 
 
@@ -150,7 +190,11 @@ def _append(directory: Path, day: str, line: str) -> None:
     the file lock keeps concurrent writers from overwriting each other's lines.
     The cross-process exclusion uses the shared high-offset-byte primitive
     (``try_lock_fd`` / ``unlock_fd``); ``O_APPEND`` still writes at the end.
-    Skips the line when the file lock cannot be taken.
+    Raises when the file lock cannot be taken or the write fails, so
+    ``log_request`` skips the line and warns.
+
+    Raises:
+        TimeoutError: The file lock was not acquired in time.
     """
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"github_requests_{day}.log"
@@ -160,7 +204,7 @@ def _append(directory: Path, day: str, line: str) -> None:
         fd = os.open(path, flags)
         try:
             if not try_lock_fd(fd, _LOCK_TRIES, _LOCK_WAIT_SECONDS):
-                return
+                raise TimeoutError("traffic log file lock not acquired")
             try:
                 os.write(fd, data)
             finally:

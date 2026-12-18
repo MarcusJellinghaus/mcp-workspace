@@ -1,21 +1,43 @@
-"""Rank GitHub traffic-log lines by command, endpoint, caller and time.
+"""Rank GitHub traffic-log lines and check how much of the token budget they explain.
 
 Reads the daily ``github_requests_YYYY-MM-DD.log`` files written by the opt-in
 traffic log (README "GitHub traffic log") and prints where the requests come
 from. Stdlib only, apart from ``mcp_workspace.config`` for the default folder.
 
-Line format:
-    timestamp | pid | command | METHOD path | status | resource remaining
-    | duration | call chain
+Line formats, told apart by the field count:
+    new (12): timestamp | host | pid | token | command | METHOD path | status
+              | resource remaining | used | reset | duration | call chain
+    old (8):  timestamp | pid | command | METHOD path | status
+              | resource remaining | duration | call chain
+Old lines show host and token as ``(old)``.
 
 Endpoints are normalised so that one kind of request groups as one row:
 numbers become ``{n}``, commit SHAs ``{sha}``, branch names ``{ref}``,
 owner/repo ``{o}/{r}``, and query strings keep their keys only.
 
-"Budget drop" compares the logged requests with the fall of
-``X-RateLimit-Remaining`` between consecutive lines of the same resource. A
-drop larger than the number of logged lines means the token spent requests
-that this log did not see (other tools, other machines, logging off).
+Budget windows (one per resource and rate-limit window):
+    new format: lines grouped by resource and ``X-RateLimit-Reset``; resets
+        within ``RESET_TOLERANCE`` seconds are one window. The window ends at
+        the reset and lasts ``WINDOW_SECONDS`` (search 60 s, else 1 h).
+    old format: lines grouped by the fall of ``X-RateLimit-Remaining``; a rise
+        above ``RESET_JUMP`` starts a new window (a heuristic).
+    spent     budget the headers report as used: ``max(used)`` (new),
+              ``high - low + 1`` of remaining (old).
+    logged    lines of the window in this log.
+    explained logged / spent. Below 100 %: the token spent requests this log
+              did not see (other tools, other machines, logging off).
+    coverage  share of the window from its start to its last logged line
+              (new format only).
+Windows are built from every selected line; ``--command`` and ``--filter``
+narrow the rankings only. Lines without rate-limit headers never join a
+window; they are counted per hour.
+
+Flags:
+    partial  the window reaches outside the selected time range.
+    mixed    old-format lines of the same resource fall inside a new window.
+    >100%    more lines logged than budget spent.
+    <N%      new-format core window, not partial, explained below
+             ``--min-explained``.
 
 Usage:
     python tools/traffic_log_report.py                  # today
@@ -32,8 +54,8 @@ import re
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 DEFAULT_DIR = Path.home() / ".mcp_coder" / "logs" / "github_traffic"
@@ -42,26 +64,64 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 NUM_RE = re.compile(r"^\d+$")
 # Segments after these hold a branch or ref name, which can contain "/".
 REF_SEGMENTS = {"branches", "compare", "ref", "refs", "heads"}
-# Budget rises above this between two lines: a new rate-limit window.
+# Old format: budget rises above this between two lines: a new window.
 RESET_JUMP = 100
-WINDOW_LENGTH = timedelta(hours=1, minutes=1)
+# New format: resets this many seconds apart still belong to one window.
+RESET_TOLERANCE = 5
+WINDOW_SECONDS = {"search": 60, "core": 3600, "graphql": 3600}
+DEFAULT_WINDOW_SECONDS = 3600
+OLD = "(old)"
 
 
 @dataclass(frozen=True)
 class Line:
-    """One parsed traffic-log line."""
+    """One parsed traffic-log line of either format."""
 
     ts: datetime
+    host: str
     pid: str
+    token: str
     command: str
     method: str
     path: str
     status: str
     resource: str
     remaining: int | None
+    used: int | None
+    reset: int | None
     duration_ms: int | None
     chain: str
     source: str
+    new_format: bool
+
+
+@dataclass
+class Window:  # pylint: disable=too-many-instance-attributes
+    """One rate-limit window of a resource."""
+
+    resource: str
+    fmt: str
+    start: datetime
+    end: datetime
+    spent: int
+    logged: int
+    last_ts: datetime
+    tokens: set[str] = field(default_factory=set)
+    counter: Counter[str] = field(default_factory=Counter)
+    flags: list[str] = field(default_factory=list)
+
+    @property
+    def explained(self) -> float | None:
+        """Logged lines per spent request; None when nothing was spent."""
+        return self.logged / self.spent if self.spent else None
+
+    @property
+    def coverage(self) -> float | None:
+        """Share of the window up to its last logged line; None for old windows."""
+        length = (self.end - self.start).total_seconds()
+        if self.fmt != "new" or length <= 0:
+            return None
+        return (self.last_ts - self.start).total_seconds() / length
 
 
 def default_dir() -> Path:
@@ -75,30 +135,50 @@ def default_dir() -> Path:
     return configured if configured is not None else DEFAULT_DIR
 
 
+def _int(text: str) -> int | None:
+    return int(text) if text.isdigit() else None
+
+
 def parse_line(raw: str, source: str) -> Line | None:
-    """Parse one line; return None for lines that do not match the format."""
-    parts = raw.rstrip("\n").split(" | ", 7)
-    if len(parts) < 7:
+    """Parse one line of either format; return None for anything else.
+
+    Only the newline is stripped: an old line with an empty call chain ends
+    in ``" | "`` and must keep its eighth, empty field.
+    """
+    parts = raw.rstrip("\n").split(" | ")
+    if len(parts) == 12:
+        ts_text, host, pid, token, command, request, status, rate = parts[:8]
+        used, reset, duration, chain = parts[8:]
+    elif len(parts) == 8:
+        ts_text, pid, command, request, status, rate, duration, chain = parts
+        host, token, used, reset = OLD, OLD, "-", "-"
+    else:
         return None
     try:
-        ts = datetime.fromisoformat(parts[0])
+        ts = datetime.fromisoformat(ts_text)
     except ValueError:
         return None
-    method, _, path = parts[3].partition(" ")
-    resource, _, remaining = parts[5].partition(" ")
-    duration = parts[6]
+    if ts.tzinfo is None:
+        ts = ts.astimezone()
+    method, _, path = request.partition(" ")
+    resource, _, remaining = rate.partition(" ")
     return Line(
         ts=ts,
-        pid=parts[1],
-        command=parts[2] or "(blank)",
+        host=host,
+        pid=pid,
+        token=token,
+        command=command or "(blank)",
         method=method,
         path=path,
-        status=parts[4],
+        status=status,
         resource=resource if resource != "-" else "(none)",
-        remaining=int(remaining) if remaining.isdigit() else None,
-        duration_ms=int(duration[:-2]) if duration.endswith("ms") else None,
-        chain=parts[7] if len(parts) > 7 else "",
+        remaining=_int(remaining),
+        used=_int(used),
+        reset=_int(reset),
+        duration_ms=_int(duration[:-2]) if duration.endswith("ms") else None,
+        chain=chain,
         source=source,
+        new_format=len(parts) == 12,
     )
 
 
@@ -161,6 +241,13 @@ def parse_duration(text: str) -> timedelta:
     return timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[unit]: value})
 
 
+def _file_date(path: Path) -> date:
+    match = FILE_RE.search(path.name)
+    if match is None:
+        raise ValueError(f"not a traffic-log file name: {path.name}")
+    return date.fromisoformat(match.group(1))
+
+
 def select_files(folder: Path, args: argparse.Namespace) -> list[Path]:
     """Pick the log files for the requested dates."""
     files = sorted(
@@ -171,15 +258,29 @@ def select_files(folder: Path, args: argparse.Namespace) -> list[Path]:
         return files
     if args.date:
         wanted = set(args.date)
-        return [p for p in files if FILE_RE.search(p.name).group(1) in wanted]  # type: ignore[union-attr]
+        return [p for p in files if _file_date(p).isoformat() in wanted]
     if args.last is not None:
         first_day = (datetime.now() - args.last).date()
-        return [
-            p
-            for p in files
-            if date.fromisoformat(FILE_RE.search(p.name).group(1)) >= first_day  # type: ignore[union-attr]
-        ]
+        return [p for p in files if _file_date(p) >= first_day]
     return files[-args.days :]
+
+
+def selection_bounds(
+    files: list[Path], last: timedelta | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return the selected time range as aware UTC datetimes.
+
+    Start is ``now - last``, else local midnight of the first file's date.
+    End is local midnight after the last file's date, at most ``now``.
+    ``now`` must be timezone-aware.
+    """
+
+    def midnight(day: date) -> datetime:
+        return datetime.combine(day, time()).astimezone()
+
+    start = now - last if last is not None else midnight(_file_date(files[0]))
+    end = min(midnight(_file_date(files[-1]) + timedelta(days=1)), now)
+    return start.astimezone(UTC), end.astimezone(UTC)
 
 
 def read_lines(files: Iterable[Path]) -> Iterator[Line]:
@@ -198,22 +299,24 @@ def hours_between(lines: list[Line]) -> float:
     return max(span, 60.0) / 3600
 
 
-@dataclass
-class Window:
-    """One rate-limit window of a resource, as seen in the headers."""
+def window_length(resource: str) -> timedelta:
+    """Return the rate-limit window length of a resource."""
+    return timedelta(seconds=WINDOW_SECONDS.get(resource, DEFAULT_WINDOW_SECONDS))
 
-    start: datetime
-    end: datetime
-    high: int
-    low: int
-    last: int
-    logged: int
-    commands: Counter[str]
 
-    @property
-    def consumed(self) -> int:
-        """Budget spent between the first and the last line (at least logged)."""
-        return max(self.high - self.low + 1, 0)
+def has_rate_data(line: Line) -> bool:
+    """Tell whether a line carries the headers its format's windows need."""
+    if line.new_format:
+        return line.used is not None and line.reset is not None
+    return line.remaining is not None
+
+
+def process_key(line: Line) -> str:
+    """Return ``host pid`` (new lines) or ``file date pid`` (old lines)."""
+    if line.new_format:
+        return f"{line.host} {line.pid}"
+    match = FILE_RE.search(line.source)
+    return f"{match.group(1) if match else line.source} {line.pid}"
 
 
 def window_key(line: Line, key: str) -> str:
@@ -223,49 +326,140 @@ def window_key(line: Line, key: str) -> str:
     if key == "caller":
         return chain_leaf(line.chain, 1)
     if key == "pid":
-        return f"{line.command} {line.pid}"
+        return process_key(line)
     if key == "repo":
         return repo_of(line.path)
     return line.command
 
 
-def budget_windows(lines: list[Line], key: str = "command") -> dict[str, list[Window]]:
-    """Split each resource's lines into rate-limit windows.
+def new_windows(lines: list[Line], key: str) -> list[Window]:
+    """Group new-format lines with rate data by resource and reset time.
+
+    A line joins the current group while its reset lies at most
+    ``RESET_TOLERANCE`` seconds after the group's first reset: GitHub's reset
+    value can drift by a second between responses of one window.
+    """
+    by_resource: dict[str, list[tuple[int, int, Line]]] = defaultdict(list)
+    for ln in lines:
+        if ln.new_format and ln.used is not None and ln.reset is not None:
+            by_resource[ln.resource].append((ln.reset, ln.used, ln))
+    windows: list[Window] = []
+    for resource, items in by_resource.items():
+        items.sort(key=lambda item: item[0])
+        groups: list[list[tuple[int, int, Line]]] = []
+        for item in items:
+            if groups and item[0] - groups[-1][0][0] <= RESET_TOLERANCE:
+                groups[-1].append(item)
+            else:
+                groups.append([item])
+        for group in groups:
+            end = datetime.fromtimestamp(group[0][0], UTC)
+            windows.append(
+                Window(
+                    resource=resource,
+                    fmt="new",
+                    start=end - window_length(resource),
+                    end=end,
+                    spent=max(used for _, used, _ in group),
+                    logged=len(group),
+                    last_ts=max(ln.ts for _, _, ln in group),
+                    tokens={ln.token for _, _, ln in group},
+                    counter=Counter(window_key(ln, key) for _, _, ln in group),
+                )
+            )
+    return sorted(windows, key=lambda w: w.start)
+
+
+@dataclass
+class _Track:
+    """An old-format window being built, with its remaining values."""
+
+    window: Window
+    high: int
+    low: int
+    last: int
+
+
+def heuristic_windows(lines: list[Line], key: str) -> list[Window]:
+    """Split old-format lines into windows by the fall of ``remaining``.
 
     Several windows can be open at once: two tokens (two budgets) answer
     with interleaved ``remaining`` sequences. Each line joins the open
     window whose last value is closest, unless it lies more than
     ``RESET_JUMP`` above that window's lowest value (a reset) — then it
-    starts a new window. Windows older than an hour close (GitHub's window
-    length). Small rises are parallel requests landing out of order, so a
-    window's spend is ``high - low``, not a sum of steps.
+    starts a new window. Windows close after the resource's window length.
+    Small rises are parallel requests landing out of order, so a window's
+    spend is ``high - low + 1``, not a sum of steps.
     """
-    result: dict[str, list[Window]] = defaultdict(list)
-    open_windows: dict[str, list[Window]] = defaultdict(list)
-    for line in lines:
-        if line.remaining is None:
+    tracks: list[_Track] = []
+    open_tracks: dict[str, list[_Track]] = defaultdict(list)
+    for line in sorted(lines, key=lambda ln: ln.ts):
+        if line.new_format or line.remaining is None:
             continue
         rem = line.remaining
+        length = window_length(line.resource)
         active = [
-            w for w in open_windows[line.resource] if line.ts - w.start <= WINDOW_LENGTH
+            t for t in open_tracks[line.resource] if line.ts - t.window.start <= length
         ]
-        candidates = [w for w in active if rem - w.low <= RESET_JUMP]
+        candidates = [t for t in active if rem - t.low <= RESET_JUMP]
         if candidates:
-            cur = min(candidates, key=lambda w: abs(w.last - rem))
-            cur.end = line.ts
+            cur = min(candidates, key=lambda t: abs(t.last - rem))
             cur.high = max(cur.high, rem)
             cur.low = min(cur.low, rem)
             cur.last = rem
-            cur.logged += 1
-            cur.commands[window_key(line, key)] += 1
         else:
-            cur = Window(
-                line.ts, line.ts, rem, rem, rem, 1, Counter([window_key(line, key)])
+            window = Window(
+                resource=line.resource,
+                fmt="old",
+                start=line.ts,
+                end=line.ts + length,
+                spent=0,
+                logged=0,
+                last_ts=line.ts,
             )
-            result[line.resource].append(cur)
+            cur = _Track(window, rem, rem, rem)
+            tracks.append(cur)
             active.append(cur)
-        open_windows[line.resource] = active
-    return result
+        cur.window.logged += 1
+        cur.window.last_ts = line.ts
+        cur.window.tokens.add(line.token)
+        cur.window.counter[window_key(line, key)] += 1
+        open_tracks[line.resource] = active
+    for track in tracks:
+        track.window.spent = max(track.high - track.low + 1, 0)
+    return [t.window for t in tracks]
+
+
+def flag_windows(
+    windows: list[Window],
+    old_lines: list[Line],
+    bounds: tuple[datetime, datetime],
+    min_explained: int,
+) -> None:
+    """Add the ``partial``, ``mixed``, ``>100%`` and ``<N%`` flags in place."""
+    old_by_resource: dict[str, list[datetime]] = defaultdict(list)
+    for ln in old_lines:
+        old_by_resource[ln.resource].append(ln.ts)
+    for w in windows:
+        partial = w.start < bounds[0] or w.end > bounds[1]
+        if partial:
+            w.flags.append("partial")
+        if w.fmt == "new" and any(
+            w.start <= ts <= w.end for ts in old_by_resource[w.resource]
+        ):
+            w.flags.append("mixed")
+        explained = w.explained
+        if explained is None:
+            continue
+        if explained > 1:
+            w.flags.append(">100%")
+        if (
+            w.fmt == "new"
+            and w.resource == "core"
+            and not partial
+            and explained < min_explained / 100
+        ):
+            w.flags.append(f"<{min_explained}%")
 
 
 def table(
@@ -299,116 +493,135 @@ def chain_leaf(chain: str, depth: int) -> str:
     return " > ".join(chain.split(" > ")[-depth:])
 
 
-def report(lines: list[Line], args: argparse.Namespace) -> None:
-    """Print all sections for the selected lines."""
-    total = len(lines)
-    hours = hours_between(lines)
-    top, width = args.top, args.width
-    first, last = lines[0].ts, lines[-1].ts
-    print(f"# GitHub traffic {first:%Y-%m-%d %H:%M} → {last:%Y-%m-%d %H:%M}")
-    print(
-        f"{total} lines over {hours:.1f} h = {total / hours:.0f}/h; "
-        f"files: {', '.join(sorted({ln.source for ln in lines}))}"
-    )
+def _share(value: float | None) -> str:
+    return "-" if value is None else f"{value:.0%}"
 
-    windows = budget_windows(lines, args.window_key)
-    print("\n## Budget per resource (from X-RateLimit-Remaining)")
-    print("consumed = spend seen in the headers; unlogged = consumed - logged")
-    print(
-        f"{'resource':<10} {'windows':>7} {'logged':>7} {'consumed':>9} "
-        f"{'unlogged':>9} {'per h':>7}"
+
+def report_windows(
+    all_lines: list[Line], bounds: tuple[datetime, datetime], args: argparse.Namespace
+) -> None:
+    """Print the budget sections, built from every selected line."""
+    windows = new_windows(all_lines, args.window_key) + heuristic_windows(
+        all_lines, args.window_key
     )
-    for resource, items in sorted(windows.items()):
+    old_lines = [ln for ln in all_lines if not ln.new_format]
+    flag_windows(windows, old_lines, bounds, args.min_explained)
+
+    print("\n## Budget per resource")
+    print("spent = budget the headers report; explained = logged / spent")
+    print(
+        f"{'resource':<10} {'fmt':<4} {'windows':>7} {'logged':>7} {'spent':>7} "
+        f"{'explained':>9}"
+    )
+    groups: dict[tuple[str, str], list[Window]] = defaultdict(list)
+    for w in windows:
+        groups[(w.resource, w.fmt)].append(w)
+    for (resource, fmt), items in sorted(groups.items()):
         logged = sum(w.logged for w in items)
-        consumed = sum(w.consumed for w in items)
+        spent = sum(w.spent for w in items)
+        explained = logged / spent if spent else None
         print(
-            f"{resource:<10} {len(items):>7} {logged:>7} {consumed:>9} "
-            f"{max(consumed - logged, 0):>9} {consumed / hours:>7.0f}"
+            f"{resource:<10} {fmt:<4} {len(items):>7} {logged:>7} {spent:>7} "
+            f"{_share(explained):>9}"
         )
-    core = windows.get("core", [])
-    if core:
-        print(f"\n## core windows (last {args.windows})")
-        print(
-            f"{'start':>11}-{'end':<5} {'high':>5} {'low':>5} {'consumed':>9} "
-            f"{'logged':>7}  top commands"
-        )
-        for w in core[-args.windows :]:
-            lead = ", ".join(f"{c} {n}" for c, n in w.commands.most_common(4))
+
+    print(f"\n## Budget windows (last {args.windows} per resource, local time)")
+    print(
+        f"{'resource':<8} {'fmt':<4} {'start':>14}-{'end':<8} {'spent':>6} "
+        f"{'logged':>6} {'expl':>5} {'cover':>5} {'tokens':<17} {'flags':<20} "
+        f"top {args.window_key}"
+    )
+    by_resource: dict[str, list[Window]] = defaultdict(list)
+    for w in sorted(windows, key=lambda w: w.start):
+        by_resource[w.resource].append(w)
+    for resource in sorted(by_resource):
+        for w in by_resource[resource][-args.windows :]:
+            lead = ", ".join(f"{c} {n}" for c, n in w.counter.most_common(4))
             print(
-                f"{w.start:%m-%d %H:%M}-{w.end:%H:%M} {w.high:>5} {w.low:>5} "
-                f"{w.consumed:>9} {w.logged:>7}  {lead}"
+                f"{resource:<8} {w.fmt:<4} {w.start.astimezone():%m-%d %H:%M:%S}-"
+                f"{w.end.astimezone():%H:%M:%S} {w.spent:>6} {w.logged:>6} "
+                f"{_share(w.explained):>5} {_share(w.coverage):>5} "
+                f"{','.join(sorted(w.tokens)):<17} {','.join(w.flags):<20} {lead}"
             )
 
-    table(
-        "By status",
-        Counter(status_class(ln.status) for ln in lines),
-        total,
-        hours,
-        top,
-        width,
+    print("\n## Lines without rate-limit headers (per hour)")
+    hours: Counter[str] = Counter(
+        f"{ln.ts:%Y-%m-%d %H}:00" for ln in all_lines if not has_rate_data(ln)
     )
-    table("By resource", Counter(ln.resource for ln in lines), total, hours, top, width)
-    table("By command", Counter(ln.command for ln in lines), total, hours, top, width)
-    table(
-        "By endpoint",
-        Counter(
-            f"{ln.method} {normalise_path(ln.path, args.keep_repo)}" for ln in lines
-        ),
-        total,
-        hours,
-        top,
-        width,
-    )
-    table(
-        "By repository",
-        Counter(repo_of(ln.path) for ln in lines),
-        total,
-        hours,
-        top,
-        width,
-    )
-    table(
-        "By entry point (outermost caller)",
-        Counter(chain_entry(ln.chain) for ln in lines),
-        total,
-        hours,
-        top,
-        width,
-    )
-    table(
-        f"By caller (innermost {args.depth} frames)",
-        Counter(chain_leaf(ln.chain, args.depth) for ln in lines),
-        total,
-        hours,
-        top,
-        width,
-    )
-    table(
-        "By command + endpoint",
-        Counter(
-            f"{ln.command} :: {ln.method} {normalise_path(ln.path)}" for ln in lines
-        ),
-        total,
-        hours,
-        top,
-        width,
+    if not hours:
+        print("(none)")
+    for hour in sorted(hours):
+        print(f"{hour} {hours[hour]:>7}")
+
+
+def report(
+    all_lines: list[Line],
+    ranked: list[Line],
+    bounds: tuple[datetime, datetime],
+    args: argparse.Namespace,
+) -> None:
+    """Print all sections: windows from ``all_lines``, rankings from ``ranked``."""
+    total = len(ranked)
+    hours = hours_between(ranked)
+    top, width = args.top, args.width
+    first, last = ranked[0].ts, ranked[-1].ts
+    print(f"# GitHub traffic {first:%Y-%m-%d %H:%M} → {last:%Y-%m-%d %H:%M}")
+    print(
+        f"{total} of {len(all_lines)} lines ranked over {hours:.1f} h = "
+        f"{total / hours:.0f}/h; files: "
+        f"{', '.join(sorted({ln.source for ln in all_lines}))}"
     )
 
-    print("\n## By process (pid)")
+    report_windows(all_lines, bounds, args)
+
+    rankings: list[tuple[str, Counter[str]]] = [
+        ("By status", Counter(status_class(ln.status) for ln in ranked)),
+        ("By resource", Counter(ln.resource for ln in ranked)),
+        ("By command", Counter(ln.command for ln in ranked)),
+        ("By host", Counter(ln.host for ln in ranked)),
+        ("By token", Counter(ln.token for ln in ranked)),
+        (
+            "By endpoint",
+            Counter(
+                f"{ln.method} {normalise_path(ln.path, args.keep_repo)}"
+                for ln in ranked
+            ),
+        ),
+        ("By repository", Counter(repo_of(ln.path) for ln in ranked)),
+        (
+            "By entry point (outermost caller)",
+            Counter(chain_entry(ln.chain) for ln in ranked),
+        ),
+        (
+            f"By caller (innermost {args.depth} frames)",
+            Counter(chain_leaf(ln.chain, args.depth) for ln in ranked),
+        ),
+        (
+            "By command + endpoint",
+            Counter(
+                f"{ln.command} :: {ln.method} {normalise_path(ln.path)}"
+                for ln in ranked
+            ),
+        ),
+    ]
+    for title, counter in rankings:
+        table(title, counter, total, hours, top, width)
+
+    print("\n## By process (host or file date, pid)")
     procs: dict[str, list[Line]] = defaultdict(list)
-    for ln in lines:
-        procs[f"{ln.source[16:26]} {ln.pid}"].append(ln)
-    print(f"{'count':>7}  {'first':>5}-{'last':<5}  pid              command")
+    for ln in ranked:
+        procs[process_key(ln)].append(ln)
+    print(f"{'count':>7}  {'first':>5}-{'last':<5}  {'process':<24} command")
     for proc, proc_lines in sorted(procs.items(), key=lambda kv: -len(kv[1]))[:top]:
         print(
             f"{len(proc_lines):>7}  {proc_lines[0].ts:%H:%M}-{proc_lines[-1].ts:%H:%M}  "
-            f"{proc:<16} {proc_lines[0].command}"
+            f"{proc:<24} {proc_lines[0].command}"
         )
 
     print(f"\n## Per {args.bucket} minutes")
     buckets: Counter[datetime] = Counter()
     commands: dict[datetime, Counter[str]] = defaultdict(Counter)
-    for ln in lines:
+    for ln in ranked:
         minute = ln.ts.minute - ln.ts.minute % args.bucket
         slot = ln.ts.replace(minute=minute, second=0, microsecond=0)
         buckets[slot] += 1
@@ -419,9 +632,8 @@ def report(lines: list[Line], args: argparse.Namespace) -> None:
         lead = ", ".join(f"{c} {n}" for c, n in commands[slot].most_common(2))
         print(f"{slot:%m-%d %H:%M} {buckets[slot]:>5} {bar:<40} {lead}")
 
-    durations = [ln.duration_ms for ln in lines if ln.duration_ms is not None]
+    durations = sorted(ln.duration_ms for ln in ranked if ln.duration_ms is not None)
     if durations:
-        durations.sort()
         print(
             f"\nDuration ms: median {durations[len(durations) // 2]}, "
             f"p95 {durations[int(len(durations) * 0.95)]}, max {durations[-1]}"
@@ -443,18 +655,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--last", type=parse_duration, help="time window, e.g. 90m, 2h, 1d"
     )
     when.add_argument("--all", action="store_true", help="every file")
-    parser.add_argument("--command", help="only lines whose command contains this")
-    parser.add_argument("--filter", help="only lines whose path or chain contains this")
+    parser.add_argument("--command", help="rank only lines whose command contains this")
+    parser.add_argument(
+        "--filter", help="rank only lines whose path or chain contains this"
+    )
     parser.add_argument("--top", type=int, default=15, help="rows per ranking")
     parser.add_argument("--depth", type=int, default=2, help="frames in 'By caller'")
     parser.add_argument("--bucket", type=int, default=60, choices=[5, 10, 15, 30, 60])
     parser.add_argument("--width", type=int, default=140, help="max key width")
-    parser.add_argument("--windows", type=int, default=12, help="core windows shown")
+    parser.add_argument(
+        "--windows", type=int, default=12, help="windows shown per resource"
+    )
     parser.add_argument(
         "--window-key",
         default="command",
         choices=["command", "endpoint", "caller", "pid", "repo"],
-        help="what the core-window table counts",
+        help="what the window table counts",
+    )
+    parser.add_argument(
+        "--min-explained",
+        type=int,
+        default=90,
+        help="flag new core windows explained below this percent (default 90)",
     )
     parser.add_argument(
         "--keep-repo", action="store_true", help="keep owner/repo in endpoints"
@@ -470,20 +692,22 @@ def main(argv: list[str] | None = None) -> int:
     if not files:
         print(f"No traffic-log files selected in {folder}", file=sys.stderr)
         return 1
-    lines = sorted(read_lines(files), key=lambda ln: ln.ts)
+    now = datetime.now().astimezone()
+    all_lines = sorted(read_lines(files), key=lambda ln: ln.ts)
     if args.last is not None:
-        cutoff = datetime.now().astimezone() - args.last
-        lines = [ln for ln in lines if ln.ts >= cutoff]
+        cutoff = now - args.last
+        all_lines = [ln for ln in all_lines if ln.ts >= cutoff]
+    ranked = all_lines
     if args.command:
-        lines = [ln for ln in lines if args.command in ln.command]
+        ranked = [ln for ln in ranked if args.command in ln.command]
     if args.filter:
-        lines = [
-            ln for ln in lines if args.filter in ln.path or args.filter in ln.chain
+        ranked = [
+            ln for ln in ranked if args.filter in ln.path or args.filter in ln.chain
         ]
-    if not lines:
+    if not ranked:
         print("No matching lines.", file=sys.stderr)
         return 1
-    report(lines, args)
+    report(all_lines, ranked, selection_bounds(files, args.last, now), args)
     return 0
 
 

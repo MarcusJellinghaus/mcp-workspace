@@ -23,6 +23,7 @@ from mcp_workspace.github_operations._client import (
     build_github_client,
 )
 from mcp_workspace.github_operations.rate_limit_status import get_rate_limit_status
+from mcp_workspace.traffic_log import make_token_id
 
 MODULE = "mcp_workspace.github_operations._client"
 RAW = "_Requester__requestRaw"
@@ -363,6 +364,52 @@ def test_build_github_client_passes_api_host() -> None:
     assert mock_github.call_args.kwargs["retry"].api_host == "api.github.com"
 
 
+def test_request_line_has_token_id(
+    monkeypatch: pytest.MonkeyPatch, log_dir: Path
+) -> None:
+    """A request line carries the client's token ID, never the token."""
+
+    def fake(*args: Any, **kwargs: Any) -> tuple[int, dict[str, Any], str]:
+        return 200, dict(RATE_HEADERS), "body"
+
+    monkeypatch.setattr(Requester, RAW, fake)
+
+    _request()
+
+    lines = _lines(log_dir)
+    assert lines[0].split(" | ")[3] == make_token_id("tok")
+
+
+def test_new_keeps_token_id() -> None:
+    """``new()`` carries ``token_id`` into the copy."""
+    retry = _LoggingGithubRetry(total=2, token_id="abcd1234")
+
+    assert retry.new(total=1).token_id == "abcd1234"
+
+
+def test_retry_line_has_token_id(log_dir: Path) -> None:
+    """A retry line carries the retry object's token ID."""
+    _LoggingGithubRetry(total=2, token_id="abcd1234").increment(
+        "GET", "/x", response=_stub(500)
+    )
+
+    lines = _lines(log_dir)
+    assert lines[0].split(" | ")[3] == "abcd1234"
+
+
+def test_build_github_client_passes_token_id() -> None:
+    """The factory passes the token ID to the retry object."""
+    with patch(f"{MODULE}.Github") as mock_github:
+        build_github_client("tok", "https://api.github.com")
+
+    assert mock_github.call_args.kwargs["retry"].token_id == make_token_id("tok")
+
+
+def test_retry_without_token_id_defaults_to_dash() -> None:
+    """Without a token ID the retry object writes ``-``."""
+    assert _LoggingGithubRetry(total=2).token_id == "-"
+
+
 # --- end-to-end through urllib3 ----------------------------------------------
 
 Script = list[tuple[int, dict[str, str], dict[str, Any]]]
@@ -469,6 +516,6 @@ def test_e2e_non_rate_limit_403(log_dir: Path, server: tuple[int, Script]) -> No
 
     lines = _lines(log_dir)
     assert len(lines) == 1
-    status = lines[0].split(" | ")[4]
+    status = lines[0].split(" | ")[6]
     assert status.startswith("ERR ")
     assert status.endswith(" 403")

@@ -111,7 +111,7 @@ GitHub settings are read from `~/.mcp_coder/config.toml` (the user app-data dire
 - `trusted_commenters`: list of GitHub logins trusted as authors (their comments are shown to the agent) and as issue body editors (see [Commenter trust](#commenter-trust)). List bots as `<slug>[bot]`, e.g. `github-advanced-security[bot]` for code scanning. There is no environment-variable override.
 - `enterprise_hosts`: list of GitHub Enterprise Server hosts, e.g. `["ghe.corp.com"]`. The token is sent only to `github.com`, `*.ghe.com` and these hosts; a repository whose remote points elsewhere gets an error instead. There is no environment-variable override.
 - `traffic_log`: `true` writes one line per GitHub HTTP request to a daily file (see [GitHub traffic log](#github-traffic-log)). Off by default. Read once per process; no environment-variable override; independent of `--log-level`.
-- `traffic_log_dir`: folder for the traffic log files. Default `logs/github_traffic/` in the same app-data directory (`~/.mcp_coder/logs/github_traffic/`).
+- `traffic_log_dir`: folder for the traffic log files; `~` is expanded. Default `logs/github_traffic/` in the same app-data directory (`~/.mcp_coder/logs/github_traffic/`).
 
 ```toml
 [github]
@@ -145,21 +145,23 @@ An author is trusted if their GitHub association is `OWNER`, `MEMBER` or `COLLAB
 
 ### GitHub traffic log
 
-With `traffic_log = true`, every GitHub HTTP attempt is appended as one line to `github_requests_YYYY-MM-DD.log` (local date) in `traffic_log_dir`. Several processes and machines may append to the same folder. Each line is written in one call under a file lock, so concurrent appends from multiple processes are safe and lose no lines.
+With `traffic_log = true`, every GitHub HTTP attempt is appended as one line to `github_requests_YYYY-MM-DD.log` (local date) in `traffic_log_dir`. Several processes and machines may append to the same folder. Each line is written in one call under a file lock, so concurrent appends don't mix or overwrite lines. A line is skipped when the lock can't be taken in time or the write fails (for example, the folder isn't writable by this account); the first skipped line logs a warning once per process. The request itself is never affected.
 
 ```
-timestamp | pid | command | METHOD path | status | resource remaining | duration | call chain
-2026-10-27T09:14:03.412+01:00 | 18244 | vscodeclaude launch | GET /repos/o/r/actions/runs/123/jobs?page=2 | 200 | core 4211 | 182ms | commands_vscodeclaude.execute_coordinator_vscodeclaude > checks.check_pr_health > ci_results_manager.CIResultsManager.get_latest_ci_status
+timestamp | host | pid | token | command | METHOD path | status | resource remaining | used | reset | duration | call chain
+2026-10-27T09:14:03.412+01:00 | DEV-PC | 18244 | 3f9a1c07 | vscodeclaude launch | GET /repos/o/r/actions/runs/123/jobs?page=2 | 200 | core 4211 | 789 | 1793092443 | 182ms | commands_vscodeclaude.execute_coordinator_vscodeclaude > checks.check_pr_health > ci_results_manager.CIResultsManager.get_latest_ci_status
 ```
 
 Fields:
 
 - `timestamp`: local ISO time with milliseconds and UTC offset.
-- `pid`: process id.
+- `host`, `pid`: machine name (`socket.gethostname()`) and process id.
+- `token`: the first 8 hex characters of the token's sha256; `-` without a token. It identifies a token, not an account; all tokens of one account share one budget.
 - `command`: set by the calling application; `mcp-workspace server` for this server; blank when unset.
 - `METHOD path`: HTTP method and path, with query string.
 - `status`: see below.
 - `resource remaining`: `X-RateLimit-Resource` and `X-RateLimit-Remaining`; `-` when missing.
+- `used`, `reset`: `X-RateLimit-Used` and `X-RateLimit-Reset` (epoch seconds, as sent); `-` when missing.
 - `duration`: e.g. `182ms`; `-` on retry lines.
 - `call chain`: `mcp_coder` / `mcp_workspace` frames as `module.function`, outermost first.
 
@@ -171,9 +173,7 @@ Status values:
 
 Redirects (301/302) and 202 responses: each hop gets its own line. The line of the request that led to a hop repeats the final hop's status and headers, and its duration is cumulative (for 202 it includes PyGithub's 2 s wait).
 
-Never written: the token, auth headers, request/response bodies, GraphQL query text, and query strings of requests to hosts other than the API host (e.g. the signed blob URL a 302 redirects to). API request lines keep their query.
-
-A failed write skips the line and never affects the request.
+Never written: the token, auth headers, request/response bodies, GraphQL query text, and query strings of requests to hosts other than the API host (e.g. the signed blob URL a 302 redirects to). API request lines keep their query. A token ID (8-hex sha256 prefix) is written, never the token itself. How to switch the log on for every account and machine, and how to read the budget report: [docs/github-traffic.md](docs/github-traffic.md).
 
 ## GitHub caches
 

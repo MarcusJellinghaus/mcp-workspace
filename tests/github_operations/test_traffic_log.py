@@ -1,7 +1,9 @@
 """Tests for the opt-in GitHub traffic log writer."""
 
+import hashlib
 import logging
 import re
+import socket
 import subprocess
 import sys
 import textwrap
@@ -59,22 +61,32 @@ class TestLogRequestLine:
             "GET",
             "https://api.github.com/repos/o/r?page=2",
             "200",
-            {"x-ratelimit-resource": "core", "x-ratelimit-remaining": "4211"},
+            {
+                "x-ratelimit-resource": "core",
+                "x-ratelimit-remaining": "4211",
+                "x-ratelimit-used": "789",
+                "x-ratelimit-reset": "1900000000",
+            },
             100.0,
+            token_id="abcd1234",
         )
 
         (line,) = _lines(tmp_path)
         fields = line.split(" | ")
-        assert len(fields) == 8
+        assert len(fields) == 12
         assert re.fullmatch(
             r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d", fields[0]
         )
-        assert fields[1].isdigit()
-        assert fields[2:7] == [
+        assert fields[1] == socket.gethostname()
+        assert fields[2].isdigit()
+        assert fields[3] == "abcd1234"
+        assert fields[4:11] == [
             "vscodeclaude launch",
             "GET /repos/o/r?page=2",
             "200",
             "core 4211",
+            "789",
+            "1900000000",
             "182ms",
         ]
 
@@ -83,7 +95,17 @@ class TestLogRequestLine:
     ) -> None:
         _enable(monkeypatch, tmp_path)
         traffic_log.log_request("GET", "/repos/o/r", "retry 502", None, None)
-        assert _lines(tmp_path)[0].split(" | ")[6] == "-"
+        assert _lines(tmp_path)[0].split(" | ")[10] == "-"
+
+    def test_used_reset_missing_print_dash(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _enable(monkeypatch, tmp_path)
+        traffic_log.log_request("GET", "/repos/o/r", "200", None, None)
+        fields = _lines(tmp_path)[0].split(" | ")
+        assert fields[3] == "-"
+        assert fields[8] == "-"
+        assert fields[9] == "-"
 
     def test_two_calls_append_to_same_daily_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -92,7 +114,7 @@ class TestLogRequestLine:
         traffic_log.log_request("GET", "/a", "200", None, None)
         traffic_log.log_request("POST", "/b", "201", None, None)
         lines = _lines(tmp_path)
-        assert [line.split(" | ")[3] for line in lines] == ["GET /a", "POST /b"]
+        assert [line.split(" | ")[5] for line in lines] == ["GET /a", "POST /b"]
 
     def test_unwritable_directory_does_not_raise(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -102,20 +124,51 @@ class TestLogRequestLine:
         _enable(monkeypatch, not_a_dir)
         traffic_log.log_request("GET", "/a", "200", None, None)
 
-    def test_write_failure_is_logged_at_debug(
+    def test_write_failure_warns_once(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
+        monkeypatch.setattr(traffic_log, "_warned_skip", False)
         not_a_dir = tmp_path / "file.txt"
         not_a_dir.write_text("x", encoding="utf-8")
         _enable(monkeypatch, not_a_dir)
 
         with caplog.at_level(logging.DEBUG, logger="mcp_workspace.traffic_log"):
             traffic_log.log_request("GET", "/a", "200", None, None)
+            traffic_log.log_request("GET", "/b", "200", None, None)
 
+        warnings = [
+            r
+            for r in caplog.records
+            if r.name == "mcp_workspace.traffic_log" and r.levelno == logging.WARNING
+        ]
+        assert len(warnings) == 1
         assert "Could not write traffic log line" in caplog.text
+
+    def test_lock_failure_skips_line_and_warns(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(traffic_log, "_warned_skip", False)
+        monkeypatch.setattr(
+            "mcp_workspace.traffic_log.try_lock_fd", lambda *_args: False
+        )
+        _enable(monkeypatch, tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger="mcp_workspace.traffic_log"):
+            traffic_log.log_request("GET", "/a", "200", None, None)
+
+        assert _lines(tmp_path) == []
+        warnings = [
+            r
+            for r in caplog.records
+            if r.name == "mcp_workspace.traffic_log" and r.levelno == logging.WARNING
+        ]
+        assert len(warnings) == 1
 
 
 _WRITER = """
@@ -130,8 +183,8 @@ for i in range(count):
 
 
 @pytest.mark.time_limit(60, reason="spawns 8 Python interpreters")
-def test_concurrent_processes_lose_no_lines(tmp_path: Path) -> None:
-    """N processes appending to one daily file lose no lines and mix none."""
+def test_concurrent_processes_do_not_mix_lines(tmp_path: Path) -> None:
+    """Lines from N processes in one daily file are neither mixed nor overwritten."""
     processes, count = 8, 200
     children = [
         subprocess.Popen(  # pylint: disable=consider-using-with
@@ -172,7 +225,19 @@ class TestHeaders:
     ) -> None:
         _enable(monkeypatch, tmp_path)
         traffic_log.log_request("GET", "/a", "200", headers, None)
-        assert _lines(tmp_path)[0].split(" | ")[5] == expected
+        assert _lines(tmp_path)[0].split(" | ")[7] == expected
+
+
+class TestMakeTokenId:
+    """``make_token_id`` returns an 8-hex sha256 prefix, never the token."""
+
+    def test_sha256_prefix(self) -> None:
+        expected = hashlib.sha256(b"abc").hexdigest()[:8]
+        assert traffic_log.make_token_id("abc") == expected
+
+    @pytest.mark.parametrize("token", [None, ""])
+    def test_no_token_gives_dash(self, token: str | None) -> None:
+        assert traffic_log.make_token_id(token) == "-"
 
 
 class TestErrorStatus:

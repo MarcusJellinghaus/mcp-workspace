@@ -84,8 +84,9 @@ def get_traffic_log_dir() -> Path | None:
 
     ``traffic_log`` must be the boolean ``true``; any other value turns the
     log off. A missing, empty or non-string ``traffic_log_dir`` falls back to
-    the default directory. Callers use ``config.get_traffic_log_dir()`` via
-    the module attribute, so tests can replace it.
+    the default directory; ``~`` in a configured directory is expanded.
+    Callers use ``config.get_traffic_log_dir()`` via the module attribute, so
+    tests can replace it.
 
     Returns:
         The directory when ``traffic_log = true``, else None (log off).
@@ -95,7 +96,7 @@ def get_traffic_log_dir() -> Path | None:
         return None
     value = section.get("traffic_log_dir")
     if isinstance(value, str) and value:
-        return Path(value)
+        return Path(value).expanduser()
     return get_user_app_data_dir("mcp_coder") / "logs" / "github_traffic"
 
 

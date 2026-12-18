@@ -404,6 +404,17 @@ class TestGetTrafficLogDir:
         )
         assert self._resolve(tmp_path) == Path("D:/logs/gh")
 
+    def test_tilde_dir_is_expanded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("USERPROFILE", str(home))
+        _write_config(
+            tmp_path, '[github]\ntraffic_log = true\ntraffic_log_dir = "~/gh"\n'
+        )
+        assert self._resolve(tmp_path) == home / "gh"
+
     @pytest.mark.parametrize("value", ["5", '""'], ids=["int", "empty"])
     def test_invalid_dir_returns_default(self, tmp_path: Path, value: str) -> None:
         _write_config(

@@ -17,7 +17,7 @@ import requests
 from mcp_coder_utils.log_utils import log_function_call
 
 from mcp_workspace.git_operations.branch_queries import validate_branch_name
-from mcp_workspace.traffic_log import error_status, log_request
+from mcp_workspace.traffic_log import error_status, log_request, make_token_id
 
 from .base_manager import (
     BaseGitHubManager,
@@ -367,6 +367,7 @@ class CIResultsManager(BaseGitHubManager):
                 "Accept": "application/vnd.github.v3+json",
             }
 
+            tid = make_token_id(self.github_token)
             start = time.monotonic()
             try:
                 response = requests.get(
@@ -379,13 +380,20 @@ class CIResultsManager(BaseGitHubManager):
                     ),
                 )
             except Exception as exc:
-                log_request("GET", url, error_status(exc), None, start)
+                log_request("GET", url, error_status(exc), None, start, token_id=tid)
                 raise
             # Rate-limit headers come from the API response, i.e. the first redirect hop
             first = response.history[0] if response.history else response
             # Plain requests bypass the PyGithub hooks, so record the budget here
             record_rate_limit(urlsplit(url).hostname, first.headers)
-            log_request("GET", url, str(response.status_code), first.headers, start)
+            log_request(
+                "GET",
+                url,
+                str(response.status_code),
+                first.headers,
+                start,
+                token_id=tid,
+            )
             response.raise_for_status()
 
             # Extract ZIP contents
