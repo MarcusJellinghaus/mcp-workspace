@@ -78,6 +78,12 @@ The `CodeQL` row:
   Without that access the row falls back to the workflow scan: `[OK]` if a
   matching step exists, otherwise `[WARN] not accessible (<reason>)`.
 
+Reading open alerts (`caching.repo_alerts.get_repo_alerts`) needs, for a
+fine-grained token, **Dependabot alerts: Read**, **Secret scanning alerts:
+Read** and **Code scanning alerts: Read**; for a classic token
+`security_events` (`repo` for private repositories). Without that access a
+kind reads as unavailable with GitHub's status and message.
+
 ## Exit codes
 
 | Code | Meaning |

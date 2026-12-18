@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — comment reviews, repo alerts, CI aggregate (#502)
+
+- CI aggregate (`ci_status`, `branch_ci_status`, `get_latest_ci_status`): finished runs no longer read as in progress. `startup_failure`, `action_required`, `stale` and any other non-success conclusion count as failure; `neutral` and `skipped` count as success; `waiting` and `requested` stay in progress.
+- `PRFeedback.commented_reviews` (`CommentedReviewData`): non-empty bodies of "Comment" reviews (newest 100). `check_branch_status` shows them as `[review comment]` lines; they don't block the merge. A cached feedback entry without the key is fetched again once.
+- New `caching.repo_alerts.get_repo_alerts(manager, force=False) -> RepoAlerts`: open Dependabot, secret-scanning and code-scanning (default branch) alerts of a repository — count, `truncated`, first 5 items, `unavailable` on 403/404 — cached on disk for 7.5–10 min. Import it from `mcp_workspace.github_operations.caching.repo_alerts`; required token permissions in [verify.md](verify.md#github-security).
+
 ## Next minor release — verify: [WARN] for failed warning-severity rows (#498)
 
 - GIT, GITHUB and GITHUB SECURITY show `[WARN]`, not `[ERR]`, for a failed warning-severity check (e.g. signing consistency, branch protection, permissions, network / proxy, CodeQL). `[ERR]` now always means a failed error-severity check, which fails the run.
