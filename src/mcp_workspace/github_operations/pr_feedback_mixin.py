@@ -29,6 +29,7 @@ def _empty_pr_feedback() -> PRFeedback:
         "unresolved_threads": [],
         "resolved_thread_count": 0,
         "changes_requested": [],
+        "commented_reviews": [],
         "conversation_comments": [],
         "alerts": [],
         "unavailable": {},
@@ -117,7 +118,8 @@ class PRFeedbackMixin:
 
         Returns:
             PRFeedback dict containing unresolved threads, resolved thread count,
-            standing CHANGES_REQUESTED reviews, conversation comments, code-scanning alerts,
+            standing CHANGES_REQUESTED reviews, COMMENTED reviews with a body
+            (``commented_reviews``), conversation comments, code-scanning alerts,
             a dict mapping failed section names to the raised or returned
             exception (``unavailable``), and a dict of sections that could not
             be checked (``skipped``) — a 403/404 on alerts that is not a rate
@@ -151,9 +153,14 @@ class PRFeedbackMixin:
         # left out, so a failed read never reads as "not approved".
         approvals: list[ApprovalData] | None = None
         try:
-            threads, resolved_count, changes_requested, approvals, review_error = (
-                _pr_feedback_sources.fetch_review_data(self, pr_number)
-            )
+            (
+                threads,
+                resolved_count,
+                changes_requested,
+                commented_reviews,
+                approvals,
+                review_error,
+            ) = _pr_feedback_sources.fetch_review_data(self, pr_number)
             if review_error is not None:
                 # Returned, not raised — the except below never sees it, so the
                 # WARNING has to be logged explicitly here.
@@ -164,6 +171,7 @@ class PRFeedbackMixin:
         except Exception as e:  # pylint: disable=broad-exception-caught  # one section failure must not abort
             logger.warning(f"Failed to fetch review data for PR #{pr_number}: {e}")
             threads, resolved_count, changes_requested = ([], 0, [])
+            commented_reviews = []
             unavailable["threads"] = e
 
         try:
@@ -199,6 +207,7 @@ class PRFeedbackMixin:
             "unresolved_threads": threads,
             "resolved_thread_count": resolved_count,
             "changes_requested": changes_requested,
+            "commented_reviews": commented_reviews,
             "conversation_comments": comments,
             "alerts": alerts,
             "unavailable": unavailable,

@@ -578,7 +578,8 @@ class PullRequestCache:
     def _feedback(self, pr: OpenPullRequest, issue: IssueData | None) -> PRFeedback:
         fp = [_fp_root(pr, issue), pr["updated_at"]]
         hit, value = self._cached(pr, "feedback", fp)
-        if hit:
+        # Entries written before commented_reviews existed are fetched again.
+        if hit and "commented_reviews" in value:
             cached: PRFeedback = value
             return cached
         # Undecorated body: the decorator's empty default on an unexpected

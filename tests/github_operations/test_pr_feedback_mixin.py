@@ -791,7 +791,7 @@ class TestGetPRFeedback:
     def test_graphql_query_requests_author_fields(
         self, mock_manager: PullRequestManager
     ) -> None:
-        """Comments and reviews both select authorAssociation and author __typename."""
+        """Comments, opinionated and commented reviews select authorAssociation and __typename."""
         self._setup_mocks(mock_manager, comments=[], alerts_response=[])
 
         mock_manager.get_pr_feedback(42)
@@ -803,8 +803,8 @@ class TestGetPRFeedback:
             if c.args[0] == "POST"
         )
         query = post_call.kwargs["input"]["query"]
-        assert query.count("authorAssociation") == 2
-        assert query.count("__typename") == 2
+        assert query.count("authorAssociation") == 3
+        assert query.count("__typename") == 3
 
     @pytest.mark.parametrize(
         ("trusted", "shown"),

@@ -89,6 +89,7 @@ def _feedback(unavailable: dict[str, Exception] | None = None) -> PRFeedback:
         "unresolved_threads": [],
         "resolved_thread_count": 1,
         "changes_requested": [],
+        "commented_reviews": [],
         "conversation_comments": [
             {
                 "author": "bob",

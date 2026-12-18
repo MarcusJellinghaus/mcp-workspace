@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -197,6 +198,19 @@ class TestFeedback:
         hit = _one_run(env, "feedback", _open_pr(), _issue())
         assert env.manager._collect_pr_feedback.call_count == 1
         assert hit.get("approvals") is None
+
+    def test_entry_without_commented_reviews_is_a_miss(self) -> None:
+        """A stored slot without `commented_reviews` is fetched again."""
+        env = _Env()
+        _one_run(env, "feedback", _open_pr(), _issue())
+        data = _read()
+        del data["results"]["5"]["feedback"]["value"]["commented_reviews"]
+        _path().write_text(json.dumps(data), encoding="utf-8")
+
+        value = _one_run(env, "feedback", _open_pr(), _issue())
+
+        assert env.manager._collect_pr_feedback.call_count == 2
+        assert value["commented_reviews"] == []
 
     def test_pr_updated_at_change_refetches(self) -> None:
         env = _Env()

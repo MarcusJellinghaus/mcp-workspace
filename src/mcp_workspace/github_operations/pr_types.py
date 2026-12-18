@@ -80,6 +80,10 @@ class ChangesRequestedData(TypedDict):
     author_association: str | None
 
 
+# A COMMENTED review with a non-empty body; same fields as a change request.
+CommentedReviewData = ChangesRequestedData
+
+
 class ApprovalData(TypedDict):
     """TypedDict for one standing APPROVED review."""
 
@@ -96,11 +100,16 @@ class PRFeedback(TypedDict):
     review data could not be read, and in PR cache entries written before the
     field existed. Read it with ``.get("approvals")``: ``None`` means unknown,
     not "not approved".
+
+    ``commented_reviews`` holds every COMMENTED review with a non-empty body
+    from the newest 100 reviews (first page only), not only the latest per
+    reviewer.
     """
 
     unresolved_threads: list[ReviewThreadData]
     resolved_thread_count: int
     changes_requested: list[ChangesRequestedData]
+    commented_reviews: list[CommentedReviewData]
     conversation_comments: list[ConversationCommentData]
     alerts: list[AlertData]
     unavailable: dict[str, Exception]

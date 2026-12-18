@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from mcp_workspace.github_operations import CIResultsManager
 from mcp_workspace.github_operations.ci_results_manager import (
     aggregate_conclusion,
@@ -137,6 +139,65 @@ class TestAggregateConclusion:
         ]
         result = aggregate_conclusion(runs)
         assert result == ("failure", "completed")
+
+    @pytest.mark.parametrize(
+        ("pairs", "expected"),
+        [
+            (
+                [("success", "completed"), ("skipped", "completed")],
+                ("success", "completed"),
+            ),
+            (
+                [("success", "completed"), ("neutral", "completed")],
+                ("success", "completed"),
+            ),
+            ([("skipped", "completed")], ("success", "completed")),
+            ([("neutral", "completed")], ("success", "completed")),
+            (
+                [("success", "completed"), ("startup_failure", "completed")],
+                ("failure", "completed"),
+            ),
+            (
+                [("success", "completed"), ("action_required", "completed")],
+                ("failure", "completed"),
+            ),
+            (
+                [("success", "completed"), (None, "action_required")],
+                ("failure", "completed"),
+            ),
+            (
+                [("success", "completed"), ("stale", "completed")],
+                ("failure", "completed"),
+            ),
+            (
+                [("success", "completed"), (None, "completed")],
+                (None, "in_progress"),
+            ),
+            (
+                [("success", "completed"), (None, "in_progress")],
+                (None, "in_progress"),
+            ),
+            (
+                [("success", "completed"), (None, "waiting")],
+                (None, "in_progress"),
+            ),
+            (
+                [("success", "completed"), (None, "requested")],
+                (None, "in_progress"),
+            ),
+            (
+                [("failure", "completed"), (None, "in_progress")],
+                ("failure", "completed"),
+            ),
+        ],
+    )
+    def test_conclusion_and_status_combinations(
+        self,
+        pairs: list[tuple[str | None, str]],
+        expected: tuple[str | None, str],
+    ) -> None:
+        runs = [SimpleNamespace(conclusion=c, status=s) for c, s in pairs]
+        assert aggregate_conclusion(runs) == expected
 
 
 class TestGetLatestCIStatusMultiWorkflow:
