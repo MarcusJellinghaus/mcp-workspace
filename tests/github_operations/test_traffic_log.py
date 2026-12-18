@@ -102,20 +102,51 @@ class TestLogRequestLine:
         _enable(monkeypatch, not_a_dir)
         traffic_log.log_request("GET", "/a", "200", None, None)
 
-    def test_write_failure_is_logged_at_debug(
+    def test_write_failure_warns_once(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
+        monkeypatch.setattr(traffic_log, "_warned_skip", False)
         not_a_dir = tmp_path / "file.txt"
         not_a_dir.write_text("x", encoding="utf-8")
         _enable(monkeypatch, not_a_dir)
 
         with caplog.at_level(logging.DEBUG, logger="mcp_workspace.traffic_log"):
             traffic_log.log_request("GET", "/a", "200", None, None)
+            traffic_log.log_request("GET", "/b", "200", None, None)
 
+        warnings = [
+            r
+            for r in caplog.records
+            if r.name == "mcp_workspace.traffic_log" and r.levelno == logging.WARNING
+        ]
+        assert len(warnings) == 1
         assert "Could not write traffic log line" in caplog.text
+
+    def test_lock_failure_skips_line_and_warns(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(traffic_log, "_warned_skip", False)
+        monkeypatch.setattr(
+            "mcp_workspace.traffic_log.try_lock_fd", lambda *_args: False
+        )
+        _enable(monkeypatch, tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger="mcp_workspace.traffic_log"):
+            traffic_log.log_request("GET", "/a", "200", None, None)
+
+        assert _lines(tmp_path) == []
+        warnings = [
+            r
+            for r in caplog.records
+            if r.name == "mcp_workspace.traffic_log" and r.levelno == logging.WARNING
+        ]
+        assert len(warnings) == 1
 
 
 _WRITER = """
@@ -130,8 +161,8 @@ for i in range(count):
 
 
 @pytest.mark.time_limit(60, reason="spawns 8 Python interpreters")
-def test_concurrent_processes_lose_no_lines(tmp_path: Path) -> None:
-    """N processes appending to one daily file lose no lines and mix none."""
+def test_concurrent_processes_do_not_mix_lines(tmp_path: Path) -> None:
+    """Lines from N processes in one daily file are neither mixed nor overwritten."""
     processes, count = 8, 200
     children = [
         subprocess.Popen(  # pylint: disable=consider-using-with

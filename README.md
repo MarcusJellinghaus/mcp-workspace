@@ -111,7 +111,7 @@ GitHub settings are read from `~/.mcp_coder/config.toml` (the user app-data dire
 - `trusted_commenters`: list of GitHub logins trusted as authors (their comments are shown to the agent) and as issue body editors (see [Commenter trust](#commenter-trust)). List bots as `<slug>[bot]`, e.g. `github-advanced-security[bot]` for code scanning. There is no environment-variable override.
 - `enterprise_hosts`: list of GitHub Enterprise Server hosts, e.g. `["ghe.corp.com"]`. The token is sent only to `github.com`, `*.ghe.com` and these hosts; a repository whose remote points elsewhere gets an error instead. There is no environment-variable override.
 - `traffic_log`: `true` writes one line per GitHub HTTP request to a daily file (see [GitHub traffic log](#github-traffic-log)). Off by default. Read once per process; no environment-variable override; independent of `--log-level`.
-- `traffic_log_dir`: folder for the traffic log files. Default `logs/github_traffic/` in the same app-data directory (`~/.mcp_coder/logs/github_traffic/`).
+- `traffic_log_dir`: folder for the traffic log files; `~` is expanded. Default `logs/github_traffic/` in the same app-data directory (`~/.mcp_coder/logs/github_traffic/`).
 
 ```toml
 [github]
@@ -145,7 +145,7 @@ An author is trusted if their GitHub association is `OWNER`, `MEMBER` or `COLLAB
 
 ### GitHub traffic log
 
-With `traffic_log = true`, every GitHub HTTP attempt is appended as one line to `github_requests_YYYY-MM-DD.log` (local date) in `traffic_log_dir`. Several processes and machines may append to the same folder. Each line is written in one call under a file lock, so concurrent appends from multiple processes are safe and lose no lines.
+With `traffic_log = true`, every GitHub HTTP attempt is appended as one line to `github_requests_YYYY-MM-DD.log` (local date) in `traffic_log_dir`. Several processes and machines may append to the same folder. Each line is written in one call under a file lock, so concurrent appends don't mix or overwrite lines. A line is skipped when the lock can't be taken in time or the write fails (for example, the folder isn't writable by this account); the first skipped line logs a warning once per process. The request itself is never affected.
 
 ```
 timestamp | pid | command | METHOD path | status | resource remaining | duration | call chain
@@ -172,8 +172,6 @@ Status values:
 Redirects (301/302) and 202 responses: each hop gets its own line. The line of the request that led to a hop repeats the final hop's status and headers, and its duration is cumulative (for 202 it includes PyGithub's 2 s wait).
 
 Never written: the token, auth headers, request/response bodies, GraphQL query text, and query strings of requests to hosts other than the API host (e.g. the signed blob URL a 302 redirects to). API request lines keep their query.
-
-A failed write skips the line and never affects the request.
 
 ## GitHub caches
 

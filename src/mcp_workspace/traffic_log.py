@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 _command = ""
 _thread_lock = threading.Lock()
+_warned_skip = False
 
 _LOCK_TRIES = 50
 _LOCK_WAIT_SECONDS = 0.002
@@ -60,7 +61,9 @@ def log_request(
     """Append one traffic line when the log is on. Never raises.
 
     ``started`` is the caller's ``time.monotonic()`` before the request; the duration
-    is computed here. ``None`` (retry lines) prints ``-``.
+    is computed here. ``None`` (retry lines) prints ``-``. A line that can't be
+    written is skipped; the first skip in a process logs a WARNING naming the
+    folder and the exception type, never the line or headers.
 
     Args:
         method: HTTP method.
@@ -69,6 +72,7 @@ def log_request(
         headers: Response headers, or None when there is no response.
         started: ``time.monotonic()`` taken before the request, or None.
     """
+    global _warned_skip  # noqa: PLW0603  # module-level state, reset by tests
     directory = config.get_traffic_log_dir()
     if directory is None:
         return
@@ -98,7 +102,15 @@ def log_request(
             ]
         )
         _append(directory, now.strftime("%Y-%m-%d"), line)
-    except Exception:  # pylint: disable=broad-exception-caught
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        if not _warned_skip:
+            _warned_skip = True
+            logger.warning(
+                "GitHub traffic log line skipped (%s: %s); "
+                "further skipped lines are not reported",
+                directory,
+                type(exc).__name__,
+            )
         logger.debug("Could not write traffic log line", exc_info=True)
 
 
@@ -150,7 +162,11 @@ def _append(directory: Path, day: str, line: str) -> None:
     the file lock keeps concurrent writers from overwriting each other's lines.
     The cross-process exclusion uses the shared high-offset-byte primitive
     (``try_lock_fd`` / ``unlock_fd``); ``O_APPEND`` still writes at the end.
-    Skips the line when the file lock cannot be taken.
+    Raises when the file lock cannot be taken or the write fails, so
+    ``log_request`` skips the line and warns.
+
+    Raises:
+        TimeoutError: The file lock was not acquired in time.
     """
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"github_requests_{day}.log"
@@ -160,7 +176,7 @@ def _append(directory: Path, day: str, line: str) -> None:
         fd = os.open(path, flags)
         try:
             if not try_lock_fd(fd, _LOCK_TRIES, _LOCK_WAIT_SECONDS):
-                return
+                raise TimeoutError("traffic log file lock not acquired")
             try:
                 os.write(fd, data)
             finally:
