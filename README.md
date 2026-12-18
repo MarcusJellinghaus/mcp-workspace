@@ -148,18 +148,22 @@ An author is trusted if their GitHub association is `OWNER`, `MEMBER` or `COLLAB
 With `traffic_log = true`, every GitHub HTTP attempt is appended as one line to `github_requests_YYYY-MM-DD.log` (local date) in `traffic_log_dir`. Several processes and machines may append to the same folder. Each line is written in one call under a file lock, so concurrent appends don't mix or overwrite lines. A line is skipped when the lock can't be taken in time or the write fails (for example, the folder isn't writable by this account); the first skipped line logs a warning once per process. The request itself is never affected.
 
 ```
-timestamp | pid | command | METHOD path | status | resource remaining | duration | call chain
-2026-10-27T09:14:03.412+01:00 | 18244 | vscodeclaude launch | GET /repos/o/r/actions/runs/123/jobs?page=2 | 200 | core 4211 | 182ms | commands_vscodeclaude.execute_coordinator_vscodeclaude > checks.check_pr_health > ci_results_manager.CIResultsManager.get_latest_ci_status
+timestamp | host | pid | token | command | METHOD path | status | resource remaining | used | reset | duration | call chain
+2026-10-27T09:14:03.412+01:00 | DEV-PC | 18244 | 3f9a1c07 | vscodeclaude launch | GET /repos/o/r/actions/runs/123/jobs?page=2 | 200 | core 4211 | 789 | 1793092443 | 182ms | commands_vscodeclaude.execute_coordinator_vscodeclaude > checks.check_pr_health > ci_results_manager.CIResultsManager.get_latest_ci_status
 ```
 
 Fields:
 
 - `timestamp`: local ISO time with milliseconds and UTC offset.
+- `host`: machine name (`socket.gethostname()`).
 - `pid`: process id.
+- `token`: the first 8 hex characters of the token's sha256; `-` without a token. It identifies a token, not an account; all tokens of one account share one budget.
 - `command`: set by the calling application; `mcp-workspace server` for this server; blank when unset.
 - `METHOD path`: HTTP method and path, with query string.
 - `status`: see below.
 - `resource remaining`: `X-RateLimit-Resource` and `X-RateLimit-Remaining`; `-` when missing.
+- `used`: `X-RateLimit-Used`; `-` when missing.
+- `reset`: `X-RateLimit-Reset` (epoch seconds, as sent); `-` when missing.
 - `duration`: e.g. `182ms`; `-` on retry lines.
 - `call chain`: `mcp_coder` / `mcp_workspace` frames as `module.function`, outermost first.
 
@@ -171,7 +175,7 @@ Status values:
 
 Redirects (301/302) and 202 responses: each hop gets its own line. The line of the request that led to a hop repeats the final hop's status and headers, and its duration is cumulative (for 202 it includes PyGithub's 2 s wait).
 
-Never written: the token, auth headers, request/response bodies, GraphQL query text, and query strings of requests to hosts other than the API host (e.g. the signed blob URL a 302 redirects to). API request lines keep their query.
+Never written: the token, auth headers, request/response bodies, GraphQL query text, and query strings of requests to hosts other than the API host (e.g. the signed blob URL a 302 redirects to). API request lines keep their query. A token ID (8-hex sha256 prefix) is written, never the token itself.
 
 ## GitHub caches
 

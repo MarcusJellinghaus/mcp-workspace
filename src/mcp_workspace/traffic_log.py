@@ -10,8 +10,10 @@ install locked byte 0, so an old and a new install writing the same log don't
 exclude each other; accepted because the log is opt-in.
 """
 
+import hashlib
 import logging
 import os
+import socket
 import sys
 import threading
 import time
@@ -30,6 +32,8 @@ logger = logging.getLogger(__name__)
 _command = ""
 _thread_lock = threading.Lock()
 _warned_skip = False
+
+_HOST = socket.gethostname() or "-"
 
 _LOCK_TRIES = 50
 _LOCK_WAIT_SECONDS = 0.002
@@ -51,12 +55,31 @@ def set_traffic_log_context(command: str) -> None:
     _command = command
 
 
-def log_request(
+def make_token_id(token: str | None) -> str:
+    """Return the token ID written on traffic lines: an 8-hex sha256 prefix.
+
+    The same sha256 as ``base_manager._token_key``. It identifies a token, not
+    an account, and never reveals the token itself.
+
+    Args:
+        token: The GitHub token, or None.
+
+    Returns:
+        The first 8 hex characters of ``sha256(token)``, or ``-`` without a token.
+    """
+    if not token:
+        return "-"
+    return hashlib.sha256(token.encode()).hexdigest()[:8]
+
+
+def log_request(  # pylint: disable=too-many-arguments
     method: str,
     url: str,
     status: str,
     headers: Mapping[str, Any] | None,
     started: float | None,
+    *,
+    token_id: str = "-",  # noqa: S107  # sha256 prefix, not a secret
 ) -> None:
     """Append one traffic line when the log is on. Never raises.
 
@@ -71,6 +94,7 @@ def log_request(
         status: Status text, e.g. ``"200"``, ``"retry 502"`` or ``"ERR ..."``.
         headers: Response headers, or None when there is no response.
         started: ``time.monotonic()`` taken before the request, or None.
+        token_id: Token ID from ``make_token_id``, or ``-``.
     """
     global _warned_skip  # noqa: PLW0603  # module-level state, reset by tests
     directory = config.get_traffic_log_dir()
@@ -92,11 +116,15 @@ def log_request(
         line = " | ".join(
             [
                 now.isoformat(timespec="milliseconds"),
+                _HOST,
                 str(os.getpid()),
+                token_id,
                 _command,
                 f"{method} {path}",
                 status,
                 rate,
+                _header(headers, "x-ratelimit-used"),
+                _header(headers, "x-ratelimit-reset"),
                 duration,
                 _call_chain(),
             ]

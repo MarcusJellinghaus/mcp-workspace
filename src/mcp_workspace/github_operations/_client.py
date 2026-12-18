@@ -19,7 +19,7 @@ from github import Auth, Github, GithubRetry
 
 from mcp_workspace import config
 from mcp_workspace.github_operations.rate_limit_status import record_rate_limit
-from mcp_workspace.traffic_log import error_status, log_request
+from mcp_workspace.traffic_log import error_status, log_request, make_token_id
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -50,18 +50,26 @@ class _LoggingGithubRetry(GithubRetry):
     log is on, each retried attempt writes one ``retry ...`` line.
     """
 
-    def __init__(self, *, api_host: str | None = None, **kwargs: Any) -> None:
-        """Remember the API host so retry lines can redact foreign-host queries."""
+    def __init__(
+        self,
+        *,
+        api_host: str | None = None,
+        token_id: str = "-",  # noqa: S107  # sha256 prefix, not a secret
+        **kwargs: Any,
+    ) -> None:
+        """Remember the API host (to redact foreign-host queries) and the token ID."""
         self.api_host = api_host
+        self.token_id = token_id
         super().__init__(**kwargs)
 
     def new(self, **kw: Any) -> Self:
-        """Carry ``api_host`` into the copy urllib3 makes on every ``increment``.
+        """Carry ``api_host`` and ``token_id`` into the copy urllib3 makes on every ``increment``.
 
         Returns:
-            The new retry object, with ``api_host`` preserved.
+            The new retry object, with ``api_host`` and ``token_id`` preserved.
         """
         kw["api_host"] = self.api_host
+        kw["token_id"] = self.token_id
         return super().new(**kw)
 
     def increment(  # type: ignore[override]  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -110,7 +118,9 @@ class _LoggingGithubRetry(GithubRetry):
             and _pool.host != self.api_host
         ):
             logged_url = logged_url.split("?", 1)[0]
-        log_request(method or "-", logged_url, status, headers, None)
+        log_request(
+            method or "-", logged_url, status, headers, None, token_id=self.token_id
+        )
         return new_retry
 
     def sleep(self, response: BaseHTTPResponse | None = None) -> None:
@@ -205,21 +215,28 @@ def build_github_client(token: str, base_url: str) -> Github:
     """
     check_token_destination(base_url)
     api_host = urlsplit(base_url).hostname
+    auth = Auth.Token(token)
+    tid = make_token_id(token)
     client = Github(
-        auth=Auth.Token(token),
+        auth=auth,
         base_url=base_url,
         timeout=GITHUB_REQUEST_TIMEOUT,
         retry=_LoggingGithubRetry(
             total=GITHUB_RETRY_TOTAL,
             max_rate_limit_wait=GITHUB_MAX_RATE_LIMIT_WAIT,
             api_host=api_host,
+            token_id=tid,
         ),
     )
-    _install_traffic_log(client, api_host)
+    _install_traffic_log(client, api_host, tid)
     return client
 
 
-def _install_traffic_log(client: Github, api_host: str | None) -> None:
+def _install_traffic_log(
+    client: Github,
+    api_host: str | None,
+    token_id: str = "-",  # noqa: S107  # sha256 prefix, not a secret
+) -> None:
     """Wrap this client's ``Requester.__requestRaw`` to record and log each HTTP hop.
 
     Always installed. Each response from ``api_host`` (``cnx is None``),
@@ -269,6 +286,7 @@ def _install_traffic_log(client: Github, api_host: str | None) -> None:
                     error_status(exc),
                     getattr(exc, "headers", None),
                     start,
+                    token_id=token_id,
                 )
                 with contextlib.suppress(Exception):
                     # Any: the marker is ad hoc, on an arbitrary exception type.
@@ -280,7 +298,7 @@ def _install_traffic_log(client: Github, api_host: str | None) -> None:
                 _foreign_hop.reset(hop_token)
         if cnx is None and not foreign:
             record_rate_limit(api_host, headers)
-        log_request(verb, logged_url, str(status), headers, start)
+        log_request(verb, logged_url, str(status), headers, start, token_id=token_id)
         return status, headers, output
 
     requester._Requester__requestRaw = wrapper
