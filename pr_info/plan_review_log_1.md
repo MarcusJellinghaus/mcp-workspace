@@ -25,3 +25,23 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-18
+
+**Findings**:
+
+Review only; no plan files changed.
+
+pr_info/steps/step_3.md:78 — medium — `flag_windows` checks `explained > 1` and `explained < min/100`, but step_3.md:36 makes `explained` `None` when `spent == 0`. A new-format window with `max(used) == 0` is possible, for example one holding only non-counting responses such as 304s. Comparing `None` raises `TypeError` and crashes the whole report. The plan should say to skip both flags when `explained is None`, and add a parametrized case to the `flag_windows` tests.
+pr_info/steps/step_3.md:45 — low — `heuristic_windows` sets `end = start + window_length(resource)`, but the plan doesn't say whether the open-window cutoff stays at the existing `WINDOW_LENGTH` (1 h 1 min) or uses `window_length`. `WINDOW_LENGTH` is also missing from the split list at step_3.md:11. The plan should name which constant the heuristic uses, so `WINDOW_LENGTH` isn't left as an unused or duplicate constant.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_3.md (flag_windows, around line 78), say that flag_windows skips both the `explained > 1` and the `explained < min/100` checks when `explained is None` (spent == 0, per line 36). Add a parametrized flag_windows test case for a new-format window with max(used) == 0, for example only 304 responses, and assert it is not flagged and raises nothing.
+
+**Changes**:
+
+applied
+applied
