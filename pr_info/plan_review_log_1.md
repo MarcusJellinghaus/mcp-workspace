@@ -45,3 +45,17 @@ tasks
 
 applied
 applied
+
+## Round 3 — 2026-12-18
+
+**Findings**:
+
+`pr_info/steps/step_3.md:47` — medium — `selection_bounds` uses only the first and last file dates. With `--date` values that skip days (or `--days N` across days with no file), a window that runs past midnight into an unselected day is not marked `partial`. Its lines from that day are missing, so the explained share drops and the window can wrongly get `<90%`. Fix: build the bounds per selected day, or mark windows partial when they run into a day whose file was not selected.
+
+**Decisions**:
+
+dismiss
+
+**Changes**:
+
+dismiss
