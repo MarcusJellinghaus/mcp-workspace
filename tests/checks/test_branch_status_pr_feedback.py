@@ -24,6 +24,7 @@ def _empty_feedback() -> PRFeedback:
         "unresolved_threads": [],
         "resolved_thread_count": 0,
         "changes_requested": [],
+        "commented_reviews": [],
         "conversation_comments": [],
         "alerts": [],
         "unavailable": {},

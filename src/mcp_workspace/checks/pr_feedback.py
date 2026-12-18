@@ -73,6 +73,7 @@ def format_pr_feedback(feedback: PRFeedback, trusted: frozenset[str]) -> str:
     all_unresolved = feedback["unresolved_threads"]
     all_comments = feedback["conversation_comments"]
     all_changes_requested = feedback["changes_requested"]
+    all_commented = feedback["commented_reviews"]
     alerts = feedback["alerts"]
     unavailable = feedback["unavailable"]
     skipped = feedback["skipped"]
@@ -80,7 +81,7 @@ def format_pr_feedback(feedback: PRFeedback, trusted: frozenset[str]) -> str:
 
     blocking = bool(all_unresolved or all_changes_requested or alerts)
     # `skipped` never makes a report non-clean; only alerts can be skipped.
-    if not blocking and not all_comments and not unavailable:
+    if not blocking and not all_comments and not all_commented and not unavailable:
         note = (
             f"alerts not checked: {getattr(skipped['alerts'], 'status', None)}"
             if "alerts" in skipped
@@ -95,11 +96,13 @@ def format_pr_feedback(feedback: PRFeedback, trusted: frozenset[str]) -> str:
 
     unresolved = [t for t in all_unresolved if ok(t)]
     changes_requested = [r for r in all_changes_requested if ok(r)]
+    commented = [r for r in all_commented if ok(r)]
     comments = [c for c in all_comments if ok(c)]
     withheld_line = format_withheld_line(
         [
             ("thread", len(all_unresolved) - len(unresolved)),
             ("review", len(all_changes_requested) - len(changes_requested)),
+            ("review comment", len(all_commented) - len(commented)),
             ("comment", len(all_comments) - len(comments)),
         ]
     )
@@ -148,8 +151,18 @@ def format_pr_feedback(feedback: PRFeedback, trusted: frozenset[str]) -> str:
             f"{alert['rule_id']}: {alert['message']} @ {location}"
         )
 
-    # Conversation comments render last: they never drain, so ahead of the
-    # verdict-bearing sections they would starve alerts under the shared cap.
+    # Commented reviews and conversation comments render last: they never
+    # drain, so ahead of the verdict-bearing sections they would starve alerts
+    # under the shared cap.
+    for review in commented:
+        author = review.get("author", "")
+        submitted_at = review.get("submitted_at")
+        suffix = f" ({submitted_at})" if submitted_at else ""
+        raw = review.get("body", "")
+        body = _truncate_body(raw)
+        body_cut = body_cut or body != raw
+        rendered.append(f"[review comment] {author}{suffix}:\n  {body}")
+
     for comment in comments:
         author = comment.get("author", "")
         raw = comment.get("body", "")

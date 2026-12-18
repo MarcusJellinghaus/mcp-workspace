@@ -185,7 +185,7 @@ class TestParseApprovals:
 
 
 class TestFetchReviewDataApprovals:
-    """The approvals element of `fetch_review_data`'s 5-tuple."""
+    """The approvals element of `fetch_review_data`'s 6-tuple."""
 
     def test_approvals_from_page_one_only(self) -> None:
         manager = _manager(
@@ -197,7 +197,7 @@ class TestFetchReviewDataApprovals:
             ]
         )
 
-        _, _, _, approvals, error = fetch_review_data(manager, 7)
+        _, _, _, _, approvals, error = fetch_review_data(manager, 7)
 
         assert error is None
         assert approvals is not None
@@ -208,9 +208,17 @@ class TestFetchReviewDataApprovals:
         manager = _manager([null_body] * 3)
 
         with patch(_SLEEP):
-            threads, resolved, changes, approvals, error = fetch_review_data(manager, 7)
+            threads, resolved, changes, commented, approvals, error = fetch_review_data(
+                manager, 7
+            )
 
-        assert (threads, resolved, changes, approvals) == ([], 0, [], None)
+        assert (threads, resolved, changes, commented, approvals) == (
+            [],
+            0,
+            [],
+            [],
+            None,
+        )
         assert error is not None
 
 
