@@ -155,15 +155,13 @@ timestamp | host | pid | token | command | METHOD path | status | resource remai
 Fields:
 
 - `timestamp`: local ISO time with milliseconds and UTC offset.
-- `host`: machine name (`socket.gethostname()`).
-- `pid`: process id.
+- `host`, `pid`: machine name (`socket.gethostname()`) and process id.
 - `token`: the first 8 hex characters of the token's sha256; `-` without a token. It identifies a token, not an account; all tokens of one account share one budget.
 - `command`: set by the calling application; `mcp-workspace server` for this server; blank when unset.
 - `METHOD path`: HTTP method and path, with query string.
 - `status`: see below.
 - `resource remaining`: `X-RateLimit-Resource` and `X-RateLimit-Remaining`; `-` when missing.
-- `used`: `X-RateLimit-Used`; `-` when missing.
-- `reset`: `X-RateLimit-Reset` (epoch seconds, as sent); `-` when missing.
+- `used`, `reset`: `X-RateLimit-Used` and `X-RateLimit-Reset` (epoch seconds, as sent); `-` when missing.
 - `duration`: e.g. `182ms`; `-` on retry lines.
 - `call chain`: `mcp_coder` / `mcp_workspace` frames as `module.function`, outermost first.
 
