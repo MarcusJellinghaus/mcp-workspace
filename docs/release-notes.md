@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — per-severity counts in repo alerts (#504)
+
+- `RepoAlertKind.severity_counts: dict[str, int]`: alerts per severity over the whole first page (max 100), not only the 5 `items`. Keys are GitHub's severity strings, unnormalised (e.g. `critical`, `high`, `warning`, `none`); alerts with a null, empty or non-string severity are not counted. Secret scanning and unavailable kinds have `{}`.
+- `REPO_ALERTS_CACHE_VERSION` is 2; entries written by older installs are fetched again once.
+
 ## Next minor release — comment reviews, repo alerts, CI aggregate (#502)
 
 - CI aggregate (`ci_status`, `branch_ci_status`, `get_latest_ci_status`): finished runs no longer read as in progress. `startup_failure`, `action_required`, `stale` and any other non-success conclusion count as failure; `neutral` and `skipped` count as success; `waiting` and `requested` stay in progress.
