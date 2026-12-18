@@ -94,6 +94,7 @@ failed → ("failure","completed"); running → (None,"in_progress"); else ("suc
 | `tests/github_operations/test_pr_feedback_approvals.py` | 6-tuple unpacking |
 | `tests/github_operations/caching/_pr_cache_test_helpers.py` | `_feedback()` gains the key |
 | `tests/checks/test_branch_status_pr_feedback.py` | `_empty_feedback()` gains the key |
+| `tests/github_operations/caching/test_pull_requests_results.py` | entry without `commented_reviews` = miss |
 | `docs/verify.md` | read permissions in § GITHUB SECURITY |
 | `docs/release-notes.md` | entry for #502 |
 
@@ -102,7 +103,7 @@ failed → ("failure","completed"); running → (None,"in_progress"); else ("suc
 | File | Purpose |
 |------|---------|
 | `src/mcp_workspace/github_operations/caching/repo_alerts.py` | repo alerts API + cache |
-| `tests/github_operations/test_pr_feedback_commented_reviews.py` | parser / fetch / collect / cache-miss tests |
+| `tests/github_operations/test_pr_feedback_commented_reviews.py` | parser / fetch / collect tests |
 | `tests/checks/test_pr_feedback_commented_reviews.py` | rendering tests |
 | `tests/github_operations/caching/test_repo_alerts.py` | repo alerts tests |
 

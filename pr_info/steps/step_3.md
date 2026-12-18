@@ -74,9 +74,10 @@ def _valid(data: dict[str, Any], now: datetime) -> RepoAlerts | None: ...
 ```
 path = cache_file_path(manager.repo_identifier, _SUFFIX); now = utc_now()
 if not force and (cached := _valid(load_json(path, REPO_ALERTS_CACHE_VERSION), now)): return cached
-repo = manager._get_repository()
-if repo is None: return all three kinds unavailable="repository not accessible", fetched_at=now  # not stored
-with rate_limit_guard(): alerts = _fetch(repo)          # 403/404 → unavailable inside _read_kind
+with rate_limit_guard():                                # also covers _get_repository, which lets rate limits through
+    repo = manager._get_repository()
+    if repo is None: return all three kinds unavailable="repository not accessible", fetched_at=now  # not stored
+    alerts = _fetch(repo)                               # 403/404 → unavailable inside _read_kind
 run_locked(path, lambda: _save_cache_file(path, {"version": V, "expires_at": new_expiry(now, PROBLEM_MAX_AGE), "alerts": alerts}))
 return alerts
 ```
@@ -115,6 +116,9 @@ side-effect keyed by URL; the autouse `cache_dir` fixture in
   the other kinds are read normally; result is stored.
 - Rate limit (403 with `X-RateLimit-Remaining: 0`) → `GitHubRateLimitError`; an
   existing cache entry is unchanged.
+- `_get_repository()` raising that rate-limit `GithubException` →
+  `GitHubRateLimitError`, for `force=False` (expired entry) and `force=True`; nothing
+  stored.
 - 500 → `GithubException` propagates; nothing stored.
 - Second call within expiry makes no request; expired entry is fetched again;
   `force=True` fetches again and replaces the entry.

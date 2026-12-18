@@ -21,6 +21,7 @@
 - New tests:
   - `tests/github_operations/test_pr_feedback_commented_reviews.py`
   - `tests/checks/test_pr_feedback_commented_reviews.py`
+  - `tests/github_operations/caching/test_pull_requests_results.py` (one added cache-miss test)
 
 ## WHAT
 
@@ -120,10 +121,12 @@ GraphQL bodies inline (same technique as `_manager` / `_body` in
 - `get_pr_feedback(7)` returns the review in `commented_reviews`.
 - `fetch_review_data` raising → `commented_reviews == []` and `"threads"` in `unavailable`.
 - `get_pr_feedback(0)` → `commented_reviews == []`.
-- Cache: with the `_Env` helper from `caching/_pr_cache_test_helpers.py`, write a
-  `feedback` entry without `commented_reviews` (run once, strip the key from the JSON
-  file), run again → `_collect_pr_feedback` called a second time and the new value
-  has the key.
+
+`tests/github_operations/caching/test_pull_requests_results.py` (existing file with the
+`feedback`-slot cache tests) — add one test: with the `_Env` helper from
+`caching/_pr_cache_test_helpers.py`, write a `feedback` entry without
+`commented_reviews` (run once, strip the key from the JSON file), run again →
+`_collect_pr_feedback` called a second time and the new value has the key.
 
 `tests/checks/test_pr_feedback_commented_reviews.py` — `format_pr_feedback`:
 
