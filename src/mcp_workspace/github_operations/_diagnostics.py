@@ -5,8 +5,8 @@ failure-path DEBUG logging across the `github_operations` package to produce
 consistent, allow-listed header dumps without leaking secrets or proxy noise,
 to pull human-readable reasons out of GraphQL error payloads, and to recognise
 and describe GitHub rate-limit failures. This module is private to the
-package; only `format_rate_limit_error` and `RetryError` are re-exported via
-`github_operations/__init__.py`.
+package; only `format_rate_limit_error`, `RequestException` and `RetryError`
+are re-exported via `github_operations/__init__.py`.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from github.GithubException import GithubException, RateLimitExceededException
+from requests.exceptions import RequestException as RequestException  # re-exported
 from requests.exceptions import RetryError as RetryError  # re-exported
 
 DIAGNOSTIC_HEADERS: frozenset[str] = frozenset(

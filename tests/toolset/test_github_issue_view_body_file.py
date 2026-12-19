@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from github.GithubException import GithubException
 
 from mcp_workspace.github_operations.formatters import format_issue_view
 from mcp_workspace.github_operations.issues.issue_prs import IssuePRs
@@ -180,8 +181,8 @@ def manager_cls() -> Generator[MagicMock, None, None]:
     """Patch IssueManager for both the view and the edit tool."""
     with patch(ISSUE_MANAGER) as cls:
         mgr = cls.return_value
-        mgr.get_issue.return_value = make_issue()
-        mgr.get_comments.return_value = [make_comment(body="Great work!")]
+        mgr.get_issue_or_raise.return_value = make_issue()
+        mgr.get_comments_or_raise.return_value = [make_comment(body="Great work!")]
         mgr.get_available_labels.return_value = []
         # edit_issue returns the issue as edited
         mgr.edit_issue.side_effect = lambda number, **kw: make_issue(body=kw["body"])
@@ -208,7 +209,7 @@ class TestIssueViewBodyFile:
     ) -> None:
         """The raw body lands in the file; the reply carries the pointer instead."""
         body = _crlf_body(1000)
-        manager_cls.return_value.get_issue.return_value = make_issue(body=body)
+        manager_cls.return_value.get_issue_or_raise.return_value = make_issue(body=body)
 
         result = tools["github_issue_view"](number=42, body_file=TARGET)
 
@@ -224,7 +225,7 @@ class TestIssueViewBodyFile:
         self, manager_cls: MagicMock, project_dir: Path, tools: ToolMap
     ) -> None:
         """An empty body gives a 0-byte file."""
-        manager_cls.return_value.get_issue.return_value = make_issue(body="")
+        manager_cls.return_value.get_issue_or_raise.return_value = make_issue(body="")
 
         result = tools["github_issue_view"](number=42, body_file=TARGET)
 
@@ -235,7 +236,9 @@ class TestIssueViewBodyFile:
         self, manager_cls: MagicMock, project_dir: Path, tools: ToolMap
     ) -> None:
         """An existing file is overwritten."""
-        manager_cls.return_value.get_issue.return_value = make_issue(body="new\n")
+        manager_cls.return_value.get_issue_or_raise.return_value = make_issue(
+            body="new\n"
+        )
         target = project_dir / TARGET
         target.parent.mkdir(parents=True)
         target.write_bytes(b"old content that is longer\r\n")
@@ -248,7 +251,9 @@ class TestIssueViewBodyFile:
         self, manager_cls: MagicMock, project_dir: Path, tools: ToolMap
     ) -> None:
         """The title is fenced, the pointer is outside, the file is unfenced."""
-        manager_cls.return_value.get_issue.return_value = _untrusted_issue("Do X\r\n")
+        manager_cls.return_value.get_issue_or_raise.return_value = _untrusted_issue(
+            "Do X\r\n"
+        )
 
         result = tools["github_issue_view"](number=42, body_file=TARGET)
 
@@ -274,7 +279,9 @@ class TestIssueViewBodyFile:
                 )
             }
         )
-        manager_cls.return_value.get_issue.return_value = make_issue(body="a\r\n")
+        manager_cls.return_value.get_issue_or_raise.return_value = make_issue(
+            body="a\r\n"
+        )
 
         result = ref_tools["github_issue_view"](
             number=42, reference_name="sibling", body_file=TARGET
@@ -312,8 +319,10 @@ class TestIssueViewBodyFile:
     ) -> None:
         """A missing issue returns the not-found error and writes nothing."""
         mgr = manager_cls.return_value
-        mgr.get_issue.return_value = make_issue(number=0)
-        mgr._get_repository.return_value.full_name = "owner/repo"
+        mgr.get_issue_or_raise.side_effect = GithubException(
+            404, {"message": "Not Found"}, None
+        )
+        mgr.repo_identifier.full_name = "owner/repo"
         before = _files(project_dir)
 
         result = tools["github_issue_view"](number=42, body_file=TARGET)
@@ -321,7 +330,7 @@ class TestIssueViewBodyFile:
         assert result == "Error: Issue #42 not found in owner/repo"
         assert _files(project_dir) == before
 
-    @pytest.mark.parametrize("method", ["get_issue", "get_comments"])
+    @pytest.mark.parametrize("method", ["get_issue_or_raise", "get_comments_or_raise"])
     def test_api_error_writes_nothing(
         self,
         manager_cls: MagicMock,
@@ -349,7 +358,7 @@ class TestIssueViewBodyFile:
             result = tools["github_issue_view"](number=42, body_file=TARGET)
 
         assert result == "Error: Permission denied"
-        manager_cls.return_value.get_issue.assert_called_once_with(42)
+        manager_cls.return_value.get_issue_or_raise.assert_called_once_with(42)
 
     def test_without_body_file_unchanged(
         self, manager_cls: MagicMock, tools: ToolMap
@@ -380,7 +389,7 @@ class TestRoundTrip:
         """Viewing and re-sending the file sends the original body byte for byte."""
         body = _crlf_body(600)
         mgr = manager_cls.return_value
-        mgr.get_issue.return_value = make_issue(body=body)
+        mgr.get_issue_or_raise.return_value = make_issue(body=body)
 
         tools["github_issue_view"](number=42, body_file=TARGET)
         result = tools["github_issue_edit"](number=42, body_file=TARGET)
@@ -396,7 +405,7 @@ class TestRoundTrip:
         """edit_file changes one line; endings and every other line survive."""
         original = "".join(f"line {i}: äöü{newline}" for i in range(600))
         mgr = manager_cls.return_value
-        mgr.get_issue.return_value = make_issue(body=original)
+        mgr.get_issue_or_raise.return_value = make_issue(body=original)
 
         tools["github_issue_view"](number=42, body_file=TARGET)
         await tools["edit_file"](

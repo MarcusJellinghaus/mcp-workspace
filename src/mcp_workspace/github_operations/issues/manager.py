@@ -202,6 +202,9 @@ class IssueManager(
     def get_issue(self, issue_number: int) -> IssueData:
         """Retrieve issue details by number.
 
+        ``get_issue_or_raise`` is the variant that raises instead of returning
+        an empty IssueData.
+
         Args:
             issue_number: Issue number to retrieve
 
@@ -220,26 +223,7 @@ class IssueManager(
             >>> print(f"Issue: {issue['title']}")
             >>> print(f"Assignees: {issue['assignees']}")
         """  # noqa: DOC502  # IssueIdentityMismatchError comes from _get_issue_checked
-        # Validate issue number
-        validate_issue_number(issue_number)
-
-        # Get repository
-        repo = self._get_repository()
-        if repo is None:
-            logger.error("Failed to get repository")
-            return create_empty_issue_data()
-
-        # Get issue
-        github_issue = self._get_issue_checked(repo, issue_number)
-
-        # Convert to IssueData and parse base_branch from body. Looked up via
-        # the module so one test patch on mcp_workspace.config applies.
-        allowlist = functools.cache(config.get_trusted_commenters)
-        data = issue_to_data(github_issue)
-        data["base_branch"], data["base_branch_error"] = _parse_base_branch_fields(
-            self, repo, github_issue, allowlist
-        )
-        return data
+        return self.get_issue_or_raise(issue_number)
 
     @log_function_call
     def check_body_trust(self, issue: IssueData) -> BodyTrustResult:
@@ -284,14 +268,13 @@ class IssueManager(
             List of IssueData dictionaries with issue information.
 
         Raises:
-            RuntimeError: If the repository cannot be resolved. Propagating the
-                failure lets callers (e.g. the cache snapshot/restore path)
-                detect it instead of silently treating it as an empty repo.
-        """
-        # Get repository
-        repo = self._get_repository()
-        if repo is None:
-            raise RuntimeError("Failed to get repository")
+            RuntimeError: If the repository cannot be resolved; the message
+                carries the API URL tried and the reason the lookup failed.
+                Propagating the failure lets callers (e.g. the cache
+                snapshot/restore path) detect it instead of silently treating
+                it as an empty repo.
+        """  # noqa: DOC502  # RuntimeError comes from _require_repository
+        repo = self._require_repository()
 
         # Build kwargs for PyGithub's get_issues()
         kwargs: dict[str, Any] = {"state": state}

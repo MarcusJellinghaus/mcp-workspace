@@ -111,6 +111,9 @@ class CommentsMixin:
     def get_comments(self: BaseGitHubManager, issue_number: int) -> list[CommentData]:
         """Get all comments on an issue.
 
+        ``get_comments_or_raise`` is the variant that raises instead of
+        returning an empty list.
+
         Args:
             issue_number: Issue number to get comments from
 
@@ -127,14 +130,34 @@ class CommentsMixin:
             >>> for comment in comments:
             ...     print(f"{comment['user']}: {comment['body']}")
         """  # noqa: DOC502  # IssueIdentityMismatchError comes from _get_issue_checked
-        # Validate issue number
-        validate_issue_number(issue_number)
+        # Called via the class: self is typed as BaseGitHubManager, which mypy
+        # does not know to have this mixin's methods.
+        return CommentsMixin.get_comments_or_raise(self, issue_number)
 
-        # Get repository
-        repo = self._get_repository()
-        if repo is None:
-            logger.error("Failed to get repository")
-            return []
+    @log_function_call
+    def get_comments_or_raise(
+        self: BaseGitHubManager, issue_number: int
+    ) -> list[CommentData]:
+        """Get all comments on an issue; raises instead of returning [].
+
+        Args:
+            issue_number: Issue number to get comments from
+
+        Returns:
+            List of CommentData dictionaries in API order. An empty list means
+            the issue has no comments.
+
+        Raises:
+            ValueError: If the number is invalid.
+            RuntimeError: If the repository cannot be accessed; the message
+                carries the reason.
+            IssueIdentityMismatchError: If GitHub returns an issue from another
+                repository (the issue was transferred) or with a different number.
+            GithubException: From PyGithub, e.g. 404/410 when the issue does not
+                exist.
+        """  # noqa: DOC502  # raised inside validate_issue_number, _require_repository, _get_issue_checked and PyGithub
+        validate_issue_number(issue_number)
+        repo = self._require_repository()
 
         # Get issue and comments
         github_issue = self._get_issue_checked(repo, issue_number)

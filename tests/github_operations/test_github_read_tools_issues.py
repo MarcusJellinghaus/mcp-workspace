@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from github.GithubException import GithubException
 
 from mcp_workspace.github_operations import IssueIdentityMismatchError
 from mcp_workspace.github_operations.issues.issue_prs import IssuePR, IssuePRs
@@ -25,22 +26,15 @@ def issue_prs_lookup() -> Generator[MagicMock, None, None]:
         yield lookup
 
 
-def _not_found_issue() -> IssueData:
-    """The empty IssueData returned for a missing issue."""
-    return IssueData(
-        number=0,
-        title="",
-        body="",
-        state="",
-        labels=[],
-        assignees=[],
-        user=None,
-        created_at=None,
-        updated_at=None,
-        url="",
-        locked=False,
-        author_association="OWNER",
-    )
+def _not_found() -> GithubException:
+    """The error GitHub returns for a missing issue."""
+    return GithubException(404, {"message": "Not Found"}, None)
+
+
+REPO_UNREACHABLE = (
+    "Failed to get repository (tried https://gitlab.com/api/v3): "
+    "network error: ConnectionError"
+)
 
 
 # =============================================================================
@@ -53,8 +47,8 @@ def test_github_issue_view_basic(mock_manager_cls: MagicMock, tools: ToolMap) ->
     """Returns formatted text with title, state, body."""
     issue = _make_issue()
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = issue
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = issue
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=42)
@@ -63,7 +57,7 @@ def test_github_issue_view_basic(mock_manager_cls: MagicMock, tools: ToolMap) ->
     assert "Test issue" in result
     assert "open" in result
     assert "Issue body text" in result
-    mock_mgr.get_issue.assert_called_once_with(42)
+    mock_mgr.get_issue_or_raise.assert_called_once_with(42)
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")
@@ -74,15 +68,15 @@ def test_github_issue_view_with_comments(
     issue = _make_issue()
     comments = [_make_comment(body="Great work!")]
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = issue
-    mock_mgr.get_comments.return_value = comments
+    mock_mgr.get_issue_or_raise.return_value = issue
+    mock_mgr.get_comments_or_raise.return_value = comments
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=42, include_comments=True)
 
     assert "Great work!" in result
     assert "Comments" in result
-    mock_mgr.get_comments.assert_called_once_with(42)
+    mock_mgr.get_comments_or_raise.assert_called_once_with(42)
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")
@@ -92,37 +86,23 @@ def test_github_issue_view_without_comments(
     """No comments when include_comments=False."""
     issue = _make_issue()
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = issue
+    mock_mgr.get_issue_or_raise.return_value = issue
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=42, include_comments=False)
 
     assert "Test issue" in result
-    mock_mgr.get_comments.assert_not_called()
+    mock_mgr.get_comments_or_raise.assert_not_called()
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")
 def test_github_issue_view_not_found(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
-    """Returns error text when issue number=0 (empty IssueData)."""
-    empty_issue = IssueData(
-        number=0,
-        title="",
-        body="",
-        state="",
-        labels=[],
-        assignees=[],
-        user=None,
-        created_at=None,
-        updated_at=None,
-        url="",
-        locked=False,
-        author_association="OWNER",
-    )
+    """A 404 on the issue returns the not-found error."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = empty_issue
-    mock_mgr._get_repository.return_value.full_name = "owner/repo"
+    mock_mgr.get_issue_or_raise.side_effect = _not_found()
+    mock_mgr.repo_identifier.full_name = "owner/repo"
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=999)
@@ -136,29 +116,12 @@ def test_github_issue_view_not_found_repo_unreachable(
 ) -> None:
     """An inaccessible repository names the API base URL, not a missing issue."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = IssueData(
-        number=0,
-        title="",
-        body="",
-        state="",
-        labels=[],
-        assignees=[],
-        user=None,
-        created_at=None,
-        updated_at=None,
-        url="",
-        locked=False,
-        author_association="OWNER",
-    )
-    mock_mgr._get_repository.return_value = None
-    mock_mgr.repo_identifier.api_base_url = "https://gitlab.com/api/v3"
+    mock_mgr.get_issue_or_raise.side_effect = RuntimeError(REPO_UNREACHABLE)
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=999)
 
-    assert (
-        result == "Error: Could not access repository (tried https://gitlab.com/api/v3)"
-    )
+    assert result == f"Error: {REPO_UNREACHABLE}"
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")
@@ -167,7 +130,7 @@ def test_github_issue_view_transferred(
 ) -> None:
     """A transferred issue renders the transfer target with one Error: prefix."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.side_effect = IssueIdentityMismatchError(
+    mock_mgr.get_issue_or_raise.side_effect = IssueIdentityMismatchError(
         "Issue #72 was transferred to MarcusJellinghaus/mcp-workspace#220 "
         "— https://github.com/MarcusJellinghaus/mcp-workspace/issues/220"
     )
@@ -189,8 +152,8 @@ def test_github_issue_view_linked_branches_off(
 ) -> None:
     """By default no lookup is made and no Linked branches line is rendered."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=42)
@@ -209,8 +172,8 @@ def test_github_issue_view_linked_branches_on(
 ) -> None:
     """The flag looks up linked branches in the workspace repo and renders them."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_manager_cls.return_value = mock_mgr
     mock_branch_mgr = mock_branch_cls.return_value
     mock_branch_mgr.get_linked_branches_or_none.return_value = ["42-fix"]
@@ -236,8 +199,8 @@ def test_github_issue_view_linked_branches_failure(
 ) -> None:
     """A failed lookup renders an unknown line instead of failing the view."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_manager_cls.return_value = mock_mgr
     lookup = mock_branch_cls.return_value.get_linked_branches_or_none
     if failure == "lookup_raises":
@@ -261,21 +224,8 @@ def test_github_issue_view_not_found_skips_linked_branches(
 ) -> None:
     """A missing issue returns the not-found error without a branch lookup."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = IssueData(
-        number=0,
-        title="",
-        body="",
-        state="",
-        labels=[],
-        assignees=[],
-        user=None,
-        created_at=None,
-        updated_at=None,
-        url="",
-        locked=False,
-        author_association="OWNER",
-    )
-    mock_mgr._get_repository.return_value.full_name = "owner/repo"
+    mock_mgr.get_issue_or_raise.side_effect = _not_found()
+    mock_mgr.repo_identifier.full_name = "owner/repo"
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=999, include_linked_branches=True)
@@ -298,8 +248,8 @@ def test_github_issue_view_fence_id_differs_per_call(
 ) -> None:
     """Each call fences with a fresh random id."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _untrusted_issue()
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = _untrusted_issue()
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_manager_cls.return_value = mock_mgr
 
     with patch("secrets.token_hex", side_effect=["a" * 16, "b" * 16]) as token_hex:
@@ -317,8 +267,8 @@ def test_github_issue_view_real_fence_ids_differ(
 ) -> None:
     """Unpatched, two calls produce different fence ids."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _untrusted_issue()
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = _untrusted_issue()
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_manager_cls.return_value = mock_mgr
 
     first = tools["github_issue_view"](number=42)
@@ -336,8 +286,8 @@ def test_github_issue_view_allowlist_not_read_when_all_trusted(
     allowlist = MagicMock(return_value=frozenset())
     monkeypatch.setattr("mcp_workspace.config.get_trusted_commenters", allowlist)
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = [_make_comment()]
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = [_make_comment()]
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=42)
@@ -354,8 +304,8 @@ def test_github_issue_view_allowlist_read_once_when_untrusted(
     allowlist = MagicMock(return_value=frozenset({"carol"}))
     monkeypatch.setattr("mcp_workspace.config.get_trusted_commenters", allowlist)
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = [
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = [
         _make_comment(user="carol", author_association="NONE", body="allowed"),
         _make_comment(user="dave", author_association="NONE", body="fenced"),
     ]
@@ -379,8 +329,8 @@ def test_github_issue_view_issue_prs_rendered(
 ) -> None:
     """The PR and Closed lines come from one lookup on the existing manager."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_manager_cls.return_value = mock_mgr
     issue_prs_lookup.return_value = IssuePRs(
         (IssuePR("#7", "merged", False, "main", "bob", "OWNER"),),
@@ -407,8 +357,8 @@ def test_github_issue_view_issue_prs_failure(
 ) -> None:
     """A failed PR lookup renders an unknown line instead of failing the view."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_manager_cls.return_value = mock_mgr
     if failure == "raises":
         issue_prs_lookup.side_effect = RuntimeError("GraphQL down")
@@ -428,8 +378,8 @@ def test_github_issue_view_not_found_skips_issue_prs(
 ) -> None:
     """A missing issue returns the not-found error without a PR lookup."""
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _not_found_issue()
-    mock_mgr._get_repository.return_value.full_name = "owner/repo"
+    mock_mgr.get_issue_or_raise.side_effect = _not_found()
+    mock_mgr.repo_identifier.full_name = "owner/repo"
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_view"](number=999)
@@ -449,8 +399,8 @@ def test_github_issue_view_issue_prs_allowlist(
     allowlist = MagicMock(return_value=frozenset({"carol"}))
     monkeypatch.setattr("mcp_workspace.config.get_trusted_commenters", allowlist)
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = [_make_comment()]
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = [_make_comment()]
     mock_manager_cls.return_value = mock_mgr
     issue_prs_lookup.return_value = IssuePRs(
         (
@@ -477,8 +427,8 @@ def test_github_issue_view_issue_prs_all_trusted_skips_allowlist(
     allowlist = MagicMock(return_value=frozenset())
     monkeypatch.setattr("mcp_workspace.config.get_trusted_commenters", allowlist)
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = _make_issue()
-    mock_mgr.get_comments.return_value = [_make_comment()]
+    mock_mgr.get_issue_or_raise.return_value = _make_issue()
+    mock_mgr.get_comments_or_raise.return_value = [_make_comment()]
     mock_manager_cls.return_value = mock_mgr
     issue_prs_lookup.return_value = IssuePRs(
         (IssuePR("#9", "open", False, "main", "bob", "OWNER"),)
@@ -513,7 +463,7 @@ def test_github_issue_list_basic(mock_manager_cls: MagicMock, tools: ToolMap) ->
         _make_issue(number=2, title="Second"),
     ]
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = issues
+    mock_mgr._list_issues_no_error_handling.return_value = issues
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_list"]()
@@ -528,8 +478,8 @@ def test_github_issue_list_basic(mock_manager_cls: MagicMock, tools: ToolMap) ->
 def test_github_issue_list_empty(mock_manager_cls: MagicMock, tools: ToolMap) -> None:
     """An empty result names the repository that was searched."""
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = []
-    mock_mgr._get_repository.return_value.full_name = "owner/repo"
+    mock_mgr._list_issues_no_error_handling.return_value = []
+    mock_mgr.repo_identifier.full_name = "owner/repo"
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_list"]()
@@ -543,16 +493,12 @@ def test_github_issue_list_empty_repo_unreachable(
 ) -> None:
     """An inaccessible repository names the API base URL, not an empty result."""
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = []
-    mock_mgr._get_repository.return_value = None
-    mock_mgr.repo_identifier.api_base_url = "https://gitlab.com/api/v3"
+    mock_mgr._list_issues_no_error_handling.side_effect = RuntimeError(REPO_UNREACHABLE)
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_list"]()
 
-    assert (
-        result == "Error: Could not access repository (tried https://gitlab.com/api/v3)"
-    )
+    assert result == f"Error: {REPO_UNREACHABLE}"
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")
@@ -561,7 +507,7 @@ def test_github_issue_list_with_filters(
 ) -> None:
     """Verifies labels/assignee/since passed through to manager."""
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = []
+    mock_mgr._list_issues_no_error_handling.return_value = []
     mock_manager_cls.return_value = mock_mgr
 
     tools["github_issue_list"](
@@ -572,7 +518,7 @@ def test_github_issue_list_with_filters(
         max_results=10,
     )
 
-    mock_mgr.list_issues.assert_called_once_with(
+    mock_mgr._list_issues_no_error_handling.assert_called_once_with(
         state="closed",
         labels=["bug", "urgent"],
         assignee="alice",
@@ -589,7 +535,7 @@ def test_github_issue_list_notice_when_more_exist(
     """The surplus over-fetched item triggers the truncation notice."""
     issues = [_make_issue(number=i, title=f"Issue {i}") for i in range(4)]
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = issues
+    mock_mgr._list_issues_no_error_handling.return_value = issues
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_list"](max_results=3)
@@ -606,12 +552,14 @@ def test_github_issue_list_non_positive_max_results(
 ) -> None:
     """A zero or negative cap lists nothing and never reports a negative count."""
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = [_make_issue(number=1, title="First")]
+    mock_mgr._list_issues_no_error_handling.return_value = [
+        _make_issue(number=1, title="First")
+    ]
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_list"](max_results=max_results)
 
-    assert mock_mgr.list_issues.call_args.kwargs["max_results"] == 1
+    assert mock_mgr._list_issues_no_error_handling.call_args.kwargs["max_results"] == 1
     # The over-fetch found an issue, so the notice must not claim none exist.
     assert "No issues found." not in result
     assert result == (
@@ -634,7 +582,11 @@ def test_github_issue_list_untrusted_prefix(
     allowlisted["user"] = "carol"
     allowlisted["author_association"] = "NONE"
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = [untrusted, allowlisted, _make_issue(7, "Ok")]
+    mock_mgr._list_issues_no_error_handling.return_value = [
+        untrusted,
+        allowlisted,
+        _make_issue(7, "Ok"),
+    ]
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_list"]()
@@ -655,7 +607,9 @@ def test_github_issue_list_all_trusted_skips_allowlist(
     allowlist = MagicMock(return_value=frozenset())
     monkeypatch.setattr("mcp_workspace.config.get_trusted_commenters", allowlist)
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = [_make_issue(number=1, title="First")]
+    mock_mgr._list_issues_no_error_handling.return_value = [
+        _make_issue(number=1, title="First")
+    ]
     mock_manager_cls.return_value = mock_mgr
 
     assert tools["github_issue_list"]() == "#1 [open] First  bug"

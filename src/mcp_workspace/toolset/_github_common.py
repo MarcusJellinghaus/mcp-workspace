@@ -439,3 +439,44 @@ def tool_error(e: Exception) -> str:
         bucket and reset time.
     """
     return _rate_limit_message(e) or f"Error: {e}"
+
+
+def github_read_error(
+    exc: Exception, manager: "IssueManager", number: int | None = None
+) -> str:
+    """Render a failed issue read as a caller-facing error string.
+
+    "Not found" is reserved for GitHub saying the issue doesn't exist; a failed
+    connection is reported as a failure. No request is made: the repository
+    name comes from the manager's identifier.
+
+    Args:
+        exc: The exception raised by the read.
+        manager: Manager the read ran on; names the repository without a request.
+        number: Issue number for a single-issue read; None for a listing.
+
+    Returns:
+        The rate-limit description for a rate limit; "Error: Issue #N not found
+        in owner/repo" for a 404/410 on the issue; "Error: GitHub API error ..."
+        or "Error: network error: <type>" for other GitHub and network errors;
+        otherwise tool_error(exc).
+    """
+    # Lazy imports: keep PyGithub/requests off the server startup import path
+    from mcp_workspace.github_operations import GithubException, RequestException
+    from mcp_workspace.github_operations.base_manager import _format_error_message
+
+    if _rate_limit_message(exc) is not None:
+        return tool_error(exc)
+    if (
+        isinstance(exc, GithubException)
+        and exc.status in (404, 410)
+        and number is not None
+    ):
+        return (
+            f"Error: Issue #{number} not found in {manager.repo_identifier.full_name}"
+        )
+    # _format_error_message calls every non-GithubException a network error,
+    # so it only gets the GitHub and requests exceptions
+    if isinstance(exc, (GithubException, RequestException)):
+        return f"Error: {_format_error_message(exc)}"
+    return tool_error(exc)
