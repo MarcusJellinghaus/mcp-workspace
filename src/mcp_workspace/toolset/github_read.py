@@ -16,11 +16,11 @@ from mcp_workspace.toolset._github_common import (
     api_error,
     blocked_markers,
     dependency_lines,
+    github_read_error,
     issue_manager,
     linked_branches,
     ref_suffix,
     repo_access_error,
-    repo_full_name,
     tool_error,
 )
 from mcp_workspace.toolset._github_write_helpers import check_body_target, save_body
@@ -103,7 +103,8 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         lookup skipped after a rate limit shows "N total".
 
         Returns:
-            Formatted issue detail text, or error message string.
+            Formatted issue detail text, or error message string. A failed read
+            of the issue or its comments returns an error, never an empty view.
         """
         # Lazy import: keeps PyGithub off the server startup import path
         from mcp_workspace.github_operations.formatters import format_issue_view
@@ -115,13 +116,13 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 check_body_target(ctx, body_file) if body_file is not None else None
             )
             manager = issue_manager(ctx, reference_name)
-            issue = manager.get_issue(number)
-            if not issue["number"]:
-                full_name = repo_full_name(manager)
-                if full_name is None:
-                    return repo_access_error(manager)
-                return f"Error: Issue #{number} not found in {full_name}"
-            comments = manager.get_comments(number) if include_comments else []
+            try:
+                issue = manager.get_issue_or_raise(number)
+                comments = (
+                    manager.get_comments_or_raise(number) if include_comments else []
+                )
+            except Exception as e:  # pylint: disable=broad-exception-caught
+                return github_read_error(e, manager, number)
             blocked_by, blocking = dependency_lines(manager, issue)
             linked = (
                 linked_branches(ctx, number, reference_name)
@@ -208,7 +209,8 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         "[untrusted @login]" prefix.
 
         Returns:
-            Compact summary lines, or error message string.
+            Compact summary lines, or error message string. A failed listing
+            returns an error, not "No issues found".
         """
         # Lazy import: keeps PyGithub off the server startup import path
         from mcp_workspace.github_operations.formatters import format_issue_list
@@ -224,19 +226,19 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             # surplus item is what proves more results exist. The formatter still
             # receives the capped value; it takes the notice's lower bound from the
             # over-fetched list, so a default-sized call renders "30 of 31+".
-            issues = manager.list_issues(
-                state=state,
-                labels=labels,
-                assignee=assignee,
-                since=since_dt,
-                max_results=capped + 1,
-                blocked=blocked,
-            )
-            full_name: str | None = None
-            if not issues:
-                full_name = repo_full_name(manager)
-                if full_name is None:
-                    return repo_access_error(manager)
+            try:
+                # pylint: disable=protected-access
+                issues = manager._list_issues_no_error_handling(
+                    state=state,
+                    labels=labels,
+                    assignee=assignee,
+                    since=since_dt,
+                    max_results=capped + 1,
+                    blocked=blocked,
+                )
+            except Exception as e:  # pylint: disable=broad-exception-caught
+                return github_read_error(e, manager)
+            full_name = None if issues else manager.repo_identifier.full_name
             trusted = allowlist_for(i.get("author_association") for i in issues)
             return format_issue_list(
                 issues, capped, full_name, trusted=trusted, blocked=blocked

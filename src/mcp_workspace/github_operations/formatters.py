@@ -441,10 +441,8 @@ def format_issue_list(
     displayed = issues[:max_results]
     # Emptiness is judged on the over-fetched list, not the capped one, so
     # "No issues found" never stands for "the cap was 0 while the over-fetch
-    # proved issues exist". It still covers a swallowed API failure:
-    # IssueManager.list_issues is wrapped in @_handle_github_errors with a
-    # default_return of [], which arrives here indistinguishable from a
-    # genuinely empty listing.
+    # proved issues exist". The caller passes only a successful listing, so an
+    # empty list means no issue matched.
     if not issues:
         where = f" in {repo_full_name}" if repo_full_name else ""
         kind = {True: "blocked ", False: "unblocked ", None: ""}[blocked]

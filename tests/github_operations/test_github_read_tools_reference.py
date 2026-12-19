@@ -37,9 +37,9 @@ def ref_tools(make_tools: Callable[..., ToolMap]) -> ToolMap:
 def _configure_manager(mock_mgr: MagicMock) -> None:
     """Set up a mock IssueManager that satisfies all four read tools."""
     # pylint: disable=protected-access
-    mock_mgr.get_issue.return_value = make_issue()
-    mock_mgr.get_comments.return_value = []
-    mock_mgr.list_issues.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = make_issue()
+    mock_mgr.get_comments_or_raise.return_value = []
+    mock_mgr._list_issues_no_error_handling.return_value = []
     mock_repo = MagicMock()
     mock_repo.full_name = "owner/sibling"
     mock_repo.get_pull.return_value = mock_pull()

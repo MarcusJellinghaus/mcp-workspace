@@ -44,8 +44,8 @@ def _issue(
 
 def _manager(mock_manager_cls: MagicMock, issue: IssueData) -> MagicMock:
     mock_mgr = MagicMock()
-    mock_mgr.get_issue.return_value = issue
-    mock_mgr.get_comments.return_value = []
+    mock_mgr.get_issue_or_raise.return_value = issue
+    mock_mgr.get_comments_or_raise.return_value = []
     mock_mgr._get_repository.return_value.full_name = "owner/repo"
     mock_manager_cls.return_value = mock_mgr
     return mock_mgr
@@ -186,8 +186,8 @@ def test_view_repo_unresolved_falls_back_to_identifier(
 
 def _list_manager(mock_manager_cls: MagicMock, issues: list[IssueData]) -> MagicMock:
     mock_mgr = MagicMock()
-    mock_mgr.list_issues.return_value = issues
-    mock_mgr._get_repository.return_value.full_name = "o/r"
+    mock_mgr._list_issues_no_error_handling.return_value = issues
+    mock_mgr.repo_identifier.full_name = "o/r"
     mock_manager_cls.return_value = mock_mgr
     return mock_mgr
 
@@ -202,7 +202,9 @@ def test_list_forwards_blocked(
 
     tools["github_issue_list"](blocked=blocked)
 
-    assert mock_mgr.list_issues.call_args.kwargs["blocked"] is blocked
+    assert (
+        mock_mgr._list_issues_no_error_handling.call_args.kwargs["blocked"] is blocked
+    )
 
 
 @patch(_MANAGER)
@@ -214,8 +216,8 @@ def test_list_default_forwards_blocked_none(
 
     tools["github_issue_list"]()
 
-    assert "blocked" in mock_mgr.list_issues.call_args.kwargs
-    assert mock_mgr.list_issues.call_args.kwargs["blocked"] is None
+    assert "blocked" in mock_mgr._list_issues_no_error_handling.call_args.kwargs
+    assert mock_mgr._list_issues_no_error_handling.call_args.kwargs["blocked"] is None
 
 
 @patch(_MANAGER)

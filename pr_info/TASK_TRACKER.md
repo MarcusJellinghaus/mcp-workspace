@@ -51,9 +51,9 @@ See [step_3.md](./steps/step_3.md)
 
 See [step_4.md](./steps/step_4.md)
 
-- [ ] Implementation: tests + wire both tools to the raising reads, update existing tool tests and the `format_issue_list` comment
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + wire both tools to the raising reads, update existing tool tests and the `format_issue_list` comment
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
