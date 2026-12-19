@@ -33,9 +33,12 @@ shows "No issues found". Two causes:
   The URL keeps a wrong host distinguishable from a missing repository, as
   `repo_access_error` does today. Rate-limit errors still propagate from
   `_get_repository` unchanged.
+- **`IssueReadsMixin._read_issue(number, reject_pull_request=False)`** — new private
+  helper holding the read `get_issue` and `_get_issue_no_error_handling` duplicate
+  today (validation, `_require_repository()`, `_get_issue_checked`, optional
+  pull-request check, allowlist, `issue_to_data`, `_parse_base_branch_fields`).
 - **`IssueManager.get_issue_or_raise(number)`** (in `IssueReadsMixin`) — new public
-  raising read. The current body of `get_issue` moves here unchanged except that the
-  repository lookup uses `_require_repository()`. Accepts PR numbers.
+  raising read: `_read_issue(number)`. Accepts PR numbers.
 - **`IssueManager.get_comments_or_raise(number)`** (in `CommentsMixin`) — new public
   raising read; the current body of `get_comments`, with `_require_repository()`.
 - **`get_issue` / `get_comments`** become thin wrappers that keep
@@ -44,7 +47,11 @@ shows "No issues found". Two causes:
   from `_require_repository` is swallowed into the same default).
 - **`_list_issues_no_error_handling`** — its repository check uses
   `_require_repository()`, so the reason reaches the caller. No public raising list.
-- `_get_issue_no_error_handling` (cache only) is not touched.
+- **`_get_issue_no_error_handling`** (cache) — becomes
+  `_read_issue(number, reject_pull_request=True)`; still rejects PR numbers before
+  the trust lookup, and its repository error now carries the reason.
+- The `issue_reads_mixin.py` module and `IssueReadsMixin` class docstrings no longer
+  say the raising reads serve only the issue cache.
 
 No new exception class: a repository failure is a plain `RuntimeError` and renders
 through `tool_error`, exactly like any other unknown exception.
@@ -87,7 +94,7 @@ through `tool_error`, exactly like any other unknown exception.
 |------|--------|
 | `src/mcp_workspace/github_operations/base_manager.py` | add `_require_repository()` |
 | `src/mcp_workspace/github_operations/issues/manager.py` | `get_issue` → wrapper; `_list_issues_no_error_handling` uses `_require_repository()` |
-| `src/mcp_workspace/github_operations/issues/issue_reads_mixin.py` | add `get_issue_or_raise` |
+| `src/mcp_workspace/github_operations/issues/issue_reads_mixin.py` | add `_read_issue` and `get_issue_or_raise`; `_get_issue_no_error_handling` uses `_read_issue`; docstrings |
 | `src/mcp_workspace/github_operations/issues/comments_mixin.py` | add `get_comments_or_raise`; `get_comments` → wrapper |
 | `src/mcp_workspace/github_operations/formatters.py` | update the stale "swallowed API failure" comment in `format_issue_list` |
 | `src/mcp_workspace/github_operations/__init__.py` | re-export `RequestException` (toolset may not import `requests`) |
