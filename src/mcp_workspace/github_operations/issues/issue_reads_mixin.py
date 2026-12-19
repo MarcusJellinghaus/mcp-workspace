@@ -1,8 +1,9 @@
 """Issue reads mixin for IssueManager.
 
-This module provides the IssueReadsMixin class containing the raising reads
-the issue cache needs. None of them is wrapped in ``_handle_github_errors``:
-errors propagate and the cache decides how a failure is handled.
+This module provides the IssueReadsMixin class containing the raising issue
+reads used by the issue cache, the tools and external callers. None of them is
+wrapped in ``_handle_github_errors``: errors propagate and the caller decides
+how a failure is handled.
 """
 
 import functools
@@ -52,7 +53,7 @@ def _issue_refs(
 
 
 class IssueReadsMixin:
-    """Mixin providing raising issue reads for the issue cache."""
+    """Mixin providing raising issue reads for the cache, tools and callers."""
 
     @log_function_call
     def list_sub_issue_refs(
@@ -81,10 +82,82 @@ class IssueReadsMixin:
         url = f"/repos/{repo_full_name}/issues/{number}/sub_issues"
         return _issue_refs(self, url, 100)
 
+    def _read_issue(  # type: ignore[misc]  # mixin self-type; decorated siblings hide the same check
+        self: "IssueManager", issue_number: int, reject_pull_request: bool = False
+    ) -> IssueData:
+        """Fetch one issue and convert it; shared by both raising issue reads.
+
+        Args:
+            issue_number: Issue number to read.
+            reject_pull_request: Raise for a pull request number. Checked before
+                the base-branch trust lookup, so a rejected number costs no
+                further request.
+
+        Returns:
+            IssueData with the payload fields, ``base_branch`` and
+            ``base_branch_error``.
+
+        Raises:
+            ValueError: If the number is invalid, or names a pull request while
+                reject_pull_request is set.
+            RuntimeError: If the repository cannot be accessed; the message
+                carries the reason.
+            IssueIdentityMismatchError: If GitHub returns an issue from another
+                repository (the issue was transferred) or with a different number.
+            GithubException: From PyGithub.
+        """  # noqa: DOC502  # RuntimeError, IssueIdentityMismatchError and GithubException come from callees
+        # Import cycle: manager imports this mixin. Tests patch
+        # manager._parse_base_branch_fields, so it must be looked up there.
+        # pylint: disable-next=import-outside-toplevel,cyclic-import
+        from .manager import _parse_base_branch_fields
+
+        validate_issue_number(issue_number)
+        repo = self._require_repository()
+
+        github_issue = self._get_issue_checked(repo, issue_number)
+        # Read from the raw payload: issue_to_data drops pull_request, and the
+        # attribute triggers a lazy GET when the key is absent
+        raw_data = github_issue._rawData  # pylint: disable=protected-access
+        if reject_pull_request and raw_data.get("pull_request"):
+            raise ValueError(f"#{issue_number} is a pull request, not an issue")
+
+        # Looked up via the module so one test patch on mcp_workspace.config applies.
+        allowlist = functools.cache(config.get_trusted_commenters)
+        data = issue_to_data(github_issue)
+        data["base_branch"], data["base_branch_error"] = _parse_base_branch_fields(
+            self, repo, github_issue, allowlist
+        )
+        return data
+
+    @log_function_call
+    def get_issue_or_raise(self: "IssueManager", issue_number: int) -> IssueData:
+        """Read one issue; raises instead of returning an empty IssueData.
+
+        Accepts pull request numbers, as ``get_issue`` does.
+
+        Args:
+            issue_number: Issue number to read.
+
+        Returns:
+            IssueData with the payload fields, ``base_branch`` and
+            ``base_branch_error``. Both are None when neither the author nor the
+            last body editor is trusted.
+
+        Raises:
+            ValueError: If the number is invalid.
+            RuntimeError: If the repository cannot be accessed; the message
+                carries the reason.
+            IssueIdentityMismatchError: If GitHub returns an issue from another
+                repository (the issue was transferred) or with a different number.
+            GithubException: From PyGithub, e.g. 404/410 when the issue does not
+                exist.
+        """  # noqa: DOC502  # raised inside _read_issue
+        return self._read_issue(issue_number)
+
     def _get_issue_no_error_handling(  # type: ignore[misc]  # mixin self-type; decorated siblings hide the same check
         self: "IssueManager", issue_number: int
     ) -> IssueData:
-        """Read one issue; raises instead of returning an empty IssueData.
+        """Read one issue for the cache; pull request numbers are rejected.
 
         Not ``get_issue``: its error decorator turns 404, 410, 5xx and network
         errors alike into an empty IssueData, which the cache cannot tell apart.
@@ -97,32 +170,10 @@ class IssueReadsMixin:
             ``base_branch_error``.
 
         Raises:
-            RuntimeError: If the repository cannot be resolved.
+            RuntimeError: If the repository cannot be accessed; the message
+                carries the reason.
             IssueIdentityMismatchError: If GitHub returns an issue from another
                 repository (the issue was transferred) or with a different number.
             ValueError: If the number is invalid or names a pull request.
-        """  # noqa: DOC502  # IssueIdentityMismatchError comes from _get_issue_checked
-        # Import cycle: manager imports this mixin. Tests patch
-        # manager._parse_base_branch_fields, so it must be looked up there.
-        # pylint: disable-next=import-outside-toplevel,cyclic-import
-        from .manager import _parse_base_branch_fields
-
-        validate_issue_number(issue_number)
-        repo = self._get_repository()
-        if repo is None:
-            raise RuntimeError("Failed to get repository")
-
-        github_issue = self._get_issue_checked(repo, issue_number)
-        # Read from the raw payload: issue_to_data drops pull_request, and the
-        # attribute triggers a lazy GET when the key is absent
-        raw_data = github_issue._rawData  # pylint: disable=protected-access
-        if raw_data.get("pull_request"):
-            raise ValueError(f"#{issue_number} is a pull request, not an issue")
-
-        # Looked up via the module so one test patch on mcp_workspace.config applies.
-        allowlist = functools.cache(config.get_trusted_commenters)
-        data = issue_to_data(github_issue)
-        data["base_branch"], data["base_branch_error"] = _parse_base_branch_fields(
-            self, repo, github_issue, allowlist
-        )
-        return data
+        """  # noqa: DOC502  # raised inside _read_issue
+        return self._read_issue(issue_number, reject_pull_request=True)
