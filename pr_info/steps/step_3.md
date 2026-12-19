@@ -14,6 +14,7 @@ used by `github_issue_view` and `github_issue_list` in step 4.
 ## WHERE
 
 - `src/mcp_workspace/toolset/_github_common.py` — new function next to `api_error` / `tool_error`
+- `src/mcp_workspace/github_operations/__init__.py` — re-export `RequestException`
 - Tests (new): `tests/toolset/test_github_read_error.py`
 
 ## WHAT
@@ -39,10 +40,15 @@ def github_read_error(
 
 ## HOW
 
+- Re-export `RequestException` from `mcp_workspace.github_operations`, the same
+  way `RetryError` is: import it in `github_operations/__init__.py`
+  (`from requests.exceptions import RequestException`), add it to `__all__`, and
+  name it in the comment about re-exported exceptions. `toolset` must not import
+  `requests` — the `requests_isolation` contract in `.importlinter` forbids it,
+  function-local imports included.
 - Lazy imports inside the function (keeps PyGithub/requests off the startup path):
-  `GithubException` from `mcp_workspace.github_operations`,
-  `_format_error_message` from `mcp_workspace.github_operations.base_manager`,
-  `RequestException` from `requests.exceptions`.
+  `GithubException` and `RequestException` from `mcp_workspace.github_operations`,
+  `_format_error_message` from `mcp_workspace.github_operations.base_manager`.
 - Reuse `_rate_limit_message` and `tool_error` from the same module.
 - The repository name comes from `manager.repo_identifier.full_name` — never
   `_get_repository()` (no second request after a failure).
@@ -67,7 +73,7 @@ Returns `str`. Examples:
 - `Error: Issue #7 not found in owner/repo`
 - `Error: GitHub API error 502: Bad Gateway`
 - `Error: network error: ConnectionError`
-- `Error: Failed to get repository: network error: ConnectionError` (repository `RuntimeError`, via `tool_error`)
+- `Error: Failed to get repository (tried https://api.github.com): network error: ConnectionError` (repository `RuntimeError`, via `tool_error`)
 - `Error: boom` (`RuntimeError("boom")`)
 
 ## Tests (write first) — `tests/toolset/test_github_read_error.py`
@@ -80,11 +86,15 @@ Use a `MagicMock` manager with `repo_identifier.full_name = "owner/repo"`.
 - `requests.exceptions.ConnectionError("secret text")` → `Error: network error: ConnectionError`
   (exception text not included).
 - `requests.exceptions.Timeout` → `Error: network error: Timeout`.
-- `RetryError` that is not a rate limit → `Error: network error: RetryError`.
+- `RetryError` that is not a rate limit → `Error: network error: RetryError`. Build
+  it with `make_retry_error(502)` from `tests.github_operations.conftest`: a
+  `RetryError` wrapping a `MaxRetryError` whose reason names the 5xx status, as the
+  existing `_retry_error_status` tests do. A bare `RetryError()` has no status and
+  `format_rate_limit_error` treats it as rate-limit-like.
 - Rate-limit `GithubException` (403 with rate-limit headers/message, as built in
   existing rate-limit tests) → same text as `tool_error(exc)`.
-- `RuntimeError("Failed to get repository: network error: ConnectionError")` →
-  `Error: Failed to get repository: network error: ConnectionError`.
+- `RuntimeError("Failed to get repository (tried https://api.github.com): network error: ConnectionError")` →
+  `Error: Failed to get repository (tried https://api.github.com): network error: ConnectionError`.
 - `RuntimeError("boom")` → `Error: boom`.
 - `IssueIdentityMismatchError("Issue #72 was transferred ...")` → `Error: Issue #72 was transferred ...`.
 - The manager's `_get_repository` is never called.

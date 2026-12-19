@@ -27,9 +27,12 @@ shows "No issues found". Two causes:
 ### Library (`github_operations`)
 
 - **`BaseGitHubManager._require_repository()`** — new. Returns the repository or
-  raises `RuntimeError("Failed to get repository: <reason>")` using
-  `_last_repository_error` (plain `"Failed to get repository"` when no reason is
-  stored). Rate-limit errors still propagate from `_get_repository` unchanged.
+  raises `RuntimeError("Failed to get repository (tried <api_base_url>): <reason>")`
+  using `repo_identifier.api_base_url` and `_last_repository_error`
+  (`"Failed to get repository (tried <api_base_url>)"` when no reason is stored).
+  The URL keeps a wrong host distinguishable from a missing repository, as
+  `repo_access_error` does today. Rate-limit errors still propagate from
+  `_get_repository` unchanged.
 - **`IssueManager.get_issue_or_raise(number)`** (in `IssueReadsMixin`) — new public
   raising read. The current body of `get_issue` moves here unchanged except that the
   repository lookup uses `_require_repository()`. Accepts PR numbers.
@@ -70,8 +73,9 @@ through `tool_error`, exactly like any other unknown exception.
 ### Accepted behaviour changes
 
 - Repository failure in these two tools now reads
-  `Error: Failed to get repository: network error: ConnectionError` instead of
-  `Error: Could not access repository (tried <api url>)`.
+  `Error: Failed to get repository (tried <api url>): network error: ConnectionError`
+  instead of `Error: Could not access repository (tried <api url>)`: same URL,
+  plus the reason.
 - Server errors after all retries arrive as `RetryError` and render as
   `network error: RetryError` (accepted by the issue).
 
@@ -86,6 +90,7 @@ through `tool_error`, exactly like any other unknown exception.
 | `src/mcp_workspace/github_operations/issues/issue_reads_mixin.py` | add `get_issue_or_raise` |
 | `src/mcp_workspace/github_operations/issues/comments_mixin.py` | add `get_comments_or_raise`; `get_comments` → wrapper |
 | `src/mcp_workspace/github_operations/formatters.py` | update the stale "swallowed API failure" comment in `format_issue_list` |
+| `src/mcp_workspace/github_operations/__init__.py` | re-export `RequestException` (toolset may not import `requests`) |
 | `src/mcp_workspace/toolset/_github_common.py` | add `github_read_error` |
 | `src/mcp_workspace/toolset/github_read.py` | wire `github_issue_view` and `github_issue_list` |
 | `tests/github_operations/test_github_read_tools_issues.py` | mocks renamed; not-found / unreachable tests adapted |
@@ -97,7 +102,8 @@ through `tool_error`, exactly like any other unknown exception.
 
 | File | Content |
 |------|---------|
-| `tests/github_operations/issues/test_raising_reads.py` | library tests (steps 1–2) |
+| `tests/github_operations/test_base_manager_require_repository.py` | `_require_repository` tests (step 1; `test_base_manager.py` is already over the limit) |
+| `tests/github_operations/issues/test_raising_reads.py` | issue/comment/list raising-read tests (steps 1–2) |
 | `tests/toolset/test_github_read_error.py` | helper tests (step 3) |
 | `tests/github_operations/test_github_read_tools_errors.py` | tool-level failure tests (step 4) |
 

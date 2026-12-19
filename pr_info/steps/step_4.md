@@ -109,8 +109,12 @@ Only the `github_issue_view` / `github_issue_list` tests; other tools keep their
 - "Not found" tests: replace `number=0` data with
   `side_effect = GithubException(404, {"message": "Not Found"}, None)` and set
   `repo_identifier.full_name = "owner/repo"`; expected text is unchanged.
-- "Repo unreachable" tests (view and list): `side_effect = RuntimeError("Failed to get repository: network error: ConnectionError")`;
-  expected `Error: Failed to get repository: network error: ConnectionError`.
+- "Repo unreachable" tests (`test_github_issue_view_not_found_repo_unreachable`,
+  `test_github_issue_list_empty_repo_unreachable`): keep the API base URL in the
+  expected text. Set
+  `side_effect = RuntimeError("Failed to get repository (tried https://gitlab.com/api/v3): network error: ConnectionError")`;
+  expected
+  `Error: Failed to get repository (tried https://gitlab.com/api/v3): network error: ConnectionError`.
 - `test_github_issue_list_empty`: set `repo_identifier.full_name = "owner/repo"`
   instead of `_get_repository.return_value.full_name`.
 - `test_github_issue_view_body_file.py`: parametrize `test_api_error_writes_nothing`
@@ -137,7 +141,7 @@ View:
 List:
 - `_list_issues_no_error_handling` raises `ConnectionError` →
   `Error: network error: ConnectionError`, not "No issues found".
-- Repository `RuntimeError` → `Error: Failed to get repository: ...`.
+- Repository `RuntimeError` → `Error: Failed to get repository (tried <api url>): ...`.
 - Empty list → `No issues found in owner/repo.` with `_get_repository` not called.
 
 ## Size guard

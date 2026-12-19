@@ -112,7 +112,13 @@ tests in `test_manager.py` / `test_comments_mixin.py` for mock issue helpers).
 - `GithubException(404, ...)` from `repo.get_issue` propagates unchanged;
 - `requests.exceptions.ConnectionError` propagates unchanged;
 - unreachable repository (`_get_repository` → `None`, reason stored) →
-  `RuntimeError` containing the reason.
+  `RuntimeError` containing the reason;
+- repository 404 stays a repository error: with `manager._repository = None`,
+  `clear_repository_cache()` and `manager._github_client.get_repo` raising
+  `GithubException(404, {"message": "Not Found"}, None)`, `get_issue_or_raise`
+  raises `RuntimeError` whose message contains `GitHub API error 404`, not a
+  `GithubException` (which `github_read_error` would render as
+  "Issue #N not found").
 
 `get_comments_or_raise`:
 - returns the comments; returns `[]` for an issue without comments;
