@@ -36,3 +36,23 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-19
+
+**Findings**:
+
+Two findings, neither blocking: one medium (duplicated read logic) and one low (stale docstrings). The issue's requirements are all covered, the steps are ordered correctly, and each step builds as one commit. The functions, tests and fixtures the plan relies on exist in the code under the names and paths it uses.
+
+pr_info/steps/step_2.md:84 — medium — `get_issue_or_raise` would copy nearly all of `_get_issue_no_error_handling` (validate, repository lookup, `_get_issue_checked`, allowlist, `issue_to_data`, `_parse_base_branch_fields`), and the plan says to leave that method untouched. That goes against the DRY rule and keeps the reason-less `RuntimeError("Failed to get repository")` the issue complains about. Fix: move the shared part into one private helper that returns `(github_issue, data)`. Both methods call it, and `_get_issue_no_error_handling` only adds the pull-request check, so it also gets `_require_repository()`'s reason. Update `summary.md:47` to match.
+pr_info/steps/step_2.md:24 — low — The `issue_reads_mixin.py` module docstring ("the raising reads the issue cache needs") and the `IssueReadsMixin` class docstring ("raising issue reads for the issue cache") become wrong once the public `get_issue_or_raise` is used by tools and mcp_coder. The step should say to update both.
+
+**Decisions**:
+
+tasks
+
+- pr_info/steps/step_2.md:84 — Revise the plan so that `get_issue_or_raise` does not copy `_get_issue_no_error_handling`. Extract one private helper that returns `(github_issue, data)` and covers validation, `_require_repository()`, `_get_issue_checked`, the allowlist, `issue_to_data` and `_parse_base_branch_fields`. Make both methods call it, so that `_get_issue_no_error_handling` adds only the pull-request check and also gets the reason-bearing repository error. Update summary.md:47 to match.
+- pr_info/steps/step_2.md:24 — Add an instruction to step 2 to update the `issue_reads_mixin.py` module docstring and the `IssueReadsMixin` class docstring. They should no longer describe the raising reads as serving only the issue cache, since tools and mcp_coder now use `get_issue_or_raise`.
+
+**Changes**:
+
+applied
