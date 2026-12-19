@@ -43,9 +43,9 @@ See [step_2.md](./steps/step_2.md)
 
 See [step_3.md](./steps/step_3.md)
 
-- [ ] Implementation: tests + `github_read_error` in `toolset/_github_common.py`; re-export `RequestException`
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + `github_read_error` in `toolset/_github_common.py`; re-export `RequestException`
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ### Step 4: `github_issue_view` and `github_issue_list` report failed reads
 
