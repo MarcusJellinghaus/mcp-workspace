@@ -553,6 +553,27 @@ class BaseGitHubManager:
             self._last_repository_error = _format_error_message(e)
             return None
 
+    def _require_repository(self) -> Repository:
+        """Return the repository, or raise with the reason the lookup failed.
+
+        Returns:
+            The repository object.
+
+        Raises:
+            RuntimeError: If the repository cannot be accessed. The message is
+                "Failed to get repository (tried <api_base_url>): <reason>", or
+                "Failed to get repository (tried <api_base_url>)" when no reason
+                was recorded. The URL tells a wrong host from a missing repository.
+        """
+        repo = self._get_repository()
+        if repo is None:
+            message = (
+                f"Failed to get repository (tried {self.repo_identifier.api_base_url})"
+            )
+            reason = self._last_repository_error
+            raise RuntimeError(f"{message}: {reason}" if reason else message)
+        return repo
+
     def _get_issue_checked(self, repo: Repository, issue_number: int) -> Issue:
         """Fetch an issue and verify it is the one that was requested.
 

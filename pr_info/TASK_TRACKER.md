@@ -27,9 +27,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 See [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: tests + `_require_repository()` in `BaseGitHubManager`, used by `_list_issues_no_error_handling`
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests + `_require_repository()` in `BaseGitHubManager`, used by `_list_issues_no_error_handling`
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: Public raising reads for an issue and its comments
 

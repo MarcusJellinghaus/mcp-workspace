@@ -284,14 +284,13 @@ class IssueManager(
             List of IssueData dictionaries with issue information.
 
         Raises:
-            RuntimeError: If the repository cannot be resolved. Propagating the
-                failure lets callers (e.g. the cache snapshot/restore path)
-                detect it instead of silently treating it as an empty repo.
-        """
-        # Get repository
-        repo = self._get_repository()
-        if repo is None:
-            raise RuntimeError("Failed to get repository")
+            RuntimeError: If the repository cannot be resolved; the message
+                carries the API URL tried and the reason the lookup failed.
+                Propagating the failure lets callers (e.g. the cache
+                snapshot/restore path) detect it instead of silently treating
+                it as an empty repo.
+        """  # noqa: DOC502  # RuntimeError comes from _require_repository
+        repo = self._require_repository()
 
         # Build kwargs for PyGithub's get_issues()
         kwargs: dict[str, Any] = {"state": state}
