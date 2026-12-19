@@ -23,6 +23,39 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: `_require_repository()` carries the repository failure reason
+
+See [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: tests + `_require_repository()` in `BaseGitHubManager`, used by `_list_issues_no_error_handling`
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: Public raising reads for an issue and its comments
+
+See [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation: tests + `_read_issue`, `get_issue_or_raise`, `get_comments_or_raise`; `get_issue` / `get_comments` become wrappers
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
+
+### Step 3: `github_read_error` helper
+
+See [step_3.md](./steps/step_3.md)
+
+- [ ] Implementation: tests + `github_read_error` in `toolset/_github_common.py`; re-export `RequestException`
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
+
+### Step 4: `github_issue_view` and `github_issue_list` report failed reads
+
+See [step_4.md](./steps/step_4.md)
+
+- [ ] Implementation: tests + wire both tools to the raising reads, update existing tool tests and the `format_issue_list` comment
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against `main`
+- [ ] PR summary prepared
