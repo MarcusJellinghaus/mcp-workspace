@@ -24,6 +24,10 @@ TOP_FOLDERS = 10
 # hint that suggests a larger value must use the same rate.
 CHARS_PER_LINE = 120
 
+# Largest max_result_lines worth suggesting: its budget equals the result
+# limit, so the size limit cuts before any larger value could.
+MAX_USEFUL_RESULT_LINES = RESULT_CHAR_LIMIT // CHARS_PER_LINE
+
 # Fixed indent=2 JSON cost of one details entry beyond its text and path:
 # braces, the "file"/"line"/"text" keys, quotes, indent, a 1-digit line number.
 # A lower bound, so the scan's size tally never stops collecting too early,
@@ -185,9 +189,13 @@ def build_hints(
         hints.append(
             f"max_results={2 * max_results} returns more results (now {max_results})"
         )
-    elif cut_by == "max_result_lines":
-        # Doubling alone may still not fit a long first match.
-        suggested = max(2 * max_result_lines, math.ceil(needed_chars / CHARS_PER_LINE))
+    elif cut_by == "max_result_lines" and max_result_lines < MAX_USEFUL_RESULT_LINES:
+        # Doubling alone may still not fit a long first match; beyond the
+        # cap the size limit cuts first, so a larger value returns nothing more.
+        suggested = min(
+            MAX_USEFUL_RESULT_LINES,
+            max(2 * max_result_lines, math.ceil(needed_chars / CHARS_PER_LINE)),
+        )
         hints.append(
             f"max_result_lines={suggested} returns more match text "
             f"(now {max_result_lines})"

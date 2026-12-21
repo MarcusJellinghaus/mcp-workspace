@@ -519,10 +519,13 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             Dict with matches (content search) or file list (file search),
             plus truncated flag if results were capped.
             Every result stays within an internal limit of 30,000 characters,
-            which no parameter lifts. When `truncated`, the result holds what
-            fits plus `total_files`, `matched_files` (top 20 as file + count),
-            `folders` (match counts per folder) and `hints` (pasteable
-            parameter changes that narrow the search).
+            which no parameter lifts. When `truncated`, the result holds the
+            leading entries that fit plus a summary. A content search adds
+            `total_files`, `matched_files` (top 20 as file + count), `folders`
+            (match counts per folder) and `hints` (pasteable parameter changes
+            that narrow the search). With output="files" it adds only
+            `folders` (file counts per folder) and `hints`. A glob-only search
+            adds only `folders` (file counts per folder), no `hints`.
             Adds a "glob_note" key when the glob matched no files and contains
             "{", which wildmatch treats literally, distinguishing that from a
             genuine no-such-file result.

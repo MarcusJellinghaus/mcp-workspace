@@ -4,8 +4,10 @@ from typing import Any
 
 from mcp_workspace.file_tools.search_limits import (
     MATCH_OVERHEAD,
+    MAX_USEFUL_RESULT_LINES,
     SUMMARY_CHAR_LIMIT,
     TOP_FOLDERS,
+    build_hints,
     drop_limit_hints,
     fit_prefix,
     folder_counts,
@@ -49,6 +51,48 @@ class TestDropLimitHints:
         ]
 
         assert drop_limit_hints(hints) == hints[:2]
+
+
+def _line_hints(max_result_lines: int, needed_chars: int) -> list[str]:
+    """Return the ``max_result_lines=`` hints of a max_result_lines cut.
+
+    Returns:
+        Hints starting with ``max_result_lines=``.
+    """
+    hints = build_hints(
+        output="matches",
+        context_lines=0,
+        cut_by="max_result_lines",
+        max_results=50,
+        max_result_lines=max_result_lines,
+        needed_chars=needed_chars,
+        glob=None,
+        folder=None,
+    )
+    return [h for h in hints if h.startswith("max_result_lines=")]
+
+
+class TestMaxResultLinesHint:
+    """The suggested ``max_result_lines`` stops where the size limit takes over."""
+
+    def test_default_suggests_at_most_cap(self) -> None:
+        """At the default 200 the suggestion is capped at 250, not 400."""
+        assert MAX_USEFUL_RESULT_LINES == 250
+
+        assert _line_hints(200, 24_100) == [
+            "max_result_lines=250 returns more match text (now 200)"
+        ]
+
+    def test_large_needed_chars_capped(self) -> None:
+        """A cut match needing more than the result limit still suggests 250."""
+        assert _line_hints(10, 50_000) == [
+            "max_result_lines=250 returns more match text (now 10)"
+        ]
+
+    def test_at_or_above_cap_no_hint(self) -> None:
+        """At or above 250 raising the value returns nothing more: no hint."""
+        assert _line_hints(MAX_USEFUL_RESULT_LINES, 40_000) == []
+        assert _line_hints(1_000, 130_000) == []
 
 
 class TestSummarize:

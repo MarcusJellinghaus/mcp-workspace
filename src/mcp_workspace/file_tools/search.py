@@ -460,7 +460,9 @@ def search_paths(
             are automatically treated as literal text.
         context_lines: Number of context lines around matches.
         max_results: Maximum number of results to return.
-        max_result_lines: Maximum total lines in result output.
+        max_result_lines: Character budget for match text:
+            ``max_result_lines × 120`` characters, within the 30,000-character
+            result limit. No effect with ``output="files"``.
         output: Content search returns the matches (``"matches"``) or only
             the matching file paths (``"files"``); see ``search_files``.
 
@@ -559,7 +561,9 @@ def search_files(
             (e.g. "def foo", "TODO.*fix")
         context_lines: Number of context lines around matches.
         max_results: Maximum number of results to return.
-        max_result_lines: Maximum total lines in result output.
+        max_result_lines: Character budget for match text:
+            ``max_result_lines × 120`` characters, within the 30,000-character
+            result limit. No effect with ``output="files"``.
         output: What a content search returns. ``"matches"`` (default):
             ``details`` with each match. ``"files"``: ``files``, the matching
             paths in file order, capped by ``max_results``; ``context_lines``
