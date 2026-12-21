@@ -11,6 +11,7 @@ from pathspec import GitIgnoreSpec, RegexPattern
 from mcp_workspace.file_tools.access_rules import GlobPattern, access_rules_warning
 from mcp_workspace.file_tools.file_access import list_accessible_files
 from mcp_workspace.file_tools.path_utils import normalize_path
+from mcp_workspace.file_tools.search_limits import cap_skipped
 
 # Deliberate internal cap with no lift parameter: search_files returns many
 # lines and a single pathological line must not crowd out the rest. Callers
@@ -104,8 +105,11 @@ def _search_content(
 
     Returns:
         content_search result dict. Carries a ``skipped_files`` key listing
-        project-relative paths that could not be read — a path rejected by the
-        security check, or an unreadable file — present only when non-empty.
+        the first 20 project-relative paths that could not be read — a path
+        rejected by the security check, or an unreadable file — and a
+        ``total_skipped_files`` key with their count, both present only when
+        any path was skipped. Capping ``skipped_files`` does not set
+        ``truncated``.
     """
     matches: list[dict[str, Any]] = []
     total_matches = 0
@@ -169,8 +173,7 @@ def _search_content(
         result["matched_files"] = [
             {"file": f, "lines": lns} for f, lns in files_map.items()
         ]
-    if skipped:
-        result["skipped_files"] = skipped
+    result.update(cap_skipped(skipped))
     return result
 
 
@@ -206,7 +209,8 @@ def search_paths(
         files: Relative, forward-slash paths to consider, in result order.
         read_lines: Returns the lines of one path, newlines kept. Raising
             ``UnicodeDecodeError`` skips the path silently; any other
-            ``ValueError`` or ``OSError`` reports it in ``skipped_files``.
+            ``ValueError`` or ``OSError`` reports it in ``skipped_files``
+            (first 20) and counts it in ``total_skipped_files``.
         glob: Glob pattern with gitignore/wildmatch semantics; see
             ``search_files``.
         pattern: Python regex to match file contents. Invalid regex patterns
@@ -306,9 +310,10 @@ def search_files(
         Dictionary with search results. Carries a ``glob_note`` key when the
         glob matched no files and contains ``{``, which wildmatch treats
         literally, distinguishing that from a genuine no-such-file result.
-        A content search carries a ``skipped_files`` key listing
+        A content search carries a ``skipped_files`` key listing the first 20
         project-relative paths that could not be read — a path rejected by the
-        security check, or an unreadable file — present only when non-empty.
+        security check, or an unreadable file — and a ``total_skipped_files``
+        key with their count, both present only when any path was skipped.
         Carries a "warning" key with the invalid-rules warning while
         .mcp-file-access is invalid.
 
