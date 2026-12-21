@@ -38,3 +38,23 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-21
+
+**Findings**:
+
+pr_info/steps/step_4.md:43 — medium — The scan's size stop counts only the raw `len(context)`. It ignores the per-entry `file`/`line`/indent overhead, so empty or short matching lines (pattern `^$` or `^`) with a raised `max_results` never reach it. Collection then runs up to `max_results` entries, and `fit_prefix` runs about 17 pure-Python `json.dumps(indent=2)` passes over a list that can hold 100k entries. That contradicts the claim at `summary.md:32-35` that the stop "bounds memory and fitting cost when the parameters are raised". Fix: add a per-match overhead (path length plus a fixed constant) to the size-check tally. The tally stays a lower bound of the JSON size. Also add a test with empty matching lines and `max_results=100_000`.
+pr_info/steps/step_3.md:73 — low — When the first match alone exceeds the `max_result_lines` budget, the hint `max_result_lines=<2N>` can still be too small: with N=1 and a 550-character line, 240 characters still don't fit. The issue requires each hint to be something the caller can act on. Fix: suggest at least `ceil((chars_used + len(context)) / 120)`, or `2N` if that is larger, and assert the suggested value in the "first match larger than the budget" test (`step_3.md:102`).
+
+**Decisions**:
+
+tasks
+
+- pr_info/steps/step_4.md:43 — Make the scan's size-stop tally count a per-match overhead as well as `len(context)`: the path length plus a fixed constant for the `file`/`line`/indent JSON overhead. The tally must stay a lower bound of the serialized JSON size. Update summary.md:32-35 if needed so the bounding claim matches. Add a test with empty matching lines (pattern `^$` or `^`) and `max_results=100_000` that asserts the scan stops early on size instead of collecting up to `max_results` entries.
+- pr_info/steps/step_3.md:73 — When the first match alone exceeds the `max_result_lines` budget, compute the suggested value as `max(2N, ceil((chars_used + len(context)) / 120))` so the hinted value actually fits the match. In the 'first match larger than the budget' test (step_3.md:102), assert the exact suggested `max_result_lines=` value.
+
+**Changes**:
+
+applied
+applied
+applied
