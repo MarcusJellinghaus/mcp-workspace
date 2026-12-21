@@ -95,6 +95,55 @@ def _match_glob(glob: str, files: list[str]) -> list[str]:
     return [f for f in files if spec.match_file(f)]
 
 
+# Characters with a wildmatch meaning; a literal path must escape them.
+_GLOB_SPECIAL = frozenset("\\[]*?!#")
+
+
+def _escape_glob(path: str) -> str:
+    r"""Backslash-escape wildmatch special characters in a literal path.
+
+    Args:
+        path: Literal path text.
+
+    Returns:
+        ``path`` with each of ``\ [ ] * ? ! #`` prefixed by a backslash.
+    """
+    return "".join("\\" + ch if ch in _GLOB_SPECIAL else ch for ch in path)
+
+
+def _glob_hint(
+    files: list[str], matched: list[str], glob: str | None, folder: str
+) -> str | None:
+    """Build a glob limiting the caller's search to folder, if one is exact.
+
+    The candidate keeps the last segment of the caller's glob below the
+    anchored, escaped folder. It is returned only if it matches exactly the
+    caller's glob matches inside that folder, so a pasted hint never widens
+    or silently changes the search.
+
+    Args:
+        files: Every path the search considered.
+        matched: The paths the caller's glob matched (all of ``files``
+            without a glob).
+        glob: The caller's glob, or ``None``.
+        folder: Folder to limit the search to, ending with ``/``.
+
+    Returns:
+        The glob, or ``None`` if the candidate does not match exactly.
+    """
+    last = "*" if glob is None else (glob.rstrip("/").rsplit("/", 1)[-1] or "*")
+    if last == "**":
+        # "/src/pkg/**/*" already matches at any depth
+        last = "*"
+    candidate = "/" + _escape_glob(folder.rstrip("/")) + "/**/" + last
+    expected = {p for p in matched if p.startswith(folder)}
+    try:
+        actual = set(_match_glob(candidate, files))
+    except ValueError:
+        return None
+    return candidate if actual == expected else None
+
+
 @dataclass
 class _Scan:
     """Outcome of walking the files of a content search.
@@ -218,6 +267,7 @@ def _content_result(
     max_result_lines: int,
     note: str | None,
     glob_note: str | None,
+    glob_for: Callable[[str], str | None],
 ) -> dict[str, Any]:
     """Build the content_search result of a scan, fitted to the size limit.
 
@@ -228,6 +278,8 @@ def _content_result(
         max_result_lines: ``max_result_lines`` the search used.
         note: Literal-pattern note, or ``None``.
         glob_note: Zero-match glob note, or ``None``.
+        glob_for: Returns a glob limiting the search to a folder, or
+            ``None``; feeds the glob hint.
 
     Returns:
         content_search result dict of at most ``RESULT_CHAR_LIMIT``
@@ -269,6 +321,7 @@ def _content_result(
             max_results=max_results,
             max_result_lines=max_result_lines,
             needed_chars=scan.needed_chars,
+            glob_for=glob_for,
         )
     )
     if fit_prefix(result, "details", RESULT_CHAR_LIMIT):
@@ -360,6 +413,7 @@ def search_paths(
             max_result_lines=max_result_lines,
             note=note,
             glob_note=glob_note,
+            glob_for=functools.partial(_glob_hint, files, matched, glob),
         )
 
     # File search mode: glob only

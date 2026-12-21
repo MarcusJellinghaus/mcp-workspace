@@ -69,6 +69,7 @@ class TestSummarize:
             max_results=50,
             max_result_lines=200,
             needed_chars=0,
+            glob_for=lambda _folder: None,
         )
 
         assert result_size(summary) <= SUMMARY_CHAR_LIMIT

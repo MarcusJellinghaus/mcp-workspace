@@ -3,6 +3,7 @@
 import json
 import math
 from collections import Counter
+from collections.abc import Callable
 from typing import Any, Literal
 
 # Largest search result, in characters of its indent=2 JSON text. Keeps a
@@ -142,6 +143,8 @@ def build_hints(
     max_results: int,
     max_result_lines: int,
     needed_chars: int,
+    glob: str | None,
+    folder: str | None,
 ) -> list[str]:
     """Build the narrowing hints of a truncated content search, in fixed order.
 
@@ -155,6 +158,8 @@ def build_hints(
         max_result_lines: ``max_result_lines`` the search used.
         needed_chars: Character budget the cut match would have needed, at
             a ``max_result_lines`` cut.
+        glob: Glob limiting the search to ``folder``, or ``None``.
+        folder: Folder ``glob`` limits the search to, or ``None``.
 
     Returns:
         Hint strings.
@@ -162,6 +167,8 @@ def build_hints(
     hints = ['output="files" returns only the matching file paths']
     if context_lines > 0:
         hints.append(f"context_lines=0 shortens each match (now {context_lines})")
+    if glob is not None and folder is not None:
+        hints.append(f'glob="{glob}" limits the search to {folder}')
     if cut_by == "max_results":
         hints.append(
             f"max_results={2 * max_results} returns more results (now {max_results})"
@@ -199,6 +206,7 @@ def summarize(
     max_results: int,
     max_result_lines: int,
     needed_chars: int,
+    glob_for: Callable[[str], str | None],
 ) -> dict[str, Any]:
     """Build the summary keys of a truncated content search.
 
@@ -210,21 +218,28 @@ def summarize(
         max_result_lines: ``max_result_lines`` the search used.
         needed_chars: Character budget the cut match would have needed, at
             a ``max_result_lines`` cut.
+        glob_for: Returns a glob limiting the search to the given folder, or
+            ``None`` if no exact one exists. Called for the largest folder.
 
     Returns:
         ``total_files``, ``matched_files``, ``folders`` and ``hints``; the
         lists are shortened so the dict stays within ``SUMMARY_CHAR_LIMIT``.
     """
+    folders = folder_counts(counts)
+    folder = folders[0]["folder"] if folders else None
+    glob = glob_for(folder) if folder is not None else None
     summary: dict[str, Any] = {
         "total_files": len(counts),
         "matched_files": top_files(counts),
-        "folders": folder_counts(counts),
+        "folders": folders,
         "hints": build_hints(
             context_lines=context_lines,
             cut_by=cut_by,
             max_results=max_results,
             max_result_lines=max_result_lines,
             needed_chars=needed_chars,
+            glob=glob,
+            folder=folder,
         ),
     }
     fit_prefix(summary, "matched_files", SUMMARY_CHAR_LIMIT)
