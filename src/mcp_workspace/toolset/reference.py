@@ -9,7 +9,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
 
 from mcp_coder_utils.log_utils import log_function_call
 from mcp_coder_utils.tool_spec import ToolSink, tool_spec
@@ -458,7 +458,10 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         context_lines: Annotated[
             int,
             Field(
-                description="Lines of context around each match (0 = match line only)"
+                description=(
+                    "Lines of context around each match (0 = match line only). "
+                    'No effect with output="files".'
+                )
             ),
         ] = 0,
         max_results: Annotated[
@@ -468,8 +471,25 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             ),
         ] = 50,
         max_result_lines: Annotated[
-            int, Field(description="Hard cap on total output lines (default 200)")
+            int,
+            Field(
+                description=(
+                    "Character budget for match text: max_result_lines × 120 "
+                    'characters (default 200). No effect with output="files".'
+                )
+            ),
         ] = 200,
+        output: Annotated[
+            Literal["matches", "files"],
+            Field(
+                description=(
+                    '"matches" (default): matching lines in `details`. "files": '
+                    "only the paths of matching files in `files`, plus "
+                    "`total_matches`; context_lines and max_result_lines have no "
+                    "effect. No effect without `pattern`."
+                )
+            ),
+        ] = "matches",
     ) -> dict[str, Any]:
         """Search file contents by regex and/or find files by glob pattern in a reference project.
 
@@ -498,12 +518,21 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         Returns:
             Dict with matches (content search) or file list (file search),
             plus truncated flag if results were capped.
+            Every result stays within an internal limit of 30,000 characters,
+            which no parameter lifts. When `truncated`, the result holds the
+            leading entries that fit plus a summary. A content search adds
+            `total_files`, `matched_files` (top 20 as file + count), `folders`
+            (match counts per folder) and `hints` (pasteable parameter changes
+            that narrow the search). With output="files" it adds only
+            `folders` (file counts per folder) and `hints`. A glob-only search
+            adds only `folders` (file counts per folder), no `hints`.
             Adds a "glob_note" key when the glob matched no files and contains
             "{", which wildmatch treats literally, distinguishing that from a
             genuine no-such-file result.
-            A content search adds a "skipped_files" key listing project-relative
-            paths that could not be read — a path rejected by the security check,
-            or an unreadable file — present only when non-empty.
+            A content search adds a "skipped_files" key listing the first 20
+            project-relative paths that could not be read — a path rejected by
+            the security check, or an unreadable file — with
+            "total_skipped_files", present only when non-empty.
             Adds a "freshness" key only when the fetch failed or the repo has
             no usable origin default branch (the local folder is then read).
             A local-folder search includes the gitignored paths its
@@ -527,6 +556,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 context_lines,
                 max_results,
                 max_result_lines,
+                output=output,
             )
 
         def local(ref_path: Path) -> dict[str, Any]:
@@ -537,6 +567,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 context_lines=context_lines,
                 max_results=max_results,
                 max_result_lines=max_result_lines,
+                output=output,
             )
 
         result, notes = await _reference_call(ctx, reference_name, at_ref, local)

@@ -159,6 +159,15 @@ class TestSearchSemanticsAtRef:
         assert result["total_matches"] == 3
         assert [m["file"] for m in result["matched_files"]] == order
 
+    async def test_output_files_in_ls_tree_order(
+        self, hits_work: Path, make_tools: MakeTools
+    ) -> None:
+        tools = ref_tools(make_tools, hits_work)
+
+        result = await search_ref(tools, pattern="hit", output="files")
+        assert result["mode"] == "content_search"
+        assert result["files"] == ["a/x.txt", "b.txt", "c.txt"]
+
     async def test_file_search_truncation_in_ls_tree_order(
         self, hits_work: Path, make_tools: MakeTools
     ) -> None:
