@@ -1,0 +1,101 @@
+"""Tests for the pure size and summary helpers in search_limits."""
+
+from typing import Any
+
+from mcp_workspace.file_tools.search_limits import (
+    TOP_FOLDERS,
+    fit_prefix,
+    folder_counts,
+    result_size,
+)
+
+
+class TestFolderCounts:
+    """Folders are grouped one level below the common parent of the paths."""
+
+    def test_groups_below_common_parent(self) -> None:
+        """Paths under ``src/a`` and ``src/b`` give ``src/a/`` and ``src/b/``."""
+        counts = {
+            "src/a/x.py": 1,
+            "src/a/deep/y.py": 2,
+            "src/b/z.py": 4,
+        }
+
+        assert folder_counts(counts) == [
+            {"folder": "src/b/", "count": 4},
+            {"folder": "src/a/", "count": 3},
+        ]
+
+    def test_flat_list_gives_empty(self) -> None:
+        """Files all in one folder have no subfolder to group by."""
+        assert folder_counts({"a.py": 1, "b.py": 2}) == []
+        assert folder_counts({"src/a.py": 1, "src/b.py": 2}) == []
+
+    def test_files_in_parent_not_grouped(self) -> None:
+        """A file directly in the common parent is left out of the counts."""
+        counts = {"README.md": 5, "src/a.py": 1, "tests/t.py": 2}
+
+        assert folder_counts(counts) == [
+            {"folder": "tests/", "count": 2},
+            {"folder": "src/", "count": 1},
+        ]
+
+    def test_ties_keep_first_seen_order(self) -> None:
+        """Equal counts keep the order the folders first appear in."""
+        counts = {"b/x.py": 1, "a/y.py": 1, "c/z.py": 1}
+
+        assert [f["folder"] for f in folder_counts(counts)] == ["b/", "a/", "c/"]
+
+    def test_capped_at_top_folders(self) -> None:
+        """At most TOP_FOLDERS folders are returned, the largest first."""
+        counts = {f"d{i:02d}/f.py": i for i in range(TOP_FOLDERS + 5)}
+
+        result = folder_counts(counts)
+
+        assert len(result) == TOP_FOLDERS
+        assert result[0] == {"folder": f"d{TOP_FOLDERS + 4:02d}/", "count": 14}
+
+    def test_empty_counts(self) -> None:
+        """No paths give no folders."""
+        assert folder_counts({}) == []
+
+
+class TestFitPrefix:
+    """``fit_prefix`` keeps the longest leading slice within the limit."""
+
+    def test_escape_heavy_list(self) -> None:
+        """Escaped characters are counted; one more entry would not fit."""
+        items = ['"\\' * 10 for _ in range(500)]
+        result: dict[str, Any] = {"mode": "file_search", "files": items}
+        limit = 5_000
+
+        dropped = fit_prefix(result, "files", limit)
+
+        assert dropped is True
+        kept = len(result["files"])
+        assert result["files"] == items[:kept]
+        assert result_size(result) <= limit
+        assert result_size({**result, "files": items[: kept + 1]}) > limit
+
+    def test_fits_unchanged(self) -> None:
+        """A result within the limit is left as is."""
+        items = ["a", "b"]
+        result: dict[str, Any] = {"files": items}
+
+        assert fit_prefix(result, "files", 1_000) is False
+        assert result["files"] == ["a", "b"]
+
+    def test_nothing_fits(self) -> None:
+        """When even one entry is too large, the list is emptied."""
+        result: dict[str, Any] = {"files": ["x" * 200]}
+
+        assert fit_prefix(result, "files", 50) is True
+        assert result["files"] == []
+
+
+class TestResultSize:
+    """``result_size`` measures the indent=2 JSON text."""
+
+    def test_counts_escapes(self) -> None:
+        """Non-ASCII text is measured in its escaped form."""
+        assert result_size({"t": "ä"}) > result_size({"t": "a"})

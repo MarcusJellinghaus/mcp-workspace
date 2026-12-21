@@ -11,7 +11,13 @@ from pathspec import GitIgnoreSpec, RegexPattern
 from mcp_workspace.file_tools.access_rules import GlobPattern, access_rules_warning
 from mcp_workspace.file_tools.file_access import list_accessible_files
 from mcp_workspace.file_tools.path_utils import normalize_path
-from mcp_workspace.file_tools.search_limits import cap_skipped
+from mcp_workspace.file_tools.search_limits import (
+    RESULT_CHAR_LIMIT,
+    cap_skipped,
+    fit_prefix,
+    folder_counts,
+    result_size,
+)
 
 # Deliberate internal cap with no lift parameter: search_files returns many
 # lines and a single pathological line must not crowd out the rest. Callers
@@ -274,6 +280,12 @@ def search_paths(
     }
     if glob_note is not None:
         file_result["glob_note"] = glob_note
+
+    if result_size(file_result) > RESULT_CHAR_LIMIT:
+        file_result["truncated"] = True
+    if file_result["truncated"]:
+        file_result["folders"] = folder_counts(dict.fromkeys(matched, 1))
+        fit_prefix(file_result, "files", RESULT_CHAR_LIMIT)
 
     return file_result
 
