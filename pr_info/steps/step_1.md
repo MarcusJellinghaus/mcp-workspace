@@ -98,9 +98,13 @@ def test_unattended_excludes_github_integration() -> None:
 
 Run it with
 `run_pytest_check(extra_args=["-p", "no:cacheprovider", ".scratch/test_probe_513_external_markers.py"])`.
-It must pass. Delete the probe file (`delete_this_file`) before committing. If
-`PythonToolkit` does not accept the config (older mcp-tools-py installed), write
-one line to `pr_info/.blocked.txt` and stop.
+It must pass. Delete the probe file (`delete_this_file`) before committing.
+
+An older mcp-tools-py accepts the config in `PythonToolkit(config)` but ignores
+it in `prompt_fragments()`. If the config assertion passes and
+`assert "not github_integration" in text` fails, write one line to
+`pr_info/.blocked.txt` (installed mcp-tools-py lacks `external-markers`
+support; reinstall needed) and stop. Do not change the config and do not commit.
 
 ## Tests
 
