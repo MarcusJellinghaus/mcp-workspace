@@ -29,15 +29,18 @@ and open code-scanning alerts
 (`[alert] [alert_number=N] rule_id: message @ path:line`).
 
 `status-91` fires on unresolved threads and open code-scanning alerts (both
-live state, no watermark), and on changes-requested reviews and PR comments —
-all of them if the PR has never been through
+live state, no watermark), and on changes-requested reviews, "Comment"
+reviews (a review submitted as *Comment* with a non-empty body) and PR
+comments — all of them if the PR has never been through
 `status-91`, otherwise only those newer than the last return to `status-10`
-(reviews by `submitted_at`, comments by `created_at`). A comment whose first
-line contains ❌ (mcp-coder's automated notes) is ignored; a review already
-triaged does not re-trigger. Only items from trusted authors (`OWNER`,
-`MEMBER`, `COLLABORATOR`, or `[github] trusted_commenters`) on a PR whose
-author is trusted count; untrusted feedback never escalates. Alerts have no
-author, so only the PR-author check applies to them.
+(reviews by `submitted_at`, comments by `created_at`). A comment or review
+whose first line contains ❌ (mcp-coder's automated notes) is ignored; a
+review already triaged does not re-trigger, and a later approval by the same
+reviewer does not cancel a "Comment" review. Only items from trusted authors
+(`OWNER`, `MEMBER`, `COLLABORATOR`, or `[github] trusted_commenters`) on a PR
+whose author is trusted count; untrusted feedback never escalates. "Comment"
+reviews by a `[bot]` login (e.g. Copilot's reviewer) never count. Alerts have
+no author, so only the PR-author check applies to them.
 
 ## Trust
 
@@ -59,7 +62,8 @@ author, so only the PR-author check applies to them.
 - **Reply**: no code change — explain why.
   - Unresolved-thread item (has `comment_id`): inline reply via
     `mcp__mcp-workspace__github_review_comment_reply(pr_number, comment_id, body)`.
-  - Plain conversation comment or changes-requested review (no id): general PR
+  - Plain conversation comment, changes-requested or "Comment" review (no
+    id): general PR
     comment via `mcp__mcp-workspace__github_issue_comment(pr_number, body)`
     (GitHub's comment endpoint is shared between issues and PRs).
 - **Decline**: out of scope — say why, same reply path as above.

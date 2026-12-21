@@ -67,3 +67,15 @@ If the issue contains a `### Base Branch` section:
 - Potential implementation approaches
 - Questions that need clarification
 - Impact on existing code
+- Measure before deciding: a question that rests on runtime behaviour (speed, startup time,
+  resource use) gets a scratch test that times every variant inside one serial run — parallel
+  runs are noisy. Report what was measured; if it could not be measured, say so.
+- New dependency for its own implement run: if the issue adds a package, extra or system
+  library that its own tests need on CI or build executors, report a dependency finding
+  ("needs a dependency its own implement run lacks").
+- Timing assertions: a test with a time bound asserts it only in serial runs (not inside
+  parallel workers), and without coverage instrumentation or with headroom for it; its
+  functional checks always run.
+- Sibling code named in the text: each symbol, column or module the issue uses from an
+  **open** sibling issue makes that sibling a native blocker ("Blocked by"), not just a
+  mention. From a merged sibling, check that its code is on the base branch.

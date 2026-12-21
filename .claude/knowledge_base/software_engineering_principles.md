@@ -19,6 +19,7 @@
 
 - **Clean Code, DRY, KISS** — encourage these consistently.
 - **YAGNI** — don't build for hypothetical future requirements.
+- **Choosing between options:** when unsure, pick the one that is cleaner, simpler, avoids duplication and is idiomatic for the language.
 - **Test behavior, not implementation.** Cover the contract, not every corner.
 - **Prefer readable code over comments.** If the code needs a comment to be understood, first try to make the code clearer. Add comments only when the *why* isn't obvious from the code itself.
 - **Code duplication should be avoided**, especially when refactoring. No need to keep old interfaces.
