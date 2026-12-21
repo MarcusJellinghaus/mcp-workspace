@@ -64,6 +64,7 @@ class TestSummarize:
 
         summary = summarize(
             counts,
+            output="matches",
             context_lines=0,
             cut_by="max_results",
             max_results=50,

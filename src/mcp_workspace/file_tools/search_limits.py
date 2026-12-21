@@ -33,8 +33,15 @@ MATCH_OVERHEAD = 60
 # Hints that suggest lifting a limit start with these parameter names.
 _LIMIT_HINT_PREFIXES = ("max_results=", "max_result_lines=")
 
+# Hint given when no specific one applies, so a truncated result always
+# tells the caller how to narrow it.
+FALLBACK_HINT = "a more specific pattern narrows the result"
+
 # The limit that cut the list of returned matches first.
 CutBy = Literal["max_results", "max_result_lines", "size"]
+
+# What a content search returns: the matches, or only the matching paths.
+SearchOutput = Literal["matches", "files"]
 
 # A run over a tree of unreadable files (permissions, broken links) must not
 # turn the skipped list into the bulk of the result; the total keeps the count.
@@ -138,6 +145,7 @@ def top_files(counts: dict[str, int]) -> list[dict[str, Any]]:
 
 def build_hints(
     *,
+    output: SearchOutput,
     context_lines: int,
     cut_by: CutBy,
     max_results: int,
@@ -149,9 +157,11 @@ def build_hints(
     """Build the narrowing hints of a truncated content search, in fixed order.
 
     Each hint is pasteable; the one naming a limit starts with the parameter
-    name so it can be removed by prefix.
+    name so it can be removed by prefix. With ``output="files"`` the hints
+    about the files mode and ``context_lines`` do not apply.
 
     Args:
+        output: What the search returns, matches or file paths.
         context_lines: Context lines the search used.
         cut_by: The limit that cut the returned matches first.
         max_results: ``max_results`` the search used.
@@ -162,11 +172,13 @@ def build_hints(
         folder: Folder ``glob`` limits the search to, or ``None``.
 
     Returns:
-        Hint strings.
+        Hint strings; ``[FALLBACK_HINT]`` when no other hint applies.
     """
-    hints = ['output="files" returns only the matching file paths']
-    if context_lines > 0:
-        hints.append(f"context_lines=0 shortens each match (now {context_lines})")
+    hints: list[str] = []
+    if output == "matches":
+        hints.append('output="files" returns only the matching file paths')
+        if context_lines > 0:
+            hints.append(f"context_lines=0 shortens each match (now {context_lines})")
     if glob is not None and folder is not None:
         hints.append(f'glob="{glob}" limits the search to {folder}')
     if cut_by == "max_results":
@@ -180,7 +192,7 @@ def build_hints(
             f"max_result_lines={suggested} returns more match text "
             f"(now {max_result_lines})"
         )
-    return hints
+    return hints or [FALLBACK_HINT]
 
 
 def drop_limit_hints(hints: list[str]) -> list[str]:
@@ -193,14 +205,17 @@ def drop_limit_hints(hints: list[str]) -> list[str]:
         hints: Hint strings, in order.
 
     Returns:
-        The hints not starting with ``max_results=`` or ``max_result_lines=``.
+        The hints not starting with ``max_results=`` or ``max_result_lines=``;
+        ``[FALLBACK_HINT]`` if none remain.
     """
-    return [h for h in hints if not h.startswith(_LIMIT_HINT_PREFIXES)]
+    kept = [h for h in hints if not h.startswith(_LIMIT_HINT_PREFIXES)]
+    return kept or [FALLBACK_HINT]
 
 
 def summarize(
     counts: dict[str, int],
     *,
+    output: SearchOutput,
     context_lines: int,
     cut_by: CutBy,
     max_results: int,
@@ -211,7 +226,9 @@ def summarize(
     """Build the summary keys of a truncated content search.
 
     Args:
-        counts: Matches per path, in file order; files with no match absent.
+        counts: Count per path, in file order; files with no match absent.
+            The folder counts sum these, so pass 1 per file to count files.
+        output: What the search returns, matches or file paths.
         context_lines: Context lines the search used.
         cut_by: The limit that cut the returned matches first.
         max_results: ``max_results`` the search used.
@@ -224,15 +241,20 @@ def summarize(
     Returns:
         ``total_files``, ``matched_files``, ``folders`` and ``hints``; the
         lists are shortened so the dict stays within ``SUMMARY_CHAR_LIMIT``.
+        With ``output="files"`` only ``folders`` and ``hints``: the files
+        result lists the paths and carries ``total_files`` itself.
     """
     folders = folder_counts(counts)
     folder = folders[0]["folder"] if folders else None
     glob = glob_for(folder) if folder is not None else None
-    summary: dict[str, Any] = {
-        "total_files": len(counts),
-        "matched_files": top_files(counts),
+    summary: dict[str, Any] = {}
+    if output == "matches":
+        summary["total_files"] = len(counts)
+        summary["matched_files"] = top_files(counts)
+    summary |= {
         "folders": folders,
         "hints": build_hints(
+            output=output,
             context_lines=context_lines,
             cut_by=cut_by,
             max_results=max_results,
@@ -242,7 +264,8 @@ def summarize(
             folder=folder,
         ),
     }
-    fit_prefix(summary, "matched_files", SUMMARY_CHAR_LIMIT)
+    if "matched_files" in summary:
+        fit_prefix(summary, "matched_files", SUMMARY_CHAR_LIMIT)
     fit_prefix(summary, "folders", SUMMARY_CHAR_LIMIT)
     return summary
 

@@ -17,6 +17,7 @@ from mcp_workspace.file_tools.search_limits import (
     MATCH_OVERHEAD,
     RESULT_CHAR_LIMIT,
     CutBy,
+    SearchOutput,
     cap_skipped,
     drop_limit_hints,
     fit_prefix,
@@ -259,6 +260,87 @@ def _scan(
     return scan
 
 
+def _add_notes(
+    result: dict[str, Any], scan: _Scan, note: str | None, glob_note: str | None
+) -> None:
+    """Add the optional note, glob_note and skipped-files keys to a result.
+
+    Added before fitting, so the fitted result includes them.
+
+    Args:
+        result: content_search result dict, modified in place.
+        scan: Outcome of ``_scan``.
+        note: Literal-pattern note, or ``None``.
+        glob_note: Zero-match glob note, or ``None``.
+    """
+    if note is not None:
+        result["note"] = note
+    if glob_note is not None:
+        result["glob_note"] = glob_note
+    result.update(cap_skipped(scan.skipped))
+
+
+def _files_result(
+    scan: _Scan,
+    *,
+    max_results: int,
+    note: str | None,
+    glob_note: str | None,
+    glob_for: Callable[[str], str | None],
+) -> dict[str, Any]:
+    """Build the output="files" content_search result, fitted to the size limit.
+
+    Lists the matching paths in file order, capped by ``max_results``. The
+    scan's matches and their cut do not apply: ``context_lines`` and
+    ``max_result_lines`` shape match text only.
+
+    Args:
+        scan: Outcome of ``_scan``.
+        max_results: Maximum number of paths to return.
+        note: Literal-pattern note, or ``None``.
+        glob_note: Zero-match glob note, or ``None``.
+        glob_for: Returns a glob limiting the search to a folder, or
+            ``None``; feeds the glob hint.
+
+    Returns:
+        ``files``, ``total_files``, ``total_matches`` and ``truncated``; when
+        truncated also ``folders`` (counting files) and ``hints``.
+    """
+    paths = list(scan.counts)
+    result: dict[str, Any] = {
+        "mode": "content_search",
+        "files": paths[:max_results],
+        "total_files": len(paths),
+        "total_matches": scan.total,
+        "truncated": len(paths) > max_results,
+    }
+    _add_notes(result, scan, note, glob_note)
+
+    cut_by: CutBy | None = "max_results" if result["truncated"] else None
+    if cut_by is None and result_size(result) > RESULT_CHAR_LIMIT:
+        cut_by = "size"
+    if cut_by is None:
+        return result
+
+    result["truncated"] = True
+    result.update(
+        summarize(
+            # Folders count files here, not matches.
+            dict.fromkeys(scan.counts, 1),
+            output="files",
+            context_lines=0,
+            cut_by=cut_by,
+            max_results=max_results,
+            max_result_lines=0,
+            needed_chars=0,
+            glob_for=glob_for,
+        )
+    )
+    if fit_prefix(result, "files", RESULT_CHAR_LIMIT):
+        result["hints"] = drop_limit_hints(result["hints"])
+    return result
+
+
 def _content_result(
     scan: _Scan,
     *,
@@ -268,6 +350,7 @@ def _content_result(
     note: str | None,
     glob_note: str | None,
     glob_for: Callable[[str], str | None],
+    output: SearchOutput,
 ) -> dict[str, Any]:
     """Build the content_search result of a scan, fitted to the size limit.
 
@@ -280,6 +363,8 @@ def _content_result(
         glob_note: Zero-match glob note, or ``None``.
         glob_for: Returns a glob limiting the search to a folder, or
             ``None``; feeds the glob hint.
+        output: ``"files"`` returns the matching paths instead of the
+            matches; see ``_files_result``.
 
     Returns:
         content_search result dict of at most ``RESULT_CHAR_LIMIT``
@@ -293,18 +378,22 @@ def _content_result(
         any path was skipped. Capping ``skipped_files`` does not set
         ``truncated``.
     """
+    if output == "files":
+        return _files_result(
+            scan,
+            max_results=max_results,
+            note=note,
+            glob_note=glob_note,
+            glob_for=glob_for,
+        )
+
     result: dict[str, Any] = {
         "mode": "content_search",
         "details": scan.matches,
         "total_matches": scan.total,
         "truncated": False,
     }
-    # Counted before fitting, so the fitted result includes them.
-    if note is not None:
-        result["note"] = note
-    if glob_note is not None:
-        result["glob_note"] = glob_note
-    result.update(cap_skipped(scan.skipped))
+    _add_notes(result, scan, note, glob_note)
 
     cut_by = scan.cut_by
     if cut_by is None and result_size(result) > RESULT_CHAR_LIMIT:
@@ -316,6 +405,7 @@ def _content_result(
     result.update(
         summarize(
             scan.counts,
+            output="matches",
             context_lines=context_lines,
             cut_by=cut_by,
             max_results=max_results,
@@ -352,6 +442,7 @@ def search_paths(
     context_lines: int = 0,
     max_results: int = 50,
     max_result_lines: int = 200,
+    output: SearchOutput = "matches",
 ) -> dict[str, Any]:
     """Search a given file list by glob and/or content regex.
 
@@ -370,6 +461,8 @@ def search_paths(
         context_lines: Number of context lines around matches.
         max_results: Maximum number of results to return.
         max_result_lines: Maximum total lines in result output.
+        output: Content search returns the matches (``"matches"``) or only
+            the matching file paths (``"files"``); see ``search_files``.
 
     Returns:
         Dictionary with search results, with the same keys as
@@ -414,6 +507,7 @@ def search_paths(
             note=note,
             glob_note=glob_note,
             glob_for=functools.partial(_glob_hint, files, matched, glob),
+            output=output,
         )
 
     # File search mode: glob only
@@ -445,6 +539,7 @@ def search_files(
     context_lines: int = 0,
     max_results: int = 50,
     max_result_lines: int = 200,
+    output: SearchOutput = "matches",
 ) -> dict[str, Any]:
     """Search file contents by regex and/or find files by glob pattern.
 
@@ -465,9 +560,21 @@ def search_files(
         context_lines: Number of context lines around matches.
         max_results: Maximum number of results to return.
         max_result_lines: Maximum total lines in result output.
+        output: What a content search returns. ``"matches"`` (default):
+            ``details`` with each match. ``"files"``: ``files``, the matching
+            paths in file order, capped by ``max_results``; ``context_lines``
+            and ``max_result_lines`` have no effect. A glob-only search
+            ignores it.
 
     Returns:
-        Dictionary with search results. Carries a ``glob_note`` key when the
+        Dictionary with search results, at most 30,000 characters of
+        indent=2 JSON before ``warning`` is added. A truncated result keeps
+        the leading entries that fit. A truncated content search adds
+        ``folders`` (top 10 below the common parent, counting matches, or
+        files with ``output="files"``) and ``hints`` (pasteable narrowing
+        suggestions); with ``output="matches"`` also ``total_files`` and
+        ``matched_files`` (top 20 files by match count). A truncated glob-only
+        search adds ``folders`` counting files. Carries a ``glob_note`` key when the
         glob matched no files and contains ``{``, which wildmatch treats
         literally, distinguishing that from a genuine no-such-file result.
         A content search carries a ``skipped_files`` key listing the first 20
@@ -498,6 +605,7 @@ def search_files(
         context_lines,
         max_results,
         max_result_lines,
+        output,
     )
     if warning is not None:
         result["warning"] = warning

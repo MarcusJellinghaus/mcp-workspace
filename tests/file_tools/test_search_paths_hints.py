@@ -5,6 +5,11 @@ from collections.abc import Callable
 from typing import Any
 
 from mcp_workspace.file_tools.search import search_paths
+from mcp_workspace.file_tools.search_limits import (
+    FALLBACK_HINT,
+    RESULT_CHAR_LIMIT,
+    result_size,
+)
 
 _GLOB_HINT = re.compile(r'^glob="(?P<glob>.*)" limits the search to (?P<folder>.*)$')
 
@@ -179,3 +184,146 @@ class TestGlobHint:
         assert result["truncated"] is True
         assert result["folders"] == []
         assert _glob_hint(result) is None
+
+
+class TestOutputFiles:
+    """output="files" returns the matching paths instead of the matches."""
+
+    def test_small_search(self) -> None:
+        """Paths in file order with totals; no match details or top files."""
+        contents = {
+            "b/x.py": ["target\n", "target\n"],
+            "a/none.py": ["other\n"],
+            "a/y.py": ["target\n"],
+        }
+
+        result = search_paths(
+            list(contents), _reader(contents), pattern="target", output="files"
+        )
+
+        assert result == {
+            "mode": "content_search",
+            "files": ["b/x.py", "a/y.py"],
+            "total_files": 2,
+            "total_matches": 3,
+            "truncated": False,
+        }
+
+    def test_cut_by_max_results(self) -> None:
+        """A max_results cut adds folders and a max_results= hint, no files hint."""
+        contents = {
+            "a/1.py": ["target\n"],
+            "a/2.py": ["target\n"],
+            "b/1.py": ["target\n"],
+        }
+
+        result = search_paths(
+            list(contents),
+            _reader(contents),
+            pattern="target",
+            max_results=2,
+            output="files",
+        )
+
+        assert result["truncated"] is True
+        assert result["files"] == ["a/1.py", "a/2.py"]
+        assert result["total_files"] == 3
+        assert "matched_files" not in result
+        assert "details" not in result
+        assert result["folders"]
+        assert "max_results=4 returns more results (now 2)" in result["hints"]
+        assert not any(h.startswith('output="files"') for h in result["hints"])
+
+    def test_folder_counts_are_file_counts(self) -> None:
+        """Folders count matching files, not matches."""
+        contents = {
+            "a/1.py": ["target\n"] * 5,
+            "a/2.py": ["target\n"] * 5,
+            "b/1.py": ["target\n"],
+        }
+
+        result = search_paths(
+            list(contents),
+            _reader(contents),
+            pattern="target",
+            max_results=1,
+            output="files",
+        )
+
+        assert result["folders"] == [
+            {"folder": "a/", "count": 2},
+            {"folder": "b/", "count": 1},
+        ]
+
+    def test_size_cut(self) -> None:
+        """2,000 long paths are fitted to the limit; no max_results= hint."""
+        contents = {
+            f"dir_{i % 5}/" + "p" * 120 + f"/{i:04d}.py": ["target\n"]
+            for i in range(2000)
+        }
+
+        result = search_paths(
+            list(contents),
+            _reader(contents),
+            pattern="target",
+            max_results=5000,
+            output="files",
+        )
+
+        assert result_size(result) <= RESULT_CHAR_LIMIT
+        assert result["truncated"] is True
+        assert result["total_files"] == 2000
+        assert 0 < len(result["files"]) < 2000
+        assert result["hints"]
+        assert not any(h.startswith("max_results=") for h in result["hints"])
+
+    def test_size_cut_flat_folder_fallback_hint(self) -> None:
+        """All files in one folder: no glob can narrow, so only the fallback hint."""
+        contents = {
+            "flat/" + "f" * 120 + f"_{i:04d}.py": ["target\n"] for i in range(2000)
+        }
+
+        result = search_paths(
+            list(contents),
+            _reader(contents),
+            pattern="target",
+            max_results=5000,
+            output="files",
+        )
+
+        assert result_size(result) <= RESULT_CHAR_LIMIT
+        assert result["hints"] == [FALLBACK_HINT]
+
+    def test_context_and_line_budget_ignored(self) -> None:
+        """context_lines and max_result_lines do not change a files result."""
+        contents = {
+            "a/x.py": ["before\n", "target\n", "after\n"],
+            "b/y.py": ["target\n", "x" * 400 + " target\n"],
+        }
+        files = list(contents)
+
+        default = search_paths(
+            files, _reader(contents), pattern="target", output="files"
+        )
+        lifted = search_paths(
+            files,
+            _reader(contents),
+            pattern="target",
+            context_lines=50,
+            max_result_lines=1,
+            output="files",
+        )
+
+        assert lifted == default
+
+    def test_glob_only_unaffected(self) -> None:
+        """Without a pattern, output="files" gives the same file_search result."""
+        files = [f"d{i % 3}/f{i}.py" for i in range(10)]
+
+        as_files = search_paths(
+            files, _reader({}), glob="*.py", max_results=4, output="files"
+        )
+        as_matches = search_paths(files, _reader({}), glob="*.py", max_results=4)
+
+        assert as_files == as_matches
+        assert as_files["mode"] == "file_search"
