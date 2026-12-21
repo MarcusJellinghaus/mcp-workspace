@@ -58,3 +58,17 @@ tasks
 applied
 applied
 applied
+
+## Round 3 — 2026-12-21
+
+**Findings**:
+
+`pr_info/steps/step_2.md:52` — medium — Unlike content mode, glob-only collection has no size-based cutoff. With a raised `max_results`, `file_result["files"]` can hold up to `max_results` paths, for example 100k. `result_size` then runs and `fit_prefix` makes about 17 full `json.dumps(indent=2)` passes over that list. This repeats the unbounded fitting cost that round 2 fixed for content mode. Fix: before fitting, cut `files` to a lower-bound prefix, adding `len(path) + <per-entry JSON overhead>` per path until the total exceeds `RESULT_CHAR_LIMIT`.
+
+**Decisions**:
+
+dismiss
+
+**Changes**:
+
+dismiss
