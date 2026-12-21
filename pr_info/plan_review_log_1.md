@@ -19,3 +19,20 @@ tasks
 applied
 applied
 applied
+
+## Round 2 — 2026-12-21
+
+**Findings**:
+
+`pr_info/steps/step_1.md:101` — high — The blocked trigger doesn't match how the exit check actually fails. The installed mcp-tools-py (`C:\Jenkins\environments\mcp-coder-dev\.venv`) has no `external-markers` support. `PythonToolkit(config)` still accepts the config through the `mcp_coder_utils.toolkit.Toolkit` base constructor, and its `prompt_fragments()` ignores it. So the probe fails at `assert "not github_integration" in text`, not at construction. The "does not accept the config" condition never fires, so the implementer will either try to "fix" a correct config or commit with a failing exit check. Fix: write to `pr_info/.blocked.txt` and stop when that assertion fails while the config assertion passes. Alternatively, have the probe import `mcp_tools_py.toolkit_pytest.EXTERNAL_MARKERS_KEY` first, and treat an ImportError as "older mcp-tools-py installed, reinstall".
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_1.md (around line 101), change the blocked trigger so it matches the real failure mode. An older mcp-tools-py still accepts the config in the `PythonToolkit(config)` constructor but ignores it in `prompt_fragments()`. Specify that when the config assertion passes and `assert "not github_integration" in text` fails, the implementer writes the reason (installed mcp-tools-py lacks `external-markers` support; reinstall needed) to `pr_info/.blocked.txt` and stops. They must not change the config and must not commit. Drop the 'does not accept the config' condition.
+
+**Changes**:
+
+applied
+applied
