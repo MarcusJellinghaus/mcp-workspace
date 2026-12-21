@@ -10,7 +10,7 @@ implement, and make all checks pass. One commit.
 
 - `src/mcp_workspace/file_tools/search.py` (`_escape_glob`, `_glob_hint`, wiring)
 - `src/mcp_workspace/file_tools/search_limits.py` (`build_hints`, `summarize`)
-- New: `tests/file_tools/test_search_hints.py`
+- New: `tests/file_tools/test_search_paths_hints.py`
 
 ## WHAT
 
@@ -45,6 +45,7 @@ def build_hints(*, ..., glob: str | None, folder: str | None) -> list[str]
 `_glob_hint`:
 ```
 last = "*" if glob is None else (glob.rstrip("/").rsplit("/", 1)[-1] or "*")
+if last == "**": last = "*"          # src/** -> /src/pkg/**/*, not /src/pkg/**/**
 candidate = "/" + _escape_glob(folder.rstrip("/")) + "/**/" + last
 expected = {p for p in matched if p.startswith(folder)}
 try: actual = set(_match_glob(candidate, files))
@@ -54,20 +55,23 @@ return candidate if actual == expected else None
 
 `_escape_glob`: prefix each of `\ [ ] * ? ! #` with `\`. Confirm with a
 scratch probe that pathspec's `GlobPattern` matches the escaped literal (e.g. a
-folder `a[1]` or `x*y`). The check in `_glob_hint` drops a wrong glob anyway.
+folder `a[1]` or `x*y`). The same probe checks that, for caller glob `src/**`,
+the candidate `/src/pkg/**/*` matches exactly the files under `src/pkg/` at
+any depth. The check in `_glob_hint` drops a wrong glob anyway.
 
 ## DATA
 
 The `hints` entry is, for example,
 `glob="/src/pkg/**/*.py" limits the search to src/pkg/`.
 
-## Tests (`tests/file_tools/test_search_hints.py`, via `search_paths`, truncated with `max_results=1`)
+## Tests (`tests/file_tools/test_search_paths_hints.py`, via `search_paths`, truncated with `max_results=1`)
 
 - No caller glob → hint `glob="/<largest folder>/**/*"`; feeding it back into
   `search_paths` gives only files under that folder.
 - Caller glob `*.py` → the candidate ends `/**/*.py`, and a `.txt` file in the
   folder is not matched.
-- Caller glob `src/**` (the issue's example) → a hint for the folder below `src/`.
+- Caller glob `src/**` (the issue's example) → a hint for the folder below
+  `src/`, ending `/**/*` (not `/**/**`), that matches files at any depth in it.
 - Caller glob that cannot be narrowed by the rule (e.g. `src/*/x.py` with a
   deeper `x.py` present) → no glob hint; the `output="files"` hint is still
   present.

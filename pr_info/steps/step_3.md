@@ -10,7 +10,8 @@ implement, and make all checks pass. One commit.
 
 - `src/mcp_workspace/file_tools/search_limits.py`
 - `src/mcp_workspace/file_tools/search.py`
-- `tests/file_tools/test_search_limits.py`
+- `tests/file_tools/test_search_limits.py` (summary cap)
+- `tests/file_tools/test_search_paths_limits.py`
 - `tests/file_tools/test_search_paths.py` (`test_max_results_truncation`)
 - `tests/file_tools/test_search.py` (`test_files_key_present_when_truncated`: `lines` → `count`; add no tests to this file)
 
@@ -89,7 +90,7 @@ See "Result shapes" in `summary.md`. `matched_files` entries are
 
 ## Tests
 
-- `test_search_limits.py`:
+- `test_search_paths_limits.py` (via `search_paths`):
   - One file with very many hits (5,000 lines matching, defaults) →
     `matched_files == [{"file": ..., "count": 5000}]`, `total_files == 1`,
     `hints` names `max_results=100`.
@@ -100,9 +101,10 @@ See "Result shapes" in `summary.md`. `matched_files` entries are
     `context_lines=2` → the `context_lines=0` hint too; order as in summary.md.
   - First match larger than the `max_result_lines` budget → `details == []`
     and the `max_result_lines=` hint present.
+  - Not truncated → no `total_files` / `matched_files` / `folders` / `hints`.
+- `test_search_limits.py` (`summarize` called directly):
   - Summary cap: 30 files with 400-character paths → the summary keys
     together are ≤ 6,000 characters (`result_size` of the summary dict).
-  - Not truncated → no `total_files` / `matched_files` / `folders` / `hints`.
 - `test_search_paths.py::test_max_results_truncation`:
   `matched_files == [{"file": "a.txt", "count": 5}]`, `total_files == 1`.
 - `test_search.py::test_files_key_present_when_truncated`: `files_entry["count"] == 50`.

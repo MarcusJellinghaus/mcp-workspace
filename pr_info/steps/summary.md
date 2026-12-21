@@ -116,8 +116,9 @@ Limit-naming hints start with the parameter name (`max_results=`,
 Created:
 
 - `src/mcp_workspace/file_tools/search_limits.py`
-- `tests/file_tools/test_search_limits.py`: glob-only, skipped files, content summary and size tests
-- `tests/file_tools/test_search_hints.py`: glob hint and `output="files"` tests
+- `tests/file_tools/test_search_limits.py`: unit tests of the pure helpers in `search_limits.py` (`fit_prefix`, `folder_counts`, `summarize` cap)
+- `tests/file_tools/test_search_paths_limits.py`: end-to-end `search_paths` limit and truncation tests (skipped files, glob-only, content summary, size limit)
+- `tests/file_tools/test_search_paths_hints.py`: end-to-end `search_paths` glob hint and `output="files"` tests
 - `tests/toolset/test_search_result_size.py`: end-to-end FastMCP text size
 
 Modified:

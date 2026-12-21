@@ -10,7 +10,7 @@ implement, and make all checks pass. One commit.
 
 - New: `src/mcp_workspace/file_tools/search_limits.py`
 - Modified: `src/mcp_workspace/file_tools/search.py` (`_search_content`)
-- New: `tests/file_tools/test_search_limits.py`
+- New: `tests/file_tools/test_search_paths_limits.py`
 
 ## WHAT
 
@@ -47,7 +47,7 @@ return {"skipped_files": skipped[:SKIPPED_LIMIT], "total_skipped_files": len(ski
 `{"skipped_files": list[str] (<= 20), "total_skipped_files": int}` or `{}`.
 A capped `skipped_files` does not set `truncated`.
 
-## Tests (`tests/file_tools/test_search_limits.py`, via `search_paths` with an in-memory reader)
+## Tests (`tests/file_tools/test_search_paths_limits.py`, via `search_paths` with an in-memory reader)
 
 - 3,000 unreadable files (reader raises `OSError`) plus one readable match:
   `skipped_files` is the first 20 in file order, `total_skipped_files == 3000`,

@@ -20,7 +20,8 @@ If any case is shorter with `json.dumps`, write one line to
 
 - `src/mcp_workspace/file_tools/search_limits.py`
 - `src/mcp_workspace/file_tools/search.py` (`search_paths`, glob-only branch)
-- `tests/file_tools/test_search_limits.py`
+- New: `tests/file_tools/test_search_limits.py` (pure helper tests)
+- `tests/file_tools/test_search_paths_limits.py` (end-to-end `search_paths` tests)
 - `tests/file_tools/test_search_paths.py`: only if `test_file_search_max_results_truncates` needs `folders` taken into account (it should still pass unchanged)
 
 ## WHAT
@@ -79,7 +80,9 @@ return [{"folder": f, "count": c} for f, c in sorted(acc.items(), key=-count, st
 - `folders`: `[{"folder": "src/pkg/", "count": 12}, ...]`, which may be `[]` (all files flat in one folder).
 - Glob-only, truncated: `{"mode": "file_search", "files": [...fitting prefix], "total_files": int, "truncated": True, "folders": [...]}`.
 
-## Tests (`tests/file_tools/test_search_limits.py`)
+## Tests
+
+`tests/file_tools/test_search_paths_limits.py` (via `search_paths`):
 
 - Large glob-only list: 2,000 files with ~80-character paths in several folders,
   `max_results=5000` → `result_size(result) <= 30_000`, `truncated`, `files` is a
@@ -87,6 +90,9 @@ return [{"folder": f, "count": c} for f, c in sorted(acc.items(), key=-count, st
   sorted by count.
 - Glob-only cut by `max_results` (small list) → `folders` present.
 - Glob-only not truncated → no `folders` key.
+
+`tests/file_tools/test_search_limits.py` (helpers called directly):
+
 - Folder grouping below the common parent: paths under `src/a/...` and
   `src/b/...` give `src/a/` and `src/b/`, not `src/`; a flat list gives `[]`.
 - `fit_prefix` with an escape-heavy list (`"\"\\"` strings): result within the
