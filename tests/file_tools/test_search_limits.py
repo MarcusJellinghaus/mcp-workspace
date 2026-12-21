@@ -3,13 +3,52 @@
 from typing import Any
 
 from mcp_workspace.file_tools.search_limits import (
+    MATCH_OVERHEAD,
     SUMMARY_CHAR_LIMIT,
     TOP_FOLDERS,
+    drop_limit_hints,
     fit_prefix,
     folder_counts,
     result_size,
     summarize,
 )
+
+
+class TestMatchOverhead:
+    """``MATCH_OVERHEAD`` never overstates the JSON cost of a details entry."""
+
+    def test_lower_bound_of_minimal_entry(self) -> None:
+        """A minimal entry adds at least its path plus MATCH_OVERHEAD."""
+        entry = {"file": "a", "line": 1, "text": ""}
+
+        added = result_size({"details": [entry]}) - result_size({"details": []})
+
+        assert added >= len("a") + MATCH_OVERHEAD
+
+    def test_lower_bound_of_later_entry(self) -> None:
+        """An entry after the first also adds at least path plus MATCH_OVERHEAD."""
+        entry = {"file": "a", "line": 1, "text": ""}
+
+        added = result_size({"details": [entry, entry]}) - result_size(
+            {"details": [entry]}
+        )
+
+        assert added >= len("a") + MATCH_OVERHEAD
+
+
+class TestDropLimitHints:
+    """Hints naming a liftable limit are removed by prefix."""
+
+    def test_removes_limit_hints_only(self) -> None:
+        """``max_results=`` and ``max_result_lines=`` hints go; others stay."""
+        hints = [
+            'output="files" returns only the matching file paths',
+            "context_lines=0 shortens each match (now 2)",
+            "max_results=100 returns more results (now 50)",
+            "max_result_lines=400 returns more match text (now 200)",
+        ]
+
+        assert drop_limit_hints(hints) == hints[:2]
 
 
 class TestSummarize:

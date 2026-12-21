@@ -14,9 +14,11 @@ from mcp_workspace.file_tools.file_access import list_accessible_files
 from mcp_workspace.file_tools.path_utils import normalize_path
 from mcp_workspace.file_tools.search_limits import (
     CHARS_PER_LINE,
+    MATCH_OVERHEAD,
     RESULT_CHAR_LIMIT,
     CutBy,
     cap_skipped,
+    drop_limit_hints,
     fit_prefix,
     folder_counts,
     result_size,
@@ -98,7 +100,8 @@ class _Scan:
     """Outcome of walking the files of a content search.
 
     Attributes:
-        matches: Matches that fit ``max_results`` and the character budget.
+        matches: Matches that fit ``max_results``, the size tally and the
+            character budget.
         counts: Matches per file, in file order; files without one absent.
         total: Total number of matches.
         cut_by: The limit that cut ``matches`` first, or ``None``.
@@ -136,12 +139,18 @@ def _scan(
         max_result_lines: Collected text is capped at this many lines of
             ``CHARS_PER_LINE`` characters.
 
+    Collection also stops once a lower bound of the matches' JSON size would
+    exceed ``RESULT_CHAR_LIMIT`` (``cut_by="size"``). That check precedes the
+    ``max_result_lines`` one: a match too large for the result limit cannot
+    be returned by raising ``max_result_lines``.
+
     Returns:
         The scan outcome; counting continues after the first cut.
     """
     scan = _Scan()
     char_budget = max_result_lines * CHARS_PER_LINE
-    chars_used = 0
+    chars_used = 0  # match text only: the max_result_lines budget
+    size_used = 0  # lower bound of the details' JSON size
 
     for rel_path in files:
         try:
@@ -179,9 +188,15 @@ def _scan(
                     )
                 capped.append(stripped)
             context = "\n".join(capped)
+            # Escaping only adds characters, so this never exceeds the
+            # entry's JSON size and later matches could never fit either.
+            entry_size = len(context) + len(rel_path) + MATCH_OVERHEAD
 
             if len(scan.matches) >= max_results:
                 scan.cut_by = "max_results"
+                continue
+            if size_used + entry_size > RESULT_CHAR_LIMIT:
+                scan.cut_by = "size"
                 continue
             if chars_used + len(context) > char_budget:
                 scan.cut_by = "max_result_lines"
@@ -190,6 +205,7 @@ def _scan(
 
             scan.matches.append({"file": rel_path, "line": i + 1, "text": context})
             chars_used += len(context)
+            size_used += entry_size
 
     return scan
 
@@ -200,42 +216,63 @@ def _content_result(
     context_lines: int,
     max_results: int,
     max_result_lines: int,
+    note: str | None,
+    glob_note: str | None,
 ) -> dict[str, Any]:
-    """Build the content_search result of a scan.
+    """Build the content_search result of a scan, fitted to the size limit.
 
     Args:
         scan: Outcome of ``_scan``.
         context_lines: Context lines the search used.
         max_results: ``max_results`` the search used.
         max_result_lines: ``max_result_lines`` the search used.
+        note: Literal-pattern note, or ``None``.
+        glob_note: Zero-match glob note, or ``None``.
 
     Returns:
-        content_search result dict. When truncated it carries the summary
-        keys ``total_files``, ``matched_files``, ``folders`` and ``hints``.
-        Carries a ``skipped_files`` key listing the first 20 project-relative
-        paths that could not be read — a path rejected by the security
-        check, or an unreadable file — and a ``total_skipped_files`` key with
-        their count, both present only when any path was skipped. Capping
-        ``skipped_files`` does not set ``truncated``.
+        content_search result dict of at most ``RESULT_CHAR_LIMIT``
+        characters of indent=2 JSON. When truncated it carries the summary
+        keys ``total_files``, ``matched_files``, ``folders`` and ``hints``;
+        if fitting dropped matches, no hint suggests raising ``max_results``
+        or ``max_result_lines``. Carries a ``skipped_files`` key listing the
+        first 20 project-relative paths that could not be read — a path
+        rejected by the security check, or an unreadable file — and a
+        ``total_skipped_files`` key with their count, both present only when
+        any path was skipped. Capping ``skipped_files`` does not set
+        ``truncated``.
     """
     result: dict[str, Any] = {
         "mode": "content_search",
         "details": scan.matches,
         "total_matches": scan.total,
-        "truncated": scan.cut_by is not None,
+        "truncated": False,
     }
-    if scan.cut_by is not None:
-        result.update(
-            summarize(
-                scan.counts,
-                context_lines=context_lines,
-                cut_by=scan.cut_by,
-                max_results=max_results,
-                max_result_lines=max_result_lines,
-                needed_chars=scan.needed_chars,
-            )
-        )
+    # Counted before fitting, so the fitted result includes them.
+    if note is not None:
+        result["note"] = note
+    if glob_note is not None:
+        result["glob_note"] = glob_note
     result.update(cap_skipped(scan.skipped))
+
+    cut_by = scan.cut_by
+    if cut_by is None and result_size(result) > RESULT_CHAR_LIMIT:
+        cut_by = "size"
+    if cut_by is None:
+        return result
+
+    result["truncated"] = True
+    result.update(
+        summarize(
+            scan.counts,
+            context_lines=context_lines,
+            cut_by=cut_by,
+            max_results=max_results,
+            max_result_lines=max_result_lines,
+            needed_chars=scan.needed_chars,
+        )
+    )
+    if fit_prefix(result, "details", RESULT_CHAR_LIMIT):
+        result["hints"] = drop_limit_hints(result["hints"])
     return result
 
 
@@ -316,19 +353,14 @@ def search_paths(
             max_results,
             max_result_lines,
         )
-        result = _content_result(
+        return _content_result(
             scan,
             context_lines=context_lines,
             max_results=max_results,
             max_result_lines=max_result_lines,
+            note=note,
+            glob_note=glob_note,
         )
-
-        if note is not None:
-            result["note"] = note
-        if glob_note is not None:
-            result["glob_note"] = glob_note
-
-        return result
 
     # File search mode: glob only
     total = len(matched)

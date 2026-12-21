@@ -1,9 +1,15 @@
 """Tests for search_paths result limits and truncation."""
 
+import re
 from collections.abc import Callable
+from typing import Any
 
-from mcp_workspace.file_tools.search import search_paths
-from mcp_workspace.file_tools.search_limits import RESULT_CHAR_LIMIT, result_size
+from mcp_workspace.file_tools.search import _scan, search_paths
+from mcp_workspace.file_tools.search_limits import (
+    MATCH_OVERHEAD,
+    RESULT_CHAR_LIMIT,
+    result_size,
+)
 
 
 def _failing_reader(
@@ -211,3 +217,170 @@ class TestContentSummary:
         assert result["truncated"] is False
         for key in _SUMMARY_KEYS:
             assert key not in result
+
+
+_LIMIT_PREFIXES = ("max_results=", "max_result_lines=")
+
+
+def _within_limit(result: dict[str, Any]) -> None:
+    """Assert the whole result fits the size limit."""
+    assert result_size(result) <= RESULT_CHAR_LIMIT
+
+
+def _limit_hints(result: dict[str, Any]) -> list[str]:
+    """Return the hints that name a liftable limit.
+
+    Returns:
+        Hints starting with ``max_results=`` or ``max_result_lines=``.
+    """
+    return [h for h in result["hints"] if h.startswith(_LIMIT_PREFIXES)]
+
+
+def _many_files(
+    n_files: int, lines_per_file: int
+) -> tuple[list[str], dict[str, list[str]]]:
+    """Build files of matching 110-character lines across a few folders.
+
+    Returns:
+        The paths in file order and their contents.
+    """
+    files = [f"pkg{i % 4}/mod_{i:04d}.py" for i in range(n_files)]
+    line = "target " + "x" * 103 + "\n"
+    assert len(line) == 111
+    return files, {f: [line] * lines_per_file for f in files}
+
+
+class TestContentSizeLimit:
+    """A content search result never exceeds RESULT_CHAR_LIMIT."""
+
+    def test_large_match_set_default_settings(self) -> None:
+        """400 files x 3 matches at defaults: truncated, details in file order."""
+        files, contents = _many_files(400, 3)
+        reader = _failing_reader(contents, set())
+
+        result = search_paths(files, reader, pattern="target")
+
+        _within_limit(result)
+        assert result["truncated"] is True
+        assert result["total_matches"] == 1200
+        assert result["hints"]
+        expected = [(f, n) for f in files for n in (1, 2, 3)]
+        got = [(m["file"], m["line"]) for m in result["details"]]
+        assert got == expected[: len(got)]
+
+    def test_raised_limits_cut_by_size(self) -> None:
+        """Raised limits: the size limit cuts, and no limit hint is offered."""
+        files, contents = _many_files(400, 3)
+        reader = _failing_reader(contents, set())
+
+        result = search_paths(
+            files,
+            reader,
+            pattern="target",
+            max_results=100_000,
+            max_result_lines=100_000,
+        )
+
+        _within_limit(result)
+        assert result["truncated"] is True
+        assert 0 < len(result["details"]) < 1200
+        assert _limit_hints(result) == []
+
+    def test_first_match_too_large(self) -> None:
+        """A huge context: no match fits, context hint present, no line hint."""
+        lines = ["target " + "y" * 390 + "\n"] * 400
+        reader = _failing_reader({"a.txt": lines}, set())
+
+        result = search_paths(["a.txt"], reader, pattern="target", context_lines=200)
+
+        _within_limit(result)
+        assert result["details"] == []
+        assert result["truncated"] is True
+        assert "context_lines=0 shortens each match (now 200)" in result["hints"]
+        assert not any(h.startswith("max_result_lines=") for h in result["hints"])
+
+    def test_heavy_json_escaping(self) -> None:
+        """Escape-heavy and non-ASCII text is measured escaped and still fits."""
+        line = '"\\"\t\x01' * 50 + "äöü€漢字" * 10 + " target\n"
+        files = [f"esc/f_{i:03d}.txt" for i in range(200)]
+        reader = _failing_reader({f: [line] for f in files}, set())
+
+        result = search_paths(files, reader, pattern="target")
+
+        _within_limit(result)
+        assert result["truncated"] is True
+        assert len(result["details"]) >= 1
+
+    def test_max_results_cut_that_fits_keeps_hint(self) -> None:
+        """A max_results cut within the size limit keeps its hint."""
+        reader = _failing_reader({"a.txt": ["target\n"] * 10}, set())
+
+        result = search_paths(["a.txt"], reader, pattern="target", max_results=5)
+
+        _within_limit(result)
+        assert len(result["details"]) == 5
+        assert "max_results=10 returns more results (now 5)" in result["hints"]
+
+    def test_max_results_cut_over_size_drops_hint(self) -> None:
+        """A max_results cut whose matches exceed the size limit drops its hint."""
+        # Each control character escapes to six characters, so the scan's
+        # lower-bound tally fits while the JSON text does not.
+        reader = _failing_reader({"a.txt": ["\x01" * 400 + "t\n"] * 60}, set())
+
+        result = search_paths(["a.txt"], reader, pattern="t", max_results=40)
+
+        _within_limit(result)
+        assert result["truncated"] is True
+        assert len(result["details"]) < 40
+        assert _limit_hints(result) == []
+
+    def test_small_search_unchanged(self) -> None:
+        """A small search is returned whole, without summary keys."""
+        reader = _failing_reader({"a.txt": ["target\n", "other\n"]}, set())
+
+        result = search_paths(["a.txt"], reader, pattern="target")
+
+        _within_limit(result)
+        assert result == {
+            "mode": "content_search",
+            "details": [{"file": "a.txt", "line": 1, "text": "target"}],
+            "total_matches": 1,
+            "truncated": False,
+        }
+
+
+class TestEmptyMatchingLines:
+    """Empty matching lines still cost MATCH_OVERHEAD each, so the scan stops."""
+
+    _LINES = ["\n"] * 20_000
+
+    def test_scan_stops_at_size(self) -> None:
+        """The scan cuts by size long before max_results, and keeps counting."""
+        scan = _scan(
+            ["e.txt"],
+            re.compile("^$"),
+            _failing_reader({"e.txt": self._LINES}, set()),
+            0,
+            100_000,
+            100_000,
+        )
+
+        assert scan.cut_by == "size"
+        assert scan.total == 20_000
+        assert len(scan.matches) <= RESULT_CHAR_LIMIT // MATCH_OVERHEAD
+
+    def test_search_paths_within_limit(self) -> None:
+        """Through search_paths: within the limit, no max_results hint."""
+        reader = _failing_reader({"e.txt": self._LINES}, set())
+
+        result = search_paths(
+            ["e.txt"],
+            reader,
+            pattern="^$",
+            max_results=100_000,
+            max_result_lines=100_000,
+        )
+
+        _within_limit(result)
+        assert result["truncated"] is True
+        assert not any(h.startswith("max_results=") for h in result["hints"])

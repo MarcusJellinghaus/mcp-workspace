@@ -23,6 +23,15 @@ TOP_FOLDERS = 10
 # hint that suggests a larger value must use the same rate.
 CHARS_PER_LINE = 120
 
+# Fixed indent=2 JSON cost of one details entry beyond its text and path:
+# braces, the "file"/"line"/"text" keys, quotes, indent, a 1-digit line number.
+# A lower bound, so the scan's size tally never stops collecting too early,
+# and every entry costs something, so empty matching lines cannot pile up.
+MATCH_OVERHEAD = 60
+
+# Hints that suggest lifting a limit start with these parameter names.
+_LIMIT_HINT_PREFIXES = ("max_results=", "max_result_lines=")
+
 # The limit that cut the list of returned matches first.
 CutBy = Literal["max_results", "max_result_lines", "size"]
 
@@ -165,6 +174,21 @@ def build_hints(
             f"(now {max_result_lines})"
         )
     return hints
+
+
+def drop_limit_hints(hints: list[str]) -> list[str]:
+    """Remove the hints that name max_results / max_result_lines as liftable.
+
+    Once fitting has dropped matches, raising those parameters cannot return
+    more, so suggesting it would mislead.
+
+    Args:
+        hints: Hint strings, in order.
+
+    Returns:
+        The hints not starting with ``max_results=`` or ``max_result_lines=``.
+    """
+    return [h for h in hints if not h.startswith(_LIMIT_HINT_PREFIXES)]
 
 
 def summarize(
