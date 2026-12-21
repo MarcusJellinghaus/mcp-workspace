@@ -9,13 +9,18 @@ implement, and make all checks pass. One commit.
 ## WHERE
 
 - `src/mcp_workspace/file_tools/search.py` (`_scan`, `_content_result`, `search_paths`)
-- `src/mcp_workspace/file_tools/search_limits.py` (`drop_limit_hints`)
+- `src/mcp_workspace/file_tools/search_limits.py` (`MATCH_OVERHEAD`, `drop_limit_hints`)
+- `tests/file_tools/test_search_limits.py` (`MATCH_OVERHEAD` lower bound)
 - `tests/file_tools/test_search_paths_limits.py`
 
 ## WHAT
 
 ```python
 # search_limits.py
+# Fixed indent=2 JSON cost of one details entry beyond its text and path:
+# braces, the "file"/"line"/"text" keys, quotes, indent, a 1-digit line number.
+MATCH_OVERHEAD = 60
+
 def drop_limit_hints(hints: list[str]) -> list[str]:
     """Remove the hints that name max_results / max_result_lines as liftable."""
 ```
@@ -26,8 +31,13 @@ as arguments) so they are counted before fitting.
 ## HOW
 
 - `_scan`: check order is `max_results`, then size, then `max_result_lines`.
-  The size check `chars_used + len(context) > RESULT_CHAR_LIMIT` → `cut_by =
-  "size"` goes before the `max_result_lines` check. A match too large for the
+  A second tally `size_used` counts each candidate as `entry_size =
+  len(context) + len(rel_path) + MATCH_OVERHEAD`, a lower bound of its JSON
+  size. `chars_used` (text only) stays the `max_result_lines` budget. The size
+  check `size_used + entry_size > RESULT_CHAR_LIMIT` → `cut_by = "size"` goes
+  before the `max_result_lines` check. Because each entry costs at least
+  `MATCH_OVERHEAD`, empty matching lines cannot make the scan collect up to
+  `max_results` entries. A match too large for the
   result limit is then a size cut, not a `max_result_lines` cut, so no
   `max_result_lines=` hint is emitted for it: raising that parameter cannot
   help. Escaping only adds characters, so later matches could never fit;
@@ -39,9 +49,11 @@ as arguments) so they are counted before fitting.
 
 `_scan`, per candidate match (before appending):
 ```
+entry_size = len(context) + len(rel_path) + MATCH_OVERHEAD
 if len(matches) >= max_results: cut_by = "max_results"
-elif chars_used + len(context) > RESULT_CHAR_LIMIT: cut_by = "size"
+elif size_used + entry_size > RESULT_CHAR_LIMIT: cut_by = "size"
 elif chars_used + len(context) > max_result_lines * 120: cut_by = "max_result_lines"
+else: append; chars_used += len(context); size_used += entry_size
 ```
 
 `_content_result`:
@@ -78,3 +90,16 @@ Helper: `assert result_size(result) <= 30_000` in every test below.
 - Cut by `max_results` whose candidates exceed the size limit → `max_results=`
   hint removed.
 - Small search → unchanged, untruncated result (no summary keys).
+- Empty matching lines: one file `e.txt` with 20,000 empty lines, pattern
+  `^$`, `max_results=100_000`, `max_result_lines=100_000`. Call `_scan`
+  directly: `cut_by == "size"`, `total == 20_000`, and
+  `len(matches) <= RESULT_CHAR_LIMIT // MATCH_OVERHEAD` (the scan stopped early,
+  not at `max_results`). Through `search_paths`: within the limit, no
+  `max_results=` hint.
+
+`tests/file_tools/test_search_limits.py`:
+
+- `MATCH_OVERHEAD` is a lower bound: for a minimal entry
+  `{"file": "a", "line": 1, "text": ""}`,
+  `result_size({"details": [entry]}) - result_size({"details": []}) >=
+  len("a") + MATCH_OVERHEAD`.

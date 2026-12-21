@@ -26,12 +26,13 @@ CutBy = Literal["max_results", "max_result_lines", "size"]
 def top_files(counts: dict[str, int]) -> list[dict[str, Any]]:
     """Top TOP_FILES files as {"file", "count"}, stable sort by count desc."""
 
-def build_hints(*, context_lines: int, cut_by: CutBy,
-                max_results: int, max_result_lines: int) -> list[str]:
+def build_hints(*, context_lines: int, cut_by: CutBy, max_results: int,
+                max_result_lines: int, needed_chars: int) -> list[str]:
     """Narrowing hints in the fixed order of summary.md."""
 
 def summarize(counts: dict[str, int], *, context_lines: int, cut_by: CutBy,
-              max_results: int, max_result_lines: int) -> dict[str, Any]:
+              max_results: int, max_result_lines: int,
+              needed_chars: int) -> dict[str, Any]:
     """total_files, matched_files, folders and hints; capped at SUMMARY_CHAR_LIMIT."""
 
 # search.py
@@ -41,6 +42,7 @@ class _Scan:
     counts: dict[str, int]      # matches per file, file order
     total: int
     cut_by: CutBy | None
+    needed_chars: int           # chars_used + len(context) at a max_result_lines cut, else 0
     skipped: list[str]
 
 def _scan(files, compiled, read_lines, context_lines, max_results, max_result_lines) -> _Scan
@@ -54,7 +56,9 @@ calls both. The `output`, size and glob parameters are added in later steps.
 
 - `_scan` is today's loop, with `files_map` (line lists) replaced by
   `counts[rel_path] += 1`. At the first cut it sets `cut_by` to
-  `"max_results"` (checked first) or `"max_result_lines"`. The cut logic is
+  `"max_results"` (checked first) or `"max_result_lines"`. At a
+  `"max_result_lines"` cut it also records `needed_chars = chars_used +
+  len(context)`, the budget the cut match would have needed. The cut logic is
   otherwise unchanged.
 - `_content_result` builds `mode` / `details` / `total_matches` / `truncated`;
   if truncated, `result.update(summarize(...))`; then
@@ -70,9 +74,14 @@ calls both. The `output`, size and glob parameters are added in later steps.
 hints = ['output="files" returns only the matching file paths']
 if context_lines > 0: hints.append(f"context_lines=0 shortens each match (now {context_lines})")
 if cut_by == "max_results": hints.append(f"max_results={2*max_results} returns more results (now {max_results})")
-if cut_by == "max_result_lines": hints.append(f"max_result_lines={2*max_result_lines} returns more match text (now {max_result_lines})")
+if cut_by == "max_result_lines":
+    suggested = max(2*max_result_lines, ceil(needed_chars / 120))   # fits the cut match
+    hints.append(f"max_result_lines={suggested} returns more match text (now {max_result_lines})")
 return hints
 ```
+
+Doubling alone can leave the cut match unfitted (e.g. `max_result_lines=1` and a
+400-character first match); the `ceil` term makes the suggested value fit it.
 
 `summarize`:
 ```
@@ -97,10 +106,13 @@ See "Result shapes" in `summary.md`. `matched_files` entries are
   - Many matching files (100 files, different hit counts, defaults) →
     `matched_files` has 20 entries sorted by count desc, ties in file order,
     `total_files == 100`, `folders` ≤ 10 entries.
-  - `max_result_lines=1` cut → the `max_result_lines=2` hint; with
-    `context_lines=2` → the `context_lines=0` hint too; order as in summary.md.
-  - First match larger than the `max_result_lines` budget → `details == []`
-    and the `max_result_lines=` hint present.
+  - `max_result_lines=1` cut on short (10-character) lines → the
+    `max_result_lines=2` hint; with `context_lines=2` → the `context_lines=0`
+    hint too; order as in summary.md.
+  - First match larger than the `max_result_lines` budget (`max_result_lines=1`,
+    one 400-character matching line) → `details == []` and the hint is exactly
+    `max_result_lines=4 returns more match text (now 1)` (`ceil(400 / 120) = 4`
+    beats `2 * 1`).
   - Not truncated → no `total_files` / `matched_files` / `folders` / `hints`.
 - `test_search_limits.py` (`summarize` called directly):
   - Summary cap: 30 files with 400-character paths → the summary keys

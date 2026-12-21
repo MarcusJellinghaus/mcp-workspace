@@ -29,10 +29,14 @@ matches that fit plus a summary with concrete narrowing hints. A new
   list first (`cut_by`: `"max_results"`, `"max_result_lines"` or `"size"`).
   `_content_result()` builds the response, adds the summary when the result is
   truncated or too large, and fits it.
-- **Collection stops at the size limit**: the scan stops collecting text once the
-  raw match text exceeds 30,000 characters, because escaping only adds
-  characters. It keeps counting. This bounds memory and fitting cost when the
-  parameters are raised.
+- **Collection stops at the size limit**: the scan keeps a size tally per
+  candidate of `len(context) + len(rel_path) + MATCH_OVERHEAD`, a lower bound of
+  that entry's `indent=2` JSON (escaping only adds characters). It stops
+  collecting once the tally exceeds 30,000 characters, and keeps counting.
+  Because every entry costs at least `MATCH_OVERHEAD`, at most
+  `RESULT_CHAR_LIMIT // MATCH_OVERHEAD` entries are collected, even for empty
+  matching lines. This bounds memory and fitting cost when the parameters are
+  raised. The `max_result_lines` budget still counts the match text only.
 - **One-pass hints**: hints are built once, including the "raise
   `max_results` / `max_result_lines`" hint when that parameter caused the cut. If
   fitting then drops any candidate, that hint is removed. Removing it only
@@ -87,7 +91,7 @@ content mode and files in `output="files"` and glob-only mode.
 1. `output="files" returns only the matching file paths`: unless `output="files"`.
 2. `context_lines=0 shortens each match (now N)`: only if `output="matches"` and `context_lines > 0`.
 3. `glob="<glob>" limits the search to <folder>`: when a correct glob can be built.
-4. `max_results=<2N> returns more results (now N)` or `max_result_lines=<2N> returns more match text (now N)`: only when that parameter caused the cut and fitting dropped nothing.
+4. `max_results=<2N> returns more results (now N)` or `max_result_lines=<M> returns more match text (now N)`, with `M = max(2N, ceil(needed_chars / 120))` so the cut match fits: only when that parameter caused the cut and fitting dropped nothing.
 5. Fallback, only if the list is otherwise empty: `a more specific pattern narrows the result`.
 
 Limit-naming hints start with the parameter name (`max_results=`,
@@ -102,6 +106,7 @@ Limit-naming hints start with the parameter name (`max_results=`,
 | `TOP_FILES` | 20 |
 | `TOP_FOLDERS` | 10 |
 | `SKIPPED_LIMIT` | 20 |
+| `MATCH_OVERHEAD` | 60 (≤ the JSON overhead of the smallest `details` entry) |
 
 ## Decisions taken in planning (open questions, defaults applied)
 
