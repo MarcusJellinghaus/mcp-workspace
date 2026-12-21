@@ -47,8 +47,10 @@ No files or folders are created (besides these plan files).
 
 ## Steps
 
-1. `step_1.md`: add `external-markers` to `pyproject.toml`.
-2. `step_2.md`: extend the integration-marker rule in `.claude/CLAUDE.md`.
+1. `step_1.md`: add `external-markers` to `pyproject.toml` and extend the
+   integration-marker rule in `.claude/CLAUDE.md` (one commit). Exit check: a
+   scratch probe shows `check_instructions.unattended` contains
+   `not github_integration`.
 
 ## Constraints to respect
 
