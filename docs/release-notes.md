@@ -1,5 +1,17 @@
 # Release notes
 
+## Next minor release — search_files: size limit and narrowing hints (#515)
+
+Applies to `search_files` and `search_reference_files`.
+
+- No result exceeds 30,000 characters of JSON, whatever the parameters. The `warning` and `freshness` keys are added outside that limit.
+- A truncated content search returns the matches that fit plus `total_files` (files with a match), `matched_files`, `folders` (top 10, `{"folder", "count"}`) and `hints` (pasteable parameter changes that narrow the search, e.g. `glob="..."`, `context_lines=0`, `output="files"`).
+- Breaking: `matched_files` is now `{"file", "count"}`, top 20 by count, instead of `{"file", "lines"}`. Callers that read `lines` must change (reverses #130).
+- New parameter `output="files"`: a content search returns only the paths of matching files in `files`, with `total_files` and `total_matches`; `context_lines` and `max_result_lines` have no effect.
+- `skipped_files` lists the first 20 unreadable paths; `total_skipped_files` counts all.
+- A truncated glob-only search adds `folders` (file counts per folder).
+- The `max_result_lines` description now says what it does: a character budget for match text of `max_result_lines × 120` characters, not a line cap.
+
 ## Next minor release — traffic log: host, token ID, budget window (#500)
 
 - Traffic-log lines have 12 fields: `timestamp | host | pid | token | command | METHOD path | status | resource remaining | used | reset | duration | call chain`. `token` is an 8-hex sha256 prefix of the token (`-` without one); `used` / `reset` are `X-RateLimit-Used` / `X-RateLimit-Reset`. Parsers of the old 8-field format must change; `tools/traffic_log_report.py` reads both.

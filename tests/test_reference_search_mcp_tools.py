@@ -48,6 +48,7 @@ class TestSearchReferenceFiles:
                     context_lines=0,
                     max_results=50,
                     max_result_lines=200,
+                    output="matches",
                 )
 
     @pytest.mark.asyncio
@@ -87,6 +88,7 @@ class TestSearchReferenceFiles:
                     context_lines=0,
                     max_results=50,
                     max_result_lines=200,
+                    output="matches",
                 )
 
     @pytest.mark.asyncio
@@ -123,6 +125,47 @@ class TestSearchReferenceFiles:
                     context_lines=0,
                     max_results=50,
                     max_result_lines=200,
+                    output="matches",
+                )
+
+    @pytest.mark.asyncio
+    async def test_search_output_files_reaches_util(
+        self, make_tools: Callable[..., ToolMap]
+    ) -> None:
+        """output="files" is passed through to search_files_util."""
+        ref_path = Path("/tmp/test_project").resolve()
+        test_projects = {
+            "test_proj": ReferenceProject(name="test_proj", path=ref_path),
+        }
+        tools = make_tools(reference_projects=test_projects)
+
+        with patch("mcp_workspace.toolset.reference.search_files_util") as mock_search:
+            with patch(
+                "mcp_workspace.toolset.reference.ensure_available",
+                new_callable=AsyncMock,
+                return_value=None,
+            ):
+                mock_search.return_value = {
+                    "mode": "content_search",
+                    "files": ["src/main.py"],
+                    "total_files": 1,
+                    "total_matches": 2,
+                    "truncated": False,
+                }
+
+                result = await tools["search_reference_files"](
+                    "test_proj", pattern="def foo", output="files"
+                )
+
+                assert result["files"] == ["src/main.py"]
+                mock_search.assert_called_once_with(
+                    project_dir=ref_path,
+                    glob=None,
+                    pattern="def foo",
+                    context_lines=0,
+                    max_results=50,
+                    max_result_lines=200,
+                    output="files",
                 )
 
     @pytest.mark.asyncio

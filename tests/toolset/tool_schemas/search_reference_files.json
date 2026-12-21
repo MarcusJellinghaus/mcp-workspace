@@ -23,6 +23,14 @@
       "default": 50,
       "type": "integer"
     },
+    "output": {
+      "default": "matches",
+      "enum": [
+        "matches",
+        "files"
+      ],
+      "type": "string"
+    },
     "pattern": {
       "anyOf": [
         {
