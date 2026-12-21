@@ -507,7 +507,7 @@ class TestSearchFilesCompactFallback:
     """Tests for compact fallback when results are truncated."""
 
     def test_files_key_present_when_truncated(self, project_dir: Path) -> None:
-        """When truncated, 'matched_files' key contains complete file/line map."""
+        """When truncated, 'matched_files' counts every match per file."""
         lines = [f"match_{i}" for i in range(50)]
         (project_dir / "big.txt").write_text("\n".join(lines) + "\n")
 
@@ -522,8 +522,8 @@ class TestSearchFilesCompactFallback:
         assert "matched_files" in result
         files_entry = result["matched_files"][0]
         assert files_entry["file"].endswith("big.txt")
-        # All 50 matches should be in the files map
-        assert len(files_entry["lines"]) == 50
+        # All 50 matches are counted
+        assert files_entry["count"] == 50
 
     def test_files_key_absent_when_not_truncated(self, project_dir: Path) -> None:
         """When not truncated, 'matched_files' key is not in the response."""

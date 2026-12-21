@@ -212,7 +212,8 @@ class TestSearchPathsContent:
         assert len(result["details"]) == 2
         assert result["total_matches"] == 5
         assert result["truncated"] is True
-        assert result["matched_files"] == [{"file": "a.txt", "lines": [1, 2, 3, 4, 5]}]
+        assert result["matched_files"] == [{"file": "a.txt", "count": 5}]
+        assert result["total_files"] == 1
 
     def test_char_budget_truncation(self) -> None:
         """``max_result_lines * 120`` chars caps the returned text."""

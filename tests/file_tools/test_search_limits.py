@@ -3,11 +3,39 @@
 from typing import Any
 
 from mcp_workspace.file_tools.search_limits import (
+    SUMMARY_CHAR_LIMIT,
     TOP_FOLDERS,
     fit_prefix,
     folder_counts,
     result_size,
+    summarize,
 )
+
+
+class TestSummarize:
+    """The summary keys together stay within SUMMARY_CHAR_LIMIT."""
+
+    def test_long_paths_capped(self) -> None:
+        """30 files with 400-character paths are fitted to the summary limit."""
+        counts = {
+            f"dir_{i:02d}/" + "p" * 300 + f"/{i:02d}_" + "f" * 89: i + 1
+            for i in range(30)
+        }
+        assert all(len(path) == 400 for path in counts)
+
+        summary = summarize(
+            counts,
+            context_lines=0,
+            cut_by="max_results",
+            max_results=50,
+            max_result_lines=200,
+            needed_chars=0,
+        )
+
+        assert result_size(summary) <= SUMMARY_CHAR_LIMIT
+        assert summary["total_files"] == 30
+        assert 0 < len(summary["matched_files"]) < 20
+        assert summary["hints"]
 
 
 class TestFolderCounts:

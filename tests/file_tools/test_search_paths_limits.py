@@ -119,3 +119,95 @@ class TestGlobOnlyLimits:
         assert result["files"] == files
         assert result["truncated"] is False
         assert "folders" not in result
+
+
+_FILES_HINT = 'output="files" returns only the matching file paths'
+_SUMMARY_KEYS = ("total_files", "matched_files", "folders", "hints")
+
+
+class TestContentSummary:
+    """A truncated content search adds counts, top files, folders and hints."""
+
+    def test_one_file_many_hits(self) -> None:
+        """5,000 hits in one file: one counted entry and the max_results hint."""
+        lines = ["target\n"] * 5000
+        reader = _failing_reader({"src/big.py": lines}, set())
+
+        result = search_paths(["src/big.py"], reader, pattern="target")
+
+        assert result["truncated"] is True
+        assert result["total_matches"] == 5000
+        assert result["matched_files"] == [{"file": "src/big.py", "count": 5000}]
+        assert result["total_files"] == 1
+        assert result["folders"] == []
+        assert result["hints"] == [
+            _FILES_HINT,
+            "max_results=100 returns more results (now 50)",
+        ]
+
+    def test_many_matching_files(self) -> None:
+        """100 files: top 20 by count, ties in file order, at most 10 folders."""
+        files = [f"pkg{i % 12:02d}/mod_{i:03d}.py" for i in range(100)]
+        hits = {f: (i * 7) % 5 + 1 for i, f in enumerate(files)}
+        contents = {f: ["target\n"] * n for f, n in hits.items()}
+        reader = _failing_reader(contents, set())
+
+        result = search_paths(files, reader, pattern="target")
+
+        expected = sorted(hits.items(), key=lambda item: -item[1])[:20]
+        assert result["truncated"] is True
+        assert result["total_files"] == 100
+        assert result["matched_files"] == [{"file": f, "count": n} for f, n in expected]
+        assert 0 < len(result["folders"]) <= 10
+        counts = [f["count"] for f in result["folders"]]
+        assert counts == sorted(counts, reverse=True)
+
+    def test_max_result_lines_cut_on_short_lines(self) -> None:
+        """A max_result_lines cut suggests doubling it."""
+        reader = _failing_reader({"a.txt": ["target_xy\n"] * 30}, set())
+
+        result = search_paths(["a.txt"], reader, pattern="target", max_result_lines=1)
+
+        assert result["truncated"] is True
+        assert result["hints"] == [
+            _FILES_HINT,
+            "max_result_lines=2 returns more match text (now 1)",
+        ]
+
+    def test_context_lines_hint_order(self) -> None:
+        """With context_lines > 0 the context hint comes before the limit hint."""
+        reader = _failing_reader({"a.txt": ["target_xy\n"] * 30}, set())
+
+        result = search_paths(
+            ["a.txt"],
+            reader,
+            pattern="target",
+            context_lines=2,
+            max_result_lines=1,
+        )
+
+        assert result["hints"] == [
+            _FILES_HINT,
+            "context_lines=0 shortens each match (now 2)",
+            "max_result_lines=2 returns more match text (now 1)",
+        ]
+
+    def test_first_match_over_budget(self) -> None:
+        """A first match above the budget: the hint is large enough to fit it."""
+        reader = _failing_reader({"a.txt": ["t" * 400 + "\n"]}, set())
+
+        result = search_paths(["a.txt"], reader, pattern="t", max_result_lines=1)
+
+        assert result["details"] == []
+        assert result["truncated"] is True
+        assert "max_result_lines=4 returns more match text (now 1)" in result["hints"]
+
+    def test_not_truncated_has_no_summary(self) -> None:
+        """An untruncated content search carries no summary keys."""
+        reader = _failing_reader({"a.txt": ["target\n"]}, set())
+
+        result = search_paths(["a.txt"], reader, pattern="target")
+
+        assert result["truncated"] is False
+        for key in _SUMMARY_KEYS:
+            assert key not in result

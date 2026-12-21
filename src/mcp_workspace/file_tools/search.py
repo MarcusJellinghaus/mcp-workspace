@@ -3,6 +3,7 @@
 import functools
 import re
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +13,14 @@ from mcp_workspace.file_tools.access_rules import GlobPattern, access_rules_warn
 from mcp_workspace.file_tools.file_access import list_accessible_files
 from mcp_workspace.file_tools.path_utils import normalize_path
 from mcp_workspace.file_tools.search_limits import (
+    CHARS_PER_LINE,
     RESULT_CHAR_LIMIT,
+    CutBy,
     cap_skipped,
     fit_prefix,
     folder_counts,
     result_size,
+    summarize,
 )
 
 # Deliberate internal cap with no lift parameter: search_files returns many
@@ -89,41 +93,55 @@ def _match_glob(glob: str, files: list[str]) -> list[str]:
     return [f for f in files if spec.match_file(f)]
 
 
-def _search_content(
+@dataclass
+class _Scan:
+    """Outcome of walking the files of a content search.
+
+    Attributes:
+        matches: Matches that fit ``max_results`` and the character budget.
+        counts: Matches per file, in file order; files without one absent.
+        total: Total number of matches.
+        cut_by: The limit that cut ``matches`` first, or ``None``.
+        needed_chars: Character budget the cut match would have needed, at a
+            ``max_result_lines`` cut; else 0.
+        skipped: Paths that could not be read, in file order.
+    """
+
+    matches: list[dict[str, Any]] = field(default_factory=list)
+    counts: dict[str, int] = field(default_factory=dict)
+    total: int = 0
+    cut_by: CutBy | None = None
+    needed_chars: int = 0
+    skipped: list[str] = field(default_factory=list)
+
+
+def _scan(
     files: list[str],
     compiled: "re.Pattern[str]",
     read_lines: Callable[[str], list[str]],
     context_lines: int,
     max_results: int,
     max_result_lines: int,
-) -> dict[str, Any]:
-    """Search file contents for regex matches.
+) -> _Scan:
+    """Walk the files, count matches per file and collect those that fit.
 
     Args:
         files: Paths to search, in result order.
         compiled: Compiled content pattern.
         read_lines: Returns the lines of one path. ``UnicodeDecodeError`` is a
-            silent skip; any other ``ValueError`` or ``OSError`` reports the
-            path in ``skipped_files``.
+            silent skip; any other ``ValueError`` or ``OSError`` records the
+            path in ``skipped``.
         context_lines: Number of context lines around matches.
-        max_results: Maximum number of results to return.
-        max_result_lines: Maximum total lines in result output.
+        max_results: Maximum number of matches to collect.
+        max_result_lines: Collected text is capped at this many lines of
+            ``CHARS_PER_LINE`` characters.
 
     Returns:
-        content_search result dict. Carries a ``skipped_files`` key listing
-        the first 20 project-relative paths that could not be read — a path
-        rejected by the security check, or an unreadable file — and a
-        ``total_skipped_files`` key with their count, both present only when
-        any path was skipped. Capping ``skipped_files`` does not set
-        ``truncated``.
+        The scan outcome; counting continues after the first cut.
     """
-    matches: list[dict[str, Any]] = []
-    total_matches = 0
-    char_budget = max_result_lines * 120
+    scan = _Scan()
+    char_budget = max_result_lines * CHARS_PER_LINE
     chars_used = 0
-    truncated = False
-    files_map: dict[str, list[int]] = {}
-    skipped: list[str] = []
 
     for rel_path in files:
         try:
@@ -133,18 +151,18 @@ def _search_content(
             # of ValueError. Binary files stay a silent skip.
             continue
         except (ValueError, OSError):
-            skipped.append(rel_path)
+            scan.skipped.append(rel_path)
             continue
 
         for i, line in enumerate(file_lines):
             if not compiled.search(line):
                 continue
 
-            total_matches += 1
-            files_map.setdefault(rel_path, []).append(i + 1)
+            scan.total += 1
+            scan.counts[rel_path] = scan.counts.get(rel_path, 0) + 1
 
             # Check if we've already hit the caps for returned matches
-            if truncated:
+            if scan.cut_by is not None:
                 continue
 
             start = max(0, i - context_lines)
@@ -162,24 +180,62 @@ def _search_content(
                 capped.append(stripped)
             context = "\n".join(capped)
 
-            if len(matches) >= max_results or chars_used + len(context) > char_budget:
-                truncated = True
+            if len(scan.matches) >= max_results:
+                scan.cut_by = "max_results"
+                continue
+            if chars_used + len(context) > char_budget:
+                scan.cut_by = "max_result_lines"
+                scan.needed_chars = chars_used + len(context)
                 continue
 
-            matches.append({"file": rel_path, "line": i + 1, "text": context})
+            scan.matches.append({"file": rel_path, "line": i + 1, "text": context})
             chars_used += len(context)
 
+    return scan
+
+
+def _content_result(
+    scan: _Scan,
+    *,
+    context_lines: int,
+    max_results: int,
+    max_result_lines: int,
+) -> dict[str, Any]:
+    """Build the content_search result of a scan.
+
+    Args:
+        scan: Outcome of ``_scan``.
+        context_lines: Context lines the search used.
+        max_results: ``max_results`` the search used.
+        max_result_lines: ``max_result_lines`` the search used.
+
+    Returns:
+        content_search result dict. When truncated it carries the summary
+        keys ``total_files``, ``matched_files``, ``folders`` and ``hints``.
+        Carries a ``skipped_files`` key listing the first 20 project-relative
+        paths that could not be read — a path rejected by the security
+        check, or an unreadable file — and a ``total_skipped_files`` key with
+        their count, both present only when any path was skipped. Capping
+        ``skipped_files`` does not set ``truncated``.
+    """
     result: dict[str, Any] = {
         "mode": "content_search",
-        "details": matches,
-        "total_matches": total_matches,
-        "truncated": truncated,
+        "details": scan.matches,
+        "total_matches": scan.total,
+        "truncated": scan.cut_by is not None,
     }
-    if truncated:
-        result["matched_files"] = [
-            {"file": f, "lines": lns} for f, lns in files_map.items()
-        ]
-    result.update(cap_skipped(skipped))
+    if scan.cut_by is not None:
+        result.update(
+            summarize(
+                scan.counts,
+                context_lines=context_lines,
+                cut_by=scan.cut_by,
+                max_results=max_results,
+                max_result_lines=max_result_lines,
+                needed_chars=scan.needed_chars,
+            )
+        )
+    result.update(cap_skipped(scan.skipped))
     return result
 
 
@@ -252,13 +308,19 @@ def search_paths(
                 "Use Python re syntax for regex search."
             )
 
-        result = _search_content(
+        scan = _scan(
             matched,
             compiled,
             read_lines,
             context_lines,
             max_results,
             max_result_lines,
+        )
+        result = _content_result(
+            scan,
+            context_lines=context_lines,
+            max_results=max_results,
+            max_result_lines=max_result_lines,
         )
 
         if note is not None:

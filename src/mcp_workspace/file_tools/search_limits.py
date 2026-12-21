@@ -1,15 +1,30 @@
 """Size limits and summary for search results."""
 
 import json
+import math
 from collections import Counter
-from typing import Any
+from typing import Any, Literal
 
 # Largest search result, in characters of its indent=2 JSON text. Keeps a
 # single tool reply within what a client reads in one go.
 RESULT_CHAR_LIMIT = 30_000
 
+# Share of the result the summary keys may take together, so the matches
+# that fit are not crowded out by the overview.
+SUMMARY_CHAR_LIMIT = 6_000
+
+# Files listed in the ``matched_files`` summary of a truncated result.
+TOP_FILES = 20
+
 # Folders listed in the ``folders`` summary of a truncated result.
 TOP_FOLDERS = 10
+
+# Characters per line of the ``max_result_lines`` budget; the scan and the
+# hint that suggests a larger value must use the same rate.
+CHARS_PER_LINE = 120
+
+# The limit that cut the list of returned matches first.
+CutBy = Literal["max_results", "max_result_lines", "size"]
 
 # A run over a tree of unreadable files (permissions, broken links) must not
 # turn the skipped list into the bulk of the result; the total keeps the count.
@@ -95,6 +110,102 @@ def folder_counts(counts: dict[str, int]) -> list[dict[str, Any]]:
 
     ranked = sorted(acc.items(), key=lambda item: -item[1])
     return [{"folder": f, "count": c} for f, c in ranked[:TOP_FOLDERS]]
+
+
+def top_files(counts: dict[str, int]) -> list[dict[str, Any]]:
+    """List the files with the most matches.
+
+    Args:
+        counts: Matches per path, in file order.
+
+    Returns:
+        Up to ``TOP_FILES`` entries ``{"file": path, "count": n}``, largest
+        count first; ties keep file order.
+    """
+    ranked = sorted(counts.items(), key=lambda item: -item[1])
+    return [{"file": f, "count": c} for f, c in ranked[:TOP_FILES]]
+
+
+def build_hints(
+    *,
+    context_lines: int,
+    cut_by: CutBy,
+    max_results: int,
+    max_result_lines: int,
+    needed_chars: int,
+) -> list[str]:
+    """Build the narrowing hints of a truncated content search, in fixed order.
+
+    Each hint is pasteable; the one naming a limit starts with the parameter
+    name so it can be removed by prefix.
+
+    Args:
+        context_lines: Context lines the search used.
+        cut_by: The limit that cut the returned matches first.
+        max_results: ``max_results`` the search used.
+        max_result_lines: ``max_result_lines`` the search used.
+        needed_chars: Character budget the cut match would have needed, at
+            a ``max_result_lines`` cut.
+
+    Returns:
+        Hint strings.
+    """
+    hints = ['output="files" returns only the matching file paths']
+    if context_lines > 0:
+        hints.append(f"context_lines=0 shortens each match (now {context_lines})")
+    if cut_by == "max_results":
+        hints.append(
+            f"max_results={2 * max_results} returns more results (now {max_results})"
+        )
+    elif cut_by == "max_result_lines":
+        # Doubling alone may still not fit a long first match.
+        suggested = max(2 * max_result_lines, math.ceil(needed_chars / CHARS_PER_LINE))
+        hints.append(
+            f"max_result_lines={suggested} returns more match text "
+            f"(now {max_result_lines})"
+        )
+    return hints
+
+
+def summarize(
+    counts: dict[str, int],
+    *,
+    context_lines: int,
+    cut_by: CutBy,
+    max_results: int,
+    max_result_lines: int,
+    needed_chars: int,
+) -> dict[str, Any]:
+    """Build the summary keys of a truncated content search.
+
+    Args:
+        counts: Matches per path, in file order; files with no match absent.
+        context_lines: Context lines the search used.
+        cut_by: The limit that cut the returned matches first.
+        max_results: ``max_results`` the search used.
+        max_result_lines: ``max_result_lines`` the search used.
+        needed_chars: Character budget the cut match would have needed, at
+            a ``max_result_lines`` cut.
+
+    Returns:
+        ``total_files``, ``matched_files``, ``folders`` and ``hints``; the
+        lists are shortened so the dict stays within ``SUMMARY_CHAR_LIMIT``.
+    """
+    summary: dict[str, Any] = {
+        "total_files": len(counts),
+        "matched_files": top_files(counts),
+        "folders": folder_counts(counts),
+        "hints": build_hints(
+            context_lines=context_lines,
+            cut_by=cut_by,
+            max_results=max_results,
+            max_result_lines=max_result_lines,
+            needed_chars=needed_chars,
+        ),
+    }
+    fit_prefix(summary, "matched_files", SUMMARY_CHAR_LIMIT)
+    fit_prefix(summary, "folders", SUMMARY_CHAR_LIMIT)
+    return summary
 
 
 def cap_skipped(skipped: list[str]) -> dict[str, Any]:
