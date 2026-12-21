@@ -104,7 +104,7 @@ mcp__mcp-tools-py__run_pytest_check(markers=["not git_integration and not github
 mcp__mcp-tools-py__run_pytest_check(markers=["not git_integration and not github_integration"])
 ```
 
-Markers: `git_integration`, `github_integration`, `performance`, registered in `pyproject.toml`. A new integration marker ends in `integration` and goes into the filter above, this line, the `unit-tests` job in `ci.yml`, `GROUP_MARKERS` in `tests/_guards.py` and `tests/README.md`.
+Markers: `git_integration`, `github_integration`, `performance`, registered in `pyproject.toml`. A new integration marker ends in `integration` and goes into the filter above, this line, the `unit-tests` job in `ci.yml`, `GROUP_MARKERS` in `tests/_guards.py` and `tests/README.md`; one that needs an external service also goes into `external-markers` in `pyproject.toml`.
 
 **Performance tests:** only when startup or performance-sensitive code changes, serially: `run_pytest_check(markers=["performance"], extra_args=["-n", "0"])`.
 

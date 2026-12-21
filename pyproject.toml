@@ -221,6 +221,10 @@ packages-no-deps = [
 [tool.mcp-coder.toolkit]
 toolkit = "mcp-tools-py"
 
+[tool.mcp-coder.toolkit.mcp-tools-py]
+# Needs a GitHub token; run by the CI github-integration-tests job.
+external-markers = ["github_integration"]
+
 [tool.pylint.messages_control]
 disable = [
     "C",       # conventions — not enabled in this project
