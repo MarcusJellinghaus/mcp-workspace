@@ -147,8 +147,7 @@ git add / rebase / push --force-with-lease (rebase conflict resolution: git add 
 
 ## Jenkins builds
 
-- Follow one issue's builds live until something needs a look: `/jenkins_watch <issue>` (runs `tools/jenkins_watch.sh --output …` in the background; a Monitor on `tools/jenkins_watch_follow.sh` reports each new build and status change in the chat; logs go to `.scratch/jenkins_watch_<issue or all>_<date>/`, deleted when the watch ends).
-- The watcher is a copy of mcp_coder's `tools/jenkins_watch*`; `jenkins_watch.sh` runs it with the tool env's Python (`MCP_CODER_VENV_PATH`), which has mcp-coder. Its tests stay in mcp_coder.
+- Follow one issue's builds live until something needs a look: `/jenkins_watch <issue>` (runs `mcp-coder watch --output …` from the tool env in the background; a Monitor on `mcp-coder watch --follow` reports each new build and status change in the chat; logs go to `.scratch/jenkins_watch_<issue or all>_<date>/`, deleted when the watch ends).
 
 ## Shared Libraries
 
