@@ -1,5 +1,14 @@
 # Release notes
 
+## Next minor release — GitHub tools in threads, fewer requests (#511)
+
+- The GitHub tools and `get_base_branch` run in threads, so a slow GitHub call no longer blocks the other tools. GitHub writes run one at a time, in the order sent; a read sent with a write may show the state before it.
+- `github_issue_view`: 2 requests, 3 with comments (plus the repository GET the first time per process and the base-branch trust lookup where it applies). A successful view updates the issue's existing issue-cache entry.
+- `github_subissue_list`: 2 requests. A rate limit returns the normal rate-limit error. Breaking: the `degraded (rate limit)` output is gone; parsers of that line must change. A connection failure returns an error message instead of a raw tool error.
+- After a connection failure, `github_issue_view`, `github_subissue_list` and `get_base_branch` send no further GitHub request in that call.
+- New library API: `enable_connection_stop`, `ConnectionStop`, `ConnectionSkipped` (`github_operations._client`, see [LIBRARY_USE.md](LIBRARY_USE.md#stop-after-a-connection-failure)); `IssueManager.get_issue_for_view`, `IssueManager.list_sub_issue_rows`; `SubIssueRow`, `IssueLinks`, `query_issue_links` (`github_operations.issues.graphql_reads`); `update_cached_issue`, `read_cached_issues` (`github_operations.issues.cache_links`).
+- GitHub Enterprise Server versions whose GraphQL schema lacks `blockedBy` or `subIssues`: see the [README](../README.md#available-tools) note below the tool table.
+
 ## Next minor release — search_files: size limit and narrowing hints (#515)
 
 Applies to `search_files` and `search_reference_files`.

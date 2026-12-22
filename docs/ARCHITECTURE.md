@@ -358,6 +358,35 @@ update_cached_issue(repo, issue, base)    # only an existing, older entry
 - The `Blocked by:` / `Blocking:` lines show only when the payload's total is
   positive; after a GraphQL rate limit they show "N total".
 
+`github_subissue_list` sends 2 requests: the REST parent load
+(`list_sub_issue_rows`, which rejects PRs and reports transferred issues), then
+`query_sub_issue_rows`. Markers and work order read the rows directly.
+
+Combined GraphQL reads (`github_operations/issues/graphql_reads.py`):
+
+- `query_issue_links` (closing PRs and closer, linked branches, `blockedBy`,
+  `blocking`) and `query_sub_issue_rows` (sub-issues with title, state, author,
+  repository, open-blocker count and blockers) each fetch in one request what
+  took one request per part before.
+- Sent via `requestJsonAndCheck`, not `graphql_query`, so a partial answer
+  keeps its readable parts. Each part is parsed on its own: a null part is
+  `None` ("unknown (lookup failed)"); an answer without `data` leaves every
+  part `None`.
+- `RATE_LIMITED` is detected with `caching.errors.graphql_rate_limit_error`:
+  the links query marks the result rate-limited, the sub-issue query raises the
+  rate-limit error.
+
+Stop after a connection failure (`github_operations/_client.py`): the request
+wrapper installed by `_install_traffic_log` checks the client's
+`ConnectionStop`, attached per call by `enable_connection_stop`. A requests
+`ConnectionError` or `Timeout` sets `stop.failed`; from then on every request
+raises `ConnectionSkipped` (a `requests.ConnectionError` subclass) without
+being sent, so existing handlers treat it as a network failure and helpers
+that swallow errors still stop later requests. `RetryError`, HTTP and
+permission errors do not set it. `github_issue_view`, `github_subissue_list`
+and `get_base_branch` (one stop shared by its two clients) enable it, so a
+weak connection costs one timeout per call.
+
 ## Architecture Enforcement Tools
 
 We use three tools to enforce architectural boundaries, and deptry for dependency declarations:
