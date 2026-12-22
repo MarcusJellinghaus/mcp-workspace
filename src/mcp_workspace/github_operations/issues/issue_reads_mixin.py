@@ -10,6 +10,7 @@ import functools
 from typing import TYPE_CHECKING
 
 from github.Issue import Issue
+from github.IssueComment import IssueComment
 from github.PaginatedList import PaginatedList
 from mcp_coder_utils.log_utils import log_function_call
 
@@ -17,12 +18,16 @@ from mcp_workspace import config
 
 from ..base_manager import BaseGitHubManager, repo_full_name_from_api_url
 from .base import validate_issue_number
-from .types import DependencyRef, IssueData, issue_to_data
+from .comments_mixin import comment_to_data
+from .types import CommentData, DependencyRef, IssueData, issue_to_data
 
 if TYPE_CHECKING:
     from .manager import IssueManager
 
-__all__ = ["IssueReadsMixin"]
+__all__ = ["COMMENTS_PER_PAGE", "IssueReadsMixin"]
+
+# GitHub's maximum page size for issue comments: most issues need one request.
+COMMENTS_PER_PAGE = 100
 
 
 def _issue_refs(
@@ -89,13 +94,37 @@ class IssueReadsMixin:
 
         Args:
             issue_number: Issue number to read.
+            reject_pull_request: Raise for a pull request number.
+
+        Returns:
+            IssueData with the payload fields, ``base_branch`` and
+            ``base_branch_error``.
+
+        Raises:
+            ValueError: If the number is invalid, or names a pull request while
+                reject_pull_request is set.
+            RuntimeError: If the repository cannot be accessed; the message
+                carries the reason.
+            IssueIdentityMismatchError: If GitHub returns an issue from another
+                repository (the issue was transferred) or with a different number.
+            GithubException: From PyGithub.
+        """  # noqa: DOC502  # raised inside _read_issue_with_raw
+        return self._read_issue_with_raw(issue_number, reject_pull_request)[0]
+
+    def _read_issue_with_raw(  # type: ignore[misc]  # mixin self-type; decorated siblings hide the same check
+        self: "IssueManager", issue_number: int, reject_pull_request: bool = False
+    ) -> tuple[IssueData, Issue]:
+        """Fetch one issue and convert it; also returns the fetched Issue.
+
+        Args:
+            issue_number: Issue number to read.
             reject_pull_request: Raise for a pull request number. Checked before
                 the base-branch trust lookup, so a rejected number costs no
                 further request.
 
         Returns:
-            IssueData with the payload fields, ``base_branch`` and
-            ``base_branch_error``.
+            ``(data, github_issue)``: IssueData with the payload fields,
+            ``base_branch`` and ``base_branch_error``, and the fetched Issue.
 
         Raises:
             ValueError: If the number is invalid, or names a pull request while
@@ -127,7 +156,50 @@ class IssueReadsMixin:
         data["base_branch"], data["base_branch_error"] = _parse_base_branch_fields(
             self, repo, github_issue, allowlist
         )
-        return data
+        return data, github_issue
+
+    @log_function_call
+    def get_issue_for_view(
+        self: "IssueManager", issue_number: int, include_comments: bool
+    ) -> tuple[IssueData, list[CommentData]]:
+        """Read an issue and, only when it has any, its comments.
+
+        The issue is loaded once; accepts pull request numbers, as
+        ``get_issue_or_raise`` does.
+
+        Args:
+            issue_number: Issue number to read.
+            include_comments: Fetch the comments when the issue has any.
+
+        Returns:
+            ``(data, comments)``: IssueData as from ``get_issue_or_raise``, and
+            the comments in API order ([] when not requested or none exist).
+
+        Raises:
+            ValueError: If the number is invalid.
+            RuntimeError: If the repository cannot be accessed; the message
+                carries the reason.
+            IssueIdentityMismatchError: If GitHub returns an issue from another
+                repository (the issue was transferred) or with a different number.
+            GithubException: From PyGithub, for the issue or the comment read.
+        """  # noqa: DOC502  # raised inside _read_issue_with_raw and PyGithub
+        data, github_issue = self._read_issue_with_raw(issue_number)
+        if not include_comments:
+            return data, []
+        # Raw payload, not IssueData: a new field would change the cached shape.
+        # A missing or non-int count fetches the comments, the safe fallback.
+        count = github_issue._rawData.get(  # pylint: disable=protected-access
+            "comments"
+        )
+        if isinstance(count, int) and count == 0:
+            return data, []
+        items = PaginatedList(
+            IssueComment,
+            self._github_client.requester,
+            f"{github_issue.url}/comments",
+            {"per_page": COMMENTS_PER_PAGE},
+        )
+        return data, [comment_to_data(comment) for comment in items]
 
     @log_function_call
     def get_issue_or_raise(self: "IssueManager", issue_number: int) -> IssueData:

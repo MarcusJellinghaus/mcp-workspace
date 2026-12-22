@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+from github.IssueComment import IssueComment
 from mcp_coder_utils.log_utils import log_function_call
 
 from ..base_manager import BaseGitHubManager, _handle_github_errors
@@ -17,7 +18,27 @@ from .types import CommentData
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CommentsMixin"]
+__all__ = ["CommentsMixin", "comment_to_data"]
+
+
+def comment_to_data(comment: IssueComment) -> CommentData:
+    """Convert a PyGithub IssueComment; used by every comment read.
+
+    Args:
+        comment: Comment as returned by PyGithub.
+
+    Returns:
+        CommentData with ISO timestamps and a normalized author association.
+    """
+    return CommentData(
+        id=comment.id,
+        body=comment.body or "",
+        user=comment.user.login if comment.user else None,
+        created_at=comment.created_at.isoformat() if comment.created_at else None,
+        updated_at=comment.updated_at.isoformat() if comment.updated_at else None,
+        url=comment.html_url,
+        author_association=normalize_author_association(comment.author_association),
+    )
 
 
 class CommentsMixin:
@@ -161,30 +182,7 @@ class CommentsMixin:
 
         # Get issue and comments
         github_issue = self._get_issue_checked(repo, issue_number)
-        github_comments = github_issue.get_comments()
-
-        # Convert to CommentData list
-        comments: list[CommentData] = []
-        for comment in github_comments:
-            comments.append(
-                CommentData(
-                    id=comment.id,
-                    body=comment.body or "",
-                    user=comment.user.login if comment.user else None,
-                    created_at=(
-                        comment.created_at.isoformat() if comment.created_at else None
-                    ),
-                    updated_at=(
-                        comment.updated_at.isoformat() if comment.updated_at else None
-                    ),
-                    url=comment.html_url,
-                    author_association=normalize_author_association(
-                        comment.author_association
-                    ),
-                )
-            )
-
-        return comments
+        return [comment_to_data(comment) for comment in github_issue.get_comments()]
 
     @log_function_call
     @_handle_github_errors(
