@@ -24,6 +24,13 @@ Read `pr_info/steps/summary.md` first (sections 2–4). Steps 2–5 provide
   `test_github_read_tools_dependencies.py`, `test_github_read_tools_reference.py`,
   `test_github_read_tools_errors.py`, `tests/toolset/test_github_issue_view_body_file.py`,
   `tests/toolset/tool_schemas/*` (description)
+- `tests/toolset/test_github_issue_view_body_file.py` lies outside
+  `tests/github_operations/`, so the `cache_dir` fixture does not reach it.
+  Add an autouse fixture there that redirects
+  `mcp_workspace.github_operations.caching._store.get_user_app_data_dir` to
+  `tmp_path` (as `tests/github_operations/conftest.py` does), so the view's
+  `_cache_baseline` / `update_cached_issue` never read or write the real
+  `~/.mcp_coder` cache.
 
 ## WHAT
 
@@ -92,7 +99,10 @@ answered by `tests/_fake_github_api.py`; assertions on `fake.calls`:
 - no comments → 3 requests on first use (repo, issue, GraphQL); a second view in
   the same process → 2.
 - 2 comments, one page → +1 (comments, `per_page=100`).
-- body with a Base Branch section by an untrusted author → +1 (editor lookup).
+- body with a Base Branch section by an untrusted author, last edited by a
+  login not on the allowlist (the autouse fixture empties it) → +2: the editor
+  GraphQL lookup, then `GET /user` from `_cached_login` (the login cache is
+  cleared for every test). An editor on the allowlist would be +1.
 - `include_linked_branches=True` → same count; branch names shown.
 - GraphQL `ConnectionError` → no later request; PR / linked / blockers
   "unknown (lookup failed)"; issue text shown.
@@ -113,7 +123,26 @@ Update existing tests to the new calls: mock `get_issue_for_view` instead of
 `get_issue_or_raise` + `get_comments_or_raise`, and patch
 `mcp_workspace.github_operations.issues.graphql_reads.query_issue_links`
 instead of `issue_prs.query_issue_prs` / `IssueBranchManager` /
-`list_dependencies`. Keep every assertion on rendered output.
+`list_dependencies`. Keep the rendered-output assertions; request assertions
+change to "`query_issue_links` called once, `list_dependencies` not called".
+
+In `tests/github_operations/test_github_read_tools_dependencies.py` (the
+autouse `issue_prs_lookup` fixture patches `query_issue_links` instead):
+- `test_view_without_links_makes_no_request` — rewrite (rename
+  `test_view_without_totals_renders_no_lines`): totals 0 / None and a GraphQL
+  answer that lists blockers → no "Blocked by:" / "Blocking:" lines;
+  `query_issue_links` called once; `list_dependencies` not called.
+- `test_view_with_keys_missing_makes_no_request` — rewrite (rename
+  `test_view_with_keys_missing_renders_no_lines`): same assertions for an
+  `IssueData` without the dependency keys.
+- `test_view_rate_limit_skips_further_lookups` — rewrite (rename
+  `test_view_rate_limit_renders_totals`): `IssueLinks(rate_limited=True)`
+  with totals 2 / 3 → "Blocked by: 2 total" and "Blocking: 3 total"; issue
+  text shown; `query_issue_links` called once.
+- `test_view_only_blocking_runs_one_lookup` — rewrite (rename
+  `test_view_only_blocking_renders_one_line`): totals 0 / 1, links with
+  `blocking=[#9 open]` → "Blocking: #9 (open)", no "Blocked by:" line;
+  `query_issue_links` called once.
 
 Slow / integration tests exercising this step: `github_integration` tests that
 call `github_issue_view` (e.g. `tests/github_operations/test_github_dependencies_integration.py`,

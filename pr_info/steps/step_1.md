@@ -12,7 +12,9 @@ Read `pr_info/steps/summary.md` first (section "1. GitHub tools run in threads")
 
 - `src/mcp_workspace/server.py` — `FastMCPSink`
 - `src/mcp_workspace/toolset/_github_common.py` — new `preload_github_modules()`
-- `src/mcp_workspace/toolset/github_read.py` — `github_issue_view` docstring note
+- `src/mcp_workspace/toolset/github_read.py` — read-after-write note in the
+  docstrings of `github_issue_view`, `github_issue_list`, `github_pr_view` and
+  `github_subissue_list`
 - `tests/_fake_github_api.py` (new), `tests/test_server_github_threads.py` (new)
 - `tests/toolset/tool_schemas/*` — refresh the snapshot for the changed description
 - `docs/ARCHITECTURE.md` — new section "10. GitHub Tools in Threads"
@@ -53,6 +55,9 @@ def _runs_in_thread(spec: ToolSpec) -> bool:
 - `github_issue_view` docstring gets one paragraph: "A view sent together with a
   write may show the state before the write, and body_file is written only after
   GitHub answered: read the result in a later step."
+- `github_issue_list`, `github_pr_view` and `github_subissue_list` docstrings
+  each get one sentence: "A call sent together with a GitHub write may show the
+  state before the write: read the result in a later step."
 
 ## ALGORITHM
 
@@ -106,11 +111,13 @@ for the fresh-process script.
   = `src` + repo root, `GITHUB_TOKEN=dummy`, `HOME` and `USERPROFILE` =
   `tmp_path` so no real config or cache is read). The script creates a git repo
   on branch `5-x` with origin `https://github.com/owner/repo.git`, installs
-  `FakeGitHubApi` globally (repo, issue #5 without comments, GraphQL → null
-  issue), builds `create_server`, and sends `get_base_branch` and
+  `FakeGitHubApi` globally (repo, issue #5 without comments,
+  `GET /repos/owner/repo/issues/5/comments` → `[]`, GraphQL → null issue),
+  builds `create_server`, and sends `get_base_branch` and
   `github_issue_view(number=5)` together with `asyncio.gather` as the first
-  calls. Assert both results are strings, the view contains `#5`, and neither
-  output nor stderr contains "partially initialized" or "cannot import name".
+  calls. Assert both results are strings; the view is a real issue view: it
+  does not start with `Error:` and contains `#5`; neither output nor stderr
+  contains "partially initialized" or "cannot import name".
 
 Existing tests that must keep passing unchanged: `tests/toolset/test_toolset.py`,
 `tests/test_startup_performance.py`, `tests/toolset/test_toolset_imports.py`.

@@ -122,6 +122,18 @@ come from `format_blocked_marker` using the summary's open count.
   `list_sub_issue_rows`; keep all rendered-output assertions in
   `test_github_read_tools_work_order.py`; delete
   `test_work_order_rate_limit_degrades` and `tests/github_operations/test_blocker_lookups.py`.
+- In `tests/github_operations/test_github_read_tools_dependencies.py`:
+  - `test_subissue_rate_limit_stops_lookups` — rewrite (rename
+    `test_subissue_rate_limit_returns_error`): `list_sub_issue_rows` raises
+    `GitHubRateLimitError` → the result is the rate-limit message, no rows.
+  - `test_subissue_lookup_error_falls_back_to_count` — rewrite (rename
+    `test_subissue_null_blockers_fall_back_to_count`): row #12 with
+    `blocked_by_open=2, blockers=None`, row #13 with `blocked_by_open=1,
+    blockers=[#4 open]` → `#12  open  [blocked by 2 open]  Title` and
+    `#13  open  [blocked by #4]  Other`.
+  - `test_subissue_repository_url_error_affects_only_its_row` — delete: rows
+    carry `repo` from GraphQL `repository.nameWithOwner`; nothing reads
+    `repository_url` any more.
 
 Slow / integration tests exercising this step: `github_integration` tests that
 list sub-issues (`tests/github_operations/test_github_issue_links_integration.py`)
