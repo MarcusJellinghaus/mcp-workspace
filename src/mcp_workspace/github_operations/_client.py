@@ -50,8 +50,11 @@ class ConnectionSkipped(RequestsConnectionError):
     """Raised instead of sending a request after an earlier connection failure.
 
     A ``requests`` ``ConnectionError``, so every existing handler treats a
-    skipped request like any other network failure.
+    skipped request like any other network failure. Marked as traffic-logged
+    up front: nothing is sent, so no hop writes a traffic line for it.
     """
+
+    _traffic_logged = True
 
 
 @dataclass
@@ -320,12 +323,10 @@ def _install_traffic_log(
         logged_url = url.split("?", 1)[0] if cnx is not None else url
         stop: ConnectionStop | None = getattr(requester, "_mcp_connection_stop", None)
         if stop is not None and stop.failed:
-            # Nothing is sent, so no traffic line; the marker keeps an
-            # enclosing hop's wrapper from writing one either.
+            # Nothing is sent, so no traffic line; the class-level marker keeps
+            # an enclosing hop's wrapper from writing one either.
             logger.debug("skipped %s %s after a connection failure", verb, logged_url)
-            skipped = ConnectionSkipped(f"skipped {verb} after a connection failure")
-            cast(Any, skipped)._traffic_logged = True
-            raise skipped
+            raise ConnectionSkipped(f"skipped {verb} after a connection failure")
         # An API-host hop starts unflagged and restores the outer flag when
         # done; a foreign hop flags itself for the API-host hop around it.
         hop_token = _foreign_hop.set(False) if cnx is None else None
