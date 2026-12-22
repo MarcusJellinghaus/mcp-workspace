@@ -102,6 +102,10 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         is readable; a failed lookup shows "unknown (lookup failed)", and a
         lookup skipped after a rate limit shows "N total".
 
+        A view sent together with a write may show the state before the write,
+        and body_file is written only after GitHub answered: read the result in
+        a later step.
+
         Returns:
             Formatted issue detail text, or error message string. A failed read
             of the issue or its comments returns an error, never an empty view.
@@ -208,6 +212,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         from a "blocked" label. Rows by untrusted authors carry the
         "[untrusted @login]" prefix.
 
+        A call sent together with a GitHub write may show the state before the
+        write: read the result in a later step.
+
         Returns:
             Compact summary lines, or error message string. A failed listing
             returns an error, not "No issues found".
@@ -265,6 +272,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         ] = None,
     ) -> str:
         """View a GitHub pull request with full detail.
+
+        A call sent together with a GitHub write may show the state before the
+        write: read the result in a later step.
 
         Returns:
             Formatted PR detail text, or error message string.
@@ -615,6 +625,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         follow; max_results cuts the rows, closed ones first. A
         "critical path: #a → #b" line and, after a rate limit,
         "degraded (rate limit)" end the output.
+
+        A call sent together with a GitHub write may show the state before the
+        write: read the result in a later step.
 
         Returns:
             One "#<number>  <state>  <title>" line per sub-issue, with the

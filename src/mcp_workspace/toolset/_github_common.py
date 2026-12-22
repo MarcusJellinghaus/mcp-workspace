@@ -1,6 +1,7 @@
 """GitHub helpers shared by the workspace.github tool modules."""
 
 import logging
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -19,6 +20,25 @@ if TYPE_CHECKING:
     from mcp_workspace.github_operations.pr_manager import PullRequestManager
 
 logger = logging.getLogger(__name__)
+
+_preload_lock = threading.Lock()
+
+
+def preload_github_modules() -> None:
+    """Import the GitHub modules once, under a lock, before a GitHub tool runs.
+
+    The modules import each other in a circle, so two first imports in
+    parallel threads fail with "partially initialized module". Imported here,
+    not at module top level, to keep PyGithub off the server startup path.
+    Later calls find the modules cached and only cost the lock.
+    """
+    # pylint: disable=import-outside-toplevel,unused-import
+    with _preload_lock:
+        import mcp_workspace.github_operations  # noqa: F401
+        import mcp_workspace.github_operations.formatters  # noqa: F401
+        import mcp_workspace.github_operations.issues  # noqa: F401
+        import mcp_workspace.github_operations.issues.issue_prs  # noqa: F401
+        import mcp_workspace.github_operations.pr_manager  # noqa: F401
 
 
 def ref_suffix(reference_name: str | None) -> str:

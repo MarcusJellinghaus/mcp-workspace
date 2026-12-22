@@ -305,6 +305,37 @@ toolset/reference_copy.copy_reference_files
   imported inside the diff function, so `tool_specs(...)` still loads no
   GitPython.
 
+### 10. GitHub Tools in Threads
+
+The GitHub tools are sync and wait on the network for up to ~30 s per request.
+Run on the event loop, one slow call would block every other tool. The server
+sink (`server.FastMCPSink.add`) therefore registers every spec of the
+`workspace.github` group, plus `get_base_branch`, as an `async def` wrapper that
+runs the tool body through `asyncio.to_thread`.
+
+- Only the sink wraps them. `ToolSpec.fn` stays sync, so library users of
+  `tool_specs(...)` see the same callables. `functools.wraps` keeps name,
+  docstring and signature, so FastMCP builds the same schema.
+- GitHub writes (`read_only=False`) share one `asyncio.Lock` per sink: they run
+  one at a time, in the order sent, and hold no pool thread while waiting.
+  Reads run freely.
+- Before a tool body runs, the worker thread calls
+  `toolset/_github_common.preload_github_modules()`, which imports the GitHub
+  modules under a `threading.Lock`. They import each other in a circle; two
+  first imports in parallel threads otherwise fail with "partially initialized
+  module". The import cannot happen at server start (startup performance), and
+  the helper lives in `toolset/` because `tach.toml` does not let `server`
+  import `github_operations`.
+
+Accepted limits:
+
+- A cancelled write releases the lock while its thread still runs, as with
+  `git_write_lock`; the next write may start before it ends.
+- GitHub tools, the git tools and `check_branch_status` share the default
+  thread pool.
+- A read sent together with a write may show the state before the write; the
+  read tools' descriptions say so.
+
 ## Architecture Enforcement Tools
 
 We use three tools to enforce architectural boundaries, and deptry for dependency declarations:

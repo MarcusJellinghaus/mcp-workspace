@@ -1,6 +1,10 @@
 """MCP server exposing workspace file, search, git, and GitHub tools."""
 
+import asyncio
+import functools
+import inspect
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +18,7 @@ from mcp_workspace.reference_projects import (
     ReferenceProject,
 )
 from mcp_workspace.toolset import tool_specs
+from mcp_workspace.toolset._github_common import preload_github_modules
 
 # Initialize loggers
 logger = logging.getLogger(__name__)
@@ -34,11 +39,37 @@ _INSTRUCTIONS = (
 )
 
 
+_GITHUB_GROUP = "workspace.github"
+# Sync tools outside the GitHub group that also wait on GitHub requests.
+_THREADED_EXTRA = frozenset({"get_base_branch"})
+
+
+def _runs_in_thread(spec: ToolSpec) -> bool:
+    """GitHub group or get_base_branch, and not already async.
+
+    Args:
+        spec: The spec to check.
+
+    Returns:
+        True when the sink must run the tool in a worker thread.
+    """
+    if inspect.iscoroutinefunction(spec.fn):
+        return False
+    return spec.group == _GITHUB_GROUP or spec.name in _THREADED_EXTRA
+
+
 class FastMCPSink:
-    """ToolSink that registers each spec on a FastMCP server."""
+    """ToolSink that registers each spec on a FastMCP server.
+
+    GitHub tools are sync and wait on the network, so the sink runs them in a
+    worker thread: a slow GitHub call no longer blocks the event loop and the
+    other tools. GitHub writes run one at a time, in the order sent.
+    """
 
     def __init__(self, mcp: FastMCP) -> None:
         self._mcp = mcp
+        # Created here, bound to the running loop on first use (Python 3.10+).
+        self._github_write_lock = asyncio.Lock()
 
     def add(self, spec: ToolSpec) -> None:
         """Register one spec under its name and description.
@@ -46,7 +77,39 @@ class FastMCPSink:
         Args:
             spec: The spec to register.
         """
-        self._mcp.add_tool(spec.fn, name=spec.name, description=spec.description)
+        fn = self._threaded(spec) if _runs_in_thread(spec) else spec.fn
+        self._mcp.add_tool(fn, name=spec.name, description=spec.description)
+
+    def _threaded(self, spec: ToolSpec) -> Callable[..., Awaitable[Any]]:
+        """Wrap a sync tool so it runs in a worker thread.
+
+        ``functools.wraps`` keeps name, docstring and ``__wrapped__``, so
+        ``inspect.signature`` and FastMCP's schema stay those of ``spec.fn``.
+        Writes wait on the sink's asyncio lock without holding a pool thread.
+
+        Args:
+            spec: Sync spec to wrap.
+
+        Returns:
+            An async callable taking the tool's keyword arguments.
+        """
+        fn = spec.fn
+        lock = self._github_write_lock
+
+        @functools.wraps(fn)
+        async def wrapper(**kwargs: Any) -> Any:
+            def run() -> Any:
+                # Parallel first calls would otherwise import the GitHub
+                # modules concurrently: "partially initialized module".
+                preload_github_modules()
+                return fn(**kwargs)
+
+            if spec.read_only:
+                return await asyncio.to_thread(run)
+            async with lock:
+                return await asyncio.to_thread(run)
+
+        return wrapper
 
 
 def create_server(project_dir: Path, **settings: Any) -> FastMCP:
