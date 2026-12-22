@@ -9,14 +9,14 @@ import pytest
 from github.GithubException import GithubException
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
+from mcp_workspace.github_operations.issues.graphql_reads import IssueLinks
 from mcp_workspace.github_operations.issues.issue_prs import IssuePRs
 from mcp_workspace.toolset._github_common import tool_error
 from tests.conftest import ToolMap
 
-from ._github_read_tools_helpers import make_comment, make_issue
+from ._github_read_tools_helpers import QUERY_ISSUE_LINKS, make_comment, make_issue
 
 ISSUE_MANAGER = "mcp_workspace.github_operations.issues.IssueManager"
-ISSUE_PRS_LOOKUP = "mcp_workspace.github_operations.issues.issue_prs.query_issue_prs"
 REPO_FAILURE = (
     "Failed to get repository (tried https://api.github.com): "
     "network error: ConnectionError"
@@ -24,9 +24,9 @@ REPO_FAILURE = (
 
 
 @pytest.fixture(autouse=True)
-def issue_prs_lookup() -> Generator[MagicMock, None, None]:
-    """Stub the issue-PR lookup."""
-    with patch(ISSUE_PRS_LOOKUP, return_value=IssuePRs()) as lookup:
+def links_lookup() -> Generator[MagicMock, None, None]:
+    """Stub the issue-links query."""
+    with patch(QUERY_ISSUE_LINKS, return_value=IssueLinks(IssuePRs())) as lookup:
         yield lookup
 
 
@@ -36,8 +36,7 @@ def mgr() -> Generator[MagicMock, None, None]:
     with patch(ISSUE_MANAGER) as cls:
         manager = cls.return_value
         manager.repo_identifier.full_name = "owner/repo"
-        manager.get_issue_or_raise.return_value = make_issue()
-        manager.get_comments_or_raise.return_value = [make_comment()]
+        manager.get_issue_for_view.return_value = (make_issue(), [make_comment()])
         manager._list_issues_no_error_handling.return_value = []
         yield manager
 
@@ -48,7 +47,7 @@ def mgr() -> Generator[MagicMock, None, None]:
 
 
 def test_view_connection_error_is_not_not_found(mgr: MagicMock, tools: ToolMap) -> None:
-    mgr.get_issue_or_raise.side_effect = RequestsConnectionError("secret")
+    mgr.get_issue_for_view.side_effect = RequestsConnectionError("secret")
 
     result = tools["github_issue_view"](number=42)
 
@@ -61,7 +60,7 @@ def test_view_connection_error_is_not_not_found(mgr: MagicMock, tools: ToolMap) 
 def test_view_missing_issue_is_not_found(
     mgr: MagicMock, tools: ToolMap, status: int
 ) -> None:
-    mgr.get_issue_or_raise.side_effect = GithubException(
+    mgr.get_issue_for_view.side_effect = GithubException(
         status, {"message": "Not Found"}, None
     )
 
@@ -72,7 +71,7 @@ def test_view_missing_issue_is_not_found(
 
 
 def test_view_server_error_names_status(mgr: MagicMock, tools: ToolMap) -> None:
-    mgr.get_issue_or_raise.side_effect = GithubException(
+    mgr.get_issue_for_view.side_effect = GithubException(
         502, {"message": "Bad Gateway"}, None
     )
 
@@ -82,9 +81,9 @@ def test_view_server_error_names_status(mgr: MagicMock, tools: ToolMap) -> None:
 
 
 def test_view_failed_comments_fail_the_view(
-    mgr: MagicMock, project_dir: Path, tools: ToolMap
+    mgr: MagicMock, links_lookup: MagicMock, project_dir: Path, tools: ToolMap
 ) -> None:
-    mgr.get_comments_or_raise.side_effect = RequestsConnectionError()
+    mgr.get_issue_for_view.side_effect = RequestsConnectionError()
     target = ".scratch/issue-42.md"
 
     result = tools["github_issue_view"](number=42, body_file=target)
@@ -92,18 +91,17 @@ def test_view_failed_comments_fail_the_view(
     assert result == "Error: network error: ConnectionError"
     assert "Test issue" not in result
     assert not (project_dir / target).exists()
+    links_lookup.assert_not_called()
 
 
-def test_view_without_comments_makes_no_comment_request(
-    mgr: MagicMock, tools: ToolMap
-) -> None:
-    mgr.get_comments_or_raise.side_effect = RequestsConnectionError()
+def test_view_without_comments_asks_for_none(mgr: MagicMock, tools: ToolMap) -> None:
+    mgr.get_issue_for_view.return_value = (make_issue(), [])
 
     result = tools["github_issue_view"](number=42, include_comments=False)
 
     assert result.startswith("# #42")
     assert "Error:" not in result
-    mgr.get_comments_or_raise.assert_not_called()
+    mgr.get_issue_for_view.assert_called_once_with(42, False)
 
 
 def test_view_rate_limit_matches_tool_error(mgr: MagicMock, tools: ToolMap) -> None:
@@ -116,7 +114,7 @@ def test_view_rate_limit_matches_tool_error(mgr: MagicMock, tools: ToolMap) -> N
             "x-ratelimit-reset": str(int(time.time()) + 600),
         },
     )
-    mgr.get_issue_or_raise.side_effect = exc
+    mgr.get_issue_for_view.side_effect = exc
 
     result = tools["github_issue_view"](number=42)
 

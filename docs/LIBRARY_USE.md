@@ -37,6 +37,14 @@ tools["read_file"].fn("README.md")
 
 Library consumers have no client allowlist, so filter on `spec.read_only` to exclude the git-write and GitHub-write tools and `copy_reference_files`, which writes and stages workspace files.
 
+## Threads and the GitHub write lock
+
+`fn` of the `workspace.github` tools and `get_base_branch` is synchronous. Only the MCP server (`FastMCPSink`) runs them in threads and serialises the GitHub write tools (`read_only=False`) with one lock, so they run one at a time in the order sent. A library caller that runs these tools concurrently must do the same; the specs add no thread or lock of their own.
+
+## Stop after a connection failure
+
+`mcp_workspace.github_operations._client` provides `enable_connection_stop(client, stop=None) -> ConnectionStop`. It attaches a `ConnectionStop` flag to a client from `build_github_client`; after the first requests `ConnectionError` or `Timeout`, every later request on that client raises `ConnectionSkipped` (a `requests.ConnectionError` subclass) without being sent. Pass the same `stop` to several clients to stop them together. It is opt-in per call: clients without it send every request, so a reused client must not keep a stop beyond the call that enabled it. `RetryError`, HTTP and permission errors do not set the flag.
+
 ## Groups
 
 | Group | Tools | `read_only` |

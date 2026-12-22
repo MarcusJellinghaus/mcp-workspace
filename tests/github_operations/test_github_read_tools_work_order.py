@@ -1,43 +1,30 @@
 """Tests for github_subissue_list(order="work")."""
 
-from collections.abc import Callable
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mcp_workspace.github_operations.issues.graphql_reads import SubIssueRow
 from mcp_workspace.github_operations.issues.types import DependencyRef
 from tests.conftest import ToolMap
 
-from ._github_read_tools_helpers import make_child, make_sub_manager, rate_limit_error
+from ._github_read_tools_helpers import make_child, make_sub_manager
 
 _MANAGER = "mcp_workspace.github_operations.issues.IssueManager"
 
 
-def _blockers(
-    refs: dict[int, list[DependencyRef]],
-) -> Callable[[str, int, str], list[DependencyRef]]:
-    """Answer each child's blocked_by lookup from ``refs``."""
-
-    def lookup(_repo: str, number: int, _kind: str) -> list[DependencyRef]:
-        return refs[number]
-
-    return lookup
+def _open(number: int) -> DependencyRef:
+    return DependencyRef("owner/repo", number, "open")
 
 
-def _chain_children() -> list[MagicMock]:
+def _chain_children() -> list[SubIssueRow]:
     """#1 → #2 → #3 in epic order #3, #2, #1, plus an unrelated #4."""
     return [
-        make_child(3, blocked_by=1),
-        make_child(2, blocked_by=1),
+        make_child(3, blocked_by=1, blockers=[_open(2)]),
+        make_child(2, blocked_by=1, blockers=[_open(1)]),
         make_child(1),
         make_child(4),
     ]
-
-
-_CHAIN_REFS = {
-    3: [DependencyRef("owner/repo", 2, "open")],
-    2: [DependencyRef("owner/repo", 1, "open")],
-}
 
 
 @patch(_MANAGER)
@@ -45,8 +32,7 @@ def test_work_order_ranks_rows_and_marks_chain(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
     """Unblocked rows come first, by issues waiting behind; the chain is critical."""
-    mock_mgr = make_sub_manager(mock_manager_cls, _chain_children())
-    mock_mgr.list_dependencies.side_effect = _blockers(_CHAIN_REFS)
+    make_sub_manager(mock_manager_cls, _chain_children())
 
     result = tools["github_subissue_list"](parent_number=9, order="work")
 
@@ -76,11 +62,10 @@ def test_work_order_external_blocker(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
     """An open blocker outside the epic sorts the child as blocked."""
-    mock_mgr = make_sub_manager(
-        mock_manager_cls, [make_child(1, blocked_by=1), make_child(2)]
-    )
-    mock_mgr.list_dependencies.side_effect = _blockers(
-        {1: [DependencyRef("other/proj", 9, "open")]}
+    blocker = DependencyRef("other/proj", 9, "open")
+    make_sub_manager(
+        mock_manager_cls,
+        [make_child(1, blocked_by=1, blockers=[blocker]), make_child(2)],
     )
 
     result = tools["github_subissue_list"](parent_number=9, order="work")
@@ -93,11 +78,10 @@ def test_work_order_blocker_repo_case_matches_child(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
     """A blocker ref in different case still links to the child inside the set."""
-    mock_mgr = make_sub_manager(
-        mock_manager_cls, [make_child(1), make_child(2, blocked_by=1)]
-    )
-    mock_mgr.list_dependencies.side_effect = _blockers(
-        {2: [DependencyRef("Owner/Repo", 1, "open")]}
+    blocker = DependencyRef("Owner/Repo", 1, "open")
+    make_sub_manager(
+        mock_manager_cls,
+        [make_child(1), make_child(2, blocked_by=1, blockers=[blocker])],
     )
 
     result = tools["github_subissue_list"](parent_number=9, order="work")
@@ -113,24 +97,18 @@ def test_work_order_cross_repo_child_on_critical_chain(
     """A child from another repo keeps its own key and renders as owner/repo#N.
 
     other-owner/other-repo#1 shares its number with owner/repo#1; keyed by
-    repository_url, both stay separate nodes of the chain #1 → other#1 → #2.
+    the row's repository, both stay separate nodes of the chain
+    #1 → other#1 → #2.
     """
-    other_url = "https://api.github.com/repos/other-owner/other-repo"
-    mock_mgr = make_sub_manager(
+    other = "other-owner/other-repo"
+    make_sub_manager(
         mock_manager_cls,
         [
-            make_child(2, blocked_by=1),
-            make_child(1, title="Other", blocked_by=1, repo_url=other_url),
+            make_child(2, blocked_by=1, blockers=[DependencyRef(other, 1, "open")]),
+            make_child(1, title="Other", blocked_by=1, blockers=[_open(1)], repo=other),
             make_child(1),
         ],
     )
-    refs = {
-        ("owner/repo", 2): [DependencyRef("other-owner/other-repo", 1, "open")],
-        ("other-owner/other-repo", 1): [DependencyRef("owner/repo", 1, "open")],
-    }
-    mock_mgr.list_dependencies.side_effect = lambda repo, number, _kind: refs[
-        (repo, number)
-    ]
 
     result = tools["github_subissue_list"](parent_number=9, order="work")
 
@@ -148,14 +126,13 @@ def test_work_order_max_results_cuts_rows_only(
 ) -> None:
     """max_results limits rows; the critical path still prints; 100 are fetched."""
     mock_mgr = make_sub_manager(mock_manager_cls, _chain_children())
-    mock_mgr.list_dependencies.side_effect = _blockers(_CHAIN_REFS)
 
     result = tools["github_subissue_list"](parent_number=9, order="work", max_results=1)
 
     assert result == (
         "#1  open  [blocks 2] [path 3] [critical]  Title\ncritical path: #1 → #2 → #3"
     )
-    mock_mgr.list_sub_issues.assert_called_once_with(9, max_results=100)
+    mock_mgr.list_sub_issue_rows.assert_called_once_with(9, 100)
 
 
 @patch(_MANAGER)
@@ -171,15 +148,18 @@ def test_work_order_max_results_cuts_closed_first(
 
 
 @patch(_MANAGER)
-def test_work_order_rate_limit_degrades(
+def test_work_order_unreadable_blockers_sort_as_blocked(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
-    """After a rate limit, blocked children still sort as blocked."""
-    mock_mgr = make_sub_manager(
+    """Rows whose blockers are not readable still sort as blocked, by count."""
+    make_sub_manager(
         mock_manager_cls,
-        [make_child(1, blocked_by=1), make_child(2, blocked_by=2), make_child(3)],
+        [
+            make_child(1, blocked_by=1, blockers=None),
+            make_child(2, blocked_by=2, blockers=[]),
+            make_child(3),
+        ],
     )
-    mock_mgr.list_dependencies.side_effect = rate_limit_error()
 
     result = tools["github_subissue_list"](parent_number=9, order="work")
 
@@ -187,22 +167,18 @@ def test_work_order_rate_limit_degrades(
         "#3  open  Title",
         "#1  open  [blocked by 1 open]  Title",
         "#2  open  [blocked by 2 open]  Title",
-        "degraded (rate limit)",
     ]
-    mock_mgr.list_dependencies.assert_called_once()
 
 
 @patch(_MANAGER)
 def test_work_order_cycle(mock_manager_cls: MagicMock, tools: ToolMap) -> None:
     """Two children blocking each other are both marked as a cycle."""
-    mock_mgr = make_sub_manager(
-        mock_manager_cls, [make_child(1, blocked_by=1), make_child(2, blocked_by=1)]
-    )
-    mock_mgr.list_dependencies.side_effect = _blockers(
-        {
-            1: [DependencyRef("owner/repo", 2, "open")],
-            2: [DependencyRef("owner/repo", 1, "open")],
-        }
+    make_sub_manager(
+        mock_manager_cls,
+        [
+            make_child(1, blocked_by=1, blockers=[_open(2)]),
+            make_child(2, blocked_by=1, blockers=[_open(1)]),
+        ],
     )
 
     result = tools["github_subissue_list"](parent_number=9, order="work")
@@ -222,12 +198,12 @@ def test_work_order_untrusted_prefix_after_markers(
         "mcp_workspace.config.get_trusted_commenters",
         MagicMock(return_value=frozenset()),
     )
-    mock_mgr = make_sub_manager(
+    make_sub_manager(
         mock_manager_cls,
-        [make_child(1, login="x", association="NONE"), make_child(2, blocked_by=1)],
-    )
-    mock_mgr.list_dependencies.side_effect = _blockers(
-        {2: [DependencyRef("owner/repo", 1, "open")]}
+        [
+            make_child(1, login="x", association="NONE"),
+            make_child(2, blocked_by=1, blockers=[_open(1)]),
+        ],
     )
 
     result = tools["github_subissue_list"](parent_number=9, order="work")
@@ -243,7 +219,6 @@ def test_work_order_untrusted_prefix_after_markers(
 def test_epic_order_unchanged(mock_manager_cls: MagicMock, tools: ToolMap) -> None:
     """order="epic" keeps the sub-issue order, markers and the fetch size."""
     mock_mgr = make_sub_manager(mock_manager_cls, _chain_children())
-    mock_mgr.list_dependencies.side_effect = _blockers(_CHAIN_REFS)
 
     result = tools["github_subissue_list"](parent_number=9, order="epic")
 
@@ -253,4 +228,4 @@ def test_epic_order_unchanged(mock_manager_cls: MagicMock, tools: ToolMap) -> No
         "#1  open  Title\n"
         "#4  open  Title"
     )
-    mock_mgr.list_sub_issues.assert_called_once_with(9, max_results=30)
+    mock_mgr.list_sub_issue_rows.assert_called_once_with(9, 30)

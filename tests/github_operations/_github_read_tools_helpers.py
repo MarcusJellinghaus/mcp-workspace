@@ -2,9 +2,12 @@
 
 from unittest.mock import MagicMock
 
-from github import GithubException
-
-from mcp_workspace.github_operations.issues.types import CommentData, IssueData
+from mcp_workspace.github_operations.issues.graphql_reads import SubIssueRow
+from mcp_workspace.github_operations.issues.types import (
+    CommentData,
+    DependencyRef,
+    IssueData,
+)
 
 
 def make_issue(
@@ -50,6 +53,23 @@ def make_comment(
     )
 
 
+QUERY_ISSUE_LINKS = (
+    "mcp_workspace.github_operations.issues.graphql_reads.query_issue_links"
+)
+
+
+def view_manager(
+    mock_manager_cls: MagicMock,
+    issue: IssueData,
+    comments: list[CommentData] | None = None,
+) -> MagicMock:
+    """Wire a mock IssueManager whose ``get_issue_for_view`` returns the issue."""
+    mock_mgr = MagicMock()
+    mock_mgr.get_issue_for_view.return_value = (issue, comments or [])
+    mock_manager_cls.return_value = mock_mgr
+    return mock_mgr
+
+
 def mock_pull(
     number: int = 10,
     title: str = "Fix bug",
@@ -82,45 +102,29 @@ def make_child(
     state: str = "open",
     title: str = "Title",
     *,
-    blocked_by: int | None = None,
-    repo_url: str = "https://api.github.com/repos/owner/repo",
-    login: str = "owner",
-    association: str = "OWNER",
-) -> MagicMock:
-    """Build a mock sub-issue; ``blocked_by=None`` omits the summary."""
-    child = MagicMock()
-    child.number = number
-    child.state = state
-    child.title = title
-    child.user.login = login
-    child.author_association = association
-    child.repository_url = repo_url
-    raw: dict[str, object] = {}
-    if blocked_by is not None:
-        raw["issue_dependencies_summary"] = {
-            "blocked_by": blocked_by,
-            "total_blocked_by": blocked_by,
-            "total_blocking": 0,
-        }
-    child._rawData = raw
-    return child
+    blocked_by: int = 0,
+    blockers: list[DependencyRef] | None = None,
+    repo: str = "owner/repo",
+    login: str | None = "owner",
+    association: str | None = "OWNER",
+) -> SubIssueRow:
+    """Build a sub-issue row; ``blocked_by`` is the summary's open-blocker count."""
+    return SubIssueRow(
+        number=number,
+        title=title,
+        state=state,
+        repo=repo,
+        login=login,
+        association=association,
+        blocked_by_open=blocked_by,
+        blockers=blockers,
+    )
 
 
-def make_sub_manager(
-    mock_manager_cls: MagicMock, children: list[MagicMock]
-) -> MagicMock:
-    """Wire a mock IssueManager whose ``list_sub_issues`` returns ``children``."""
+def make_sub_manager(mock_manager_cls: MagicMock, rows: list[SubIssueRow]) -> MagicMock:
+    """Wire a mock IssueManager whose ``list_sub_issue_rows`` returns ``rows``."""
     mock_mgr = MagicMock()
-    mock_mgr.list_sub_issues.return_value = children
+    mock_mgr.list_sub_issue_rows.return_value = rows
     mock_mgr._get_repository.return_value.full_name = "owner/repo"
     mock_manager_cls.return_value = mock_mgr
     return mock_mgr
-
-
-def rate_limit_error() -> GithubException:
-    """Build a GithubException that reads as an exhausted core rate limit."""
-    return GithubException(
-        403,
-        {"message": "API rate limit exceeded"},
-        {"x-ratelimit-remaining": "0", "x-ratelimit-resource": "core"},
-    )

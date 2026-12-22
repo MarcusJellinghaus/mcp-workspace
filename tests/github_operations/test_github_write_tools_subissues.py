@@ -13,6 +13,7 @@ from github import GithubException
 
 from mcp_workspace.github_operations.base_manager import IssueIdentityMismatchError
 from mcp_workspace.github_operations.issues import IssueManager
+from mcp_workspace.github_operations.issues.graphql_reads import SubIssueRow
 from mcp_workspace.github_operations.issues.sub_issues_mixin import SubIssueLink
 from mcp_workspace.reference_projects import ReferenceProject
 from tests.conftest import ToolMap
@@ -51,18 +52,11 @@ def _make_child(
     title: str,
     login: str | None = "owner",
     author_association: str = "OWNER",
-) -> MagicMock:
-    """Build a mock sub-issue; a None login is a ghost author."""
-    child = MagicMock()
-    child.number = number
-    child.state = state
-    child.title = title
-    if login is None:
-        child.user = None
-    else:
-        child.user.login = login
-    child.author_association = author_association
-    return child
+) -> SubIssueRow:
+    """Build a sub-issue row; a None login is a ghost author."""
+    return SubIssueRow(
+        number, title, state, "test/repo", login, author_association, 0, []
+    )
 
 
 def _retry_exhausted_manager() -> IssueManager:
@@ -325,7 +319,7 @@ class TestSubissueList:
     @patch("mcp_workspace.github_operations.issues.IssueManager")
     def test_lists_children_in_order(self, mock_cls: MagicMock, tools: ToolMap) -> None:
         """Each child renders as one line, in API order."""
-        mock_cls.return_value.list_sub_issues.return_value = [
+        mock_cls.return_value.list_sub_issue_rows.return_value = [
             _make_child(7, "open", "First"),
             _make_child(9, "closed", "Second"),
         ]
@@ -339,7 +333,7 @@ class TestSubissueList:
         self, mock_cls: MagicMock, tools: ToolMap
     ) -> None:
         """Untrusted children get the prefix, a ghost renders as @ghost."""
-        mock_cls.return_value.list_sub_issues.return_value = [
+        mock_cls.return_value.list_sub_issue_rows.return_value = [
             _make_child(7, "open", "First", login="abc", author_association="NONE"),
             _make_child(8, "open", "Trusted"),
             _make_child(9, "closed", "Gone", login=None, author_association="NONE"),
@@ -362,7 +356,7 @@ class TestSubissueList:
             "mcp_workspace.config.get_trusted_commenters",
             lambda: frozenset({"abc"}),
         )
-        mock_cls.return_value.list_sub_issues.return_value = [
+        mock_cls.return_value.list_sub_issue_rows.return_value = [
             _make_child(7, "open", "First", login="abc", author_association="NONE"),
         ]
 
@@ -371,14 +365,14 @@ class TestSubissueList:
     @patch("mcp_workspace.github_operations.issues.IssueManager")
     def test_no_children(self, mock_cls: MagicMock, tools: ToolMap) -> None:
         """An empty list is reported explicitly."""
-        mock_cls.return_value.list_sub_issues.return_value = []
+        mock_cls.return_value.list_sub_issue_rows.return_value = []
 
         assert tools["github_subissue_list"](parent_number=3) == "No sub-issues."
 
     @patch("mcp_workspace.github_operations.issues.IssueManager")
     def test_repository_inaccessible(self, mock_cls: MagicMock, tools: ToolMap) -> None:
         """A None from the mixin renders the repository access error."""
-        mock_cls.return_value.list_sub_issues.return_value = None
+        mock_cls.return_value.list_sub_issue_rows.return_value = None
 
         result = tools["github_subissue_list"](parent_number=3)
 
@@ -406,8 +400,8 @@ class TestSubissueList:
     @patch("mcp_workspace.github_operations.issues.IssueManager")
     def test_forwards_max_results(self, mock_cls: MagicMock, tools: ToolMap) -> None:
         """max_results is passed through to the mixin untouched."""
-        mock_cls.return_value.list_sub_issues.return_value = []
+        mock_cls.return_value.list_sub_issue_rows.return_value = []
 
         tools["github_subissue_list"](parent_number=3, max_results=5)
 
-        mock_cls.return_value.list_sub_issues.assert_called_once_with(3, max_results=5)
+        mock_cls.return_value.list_sub_issue_rows.assert_called_once_with(3, 5)

@@ -1,64 +1,45 @@
 """Work-order rows of ``github_subissue_list(order="work")``.
 
-Builds the dependency graph from the sub-issues and their blocker lookups,
-ranks it with the pure ``workflows.work_order`` algorithm and renders the
-rows. Fetching and trust stay with the caller.
+Builds the dependency graph from the sub-issue rows and their blockers, ranks
+it with the pure ``workflows.work_order`` algorithm and renders the rows.
+Fetching and trust stay with the caller.
 """
 
-import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from mcp_workspace.toolset._github_common import blocker_lookups, repo_full_name
 from mcp_workspace.workflows.work_order import critical_chain, rank_work
 
 if TYPE_CHECKING:
     # Type-only: does not execute, so PyGithub stays off the startup import path
-    from mcp_workspace.github_operations.issues import IssueManager
-
-logger = logging.getLogger(__name__)
+    from mcp_workspace.github_operations.issues.graphql_reads import SubIssueRow
 
 IssueKey = tuple[str, int]
-"""(lowercased "owner/repo", number): a child's repository_url and a
-blocker ref's repo name match regardless of case."""
+"""(lowercased "owner/repo", number): a row's repo and a blocker ref's repo
+name match regardless of case."""
 
 WORK_ORDER_FETCH = 100
-"""Children fetched in work mode, so the ranking sees the whole epic."""
-
-
-def _child_repo(child: Any, base: str) -> str:
-    """Return the child's "owner/repo", case preserved; ``base`` when unreadable."""
-    # Lazy import: keeps PyGithub off the server startup import path
-    from mcp_workspace.github_operations.base_manager import (
-        repo_full_name_from_api_url,
-    )
-
-    try:
-        # repository_url, not .repository: the latter is a lazy GET
-        return repo_full_name_from_api_url(child.repository_url)
-    except Exception:  # pylint: disable=broad-exception-caught
-        logger.debug("Reading repository_url failed", exc_info=True)
-        return base
+"""Sub-issues fetched in work mode, so the ranking sees the whole epic."""
 
 
 def work_order_rows(
-    manager: "IssueManager",
-    children: list[Any],
+    rows: "list[SubIssueRow]",
     prefixes: list[str],
     max_results: int,
+    base: str,
 ) -> str:
     """Render the sub-issues in work order.
 
     Open rows come first in rank order, as
     ``#N  open  [blocked by …] [blocks N] [path P] [critical] [cycle]  <prefix>title``;
     closed rows follow in epic order. ``max_results`` cuts the rows only, so
-    closed rows go first. A ``critical path:`` line and a
-    ``degraded (rate limit)`` line follow the rows when they apply.
+    closed rows go first. A ``critical path:`` line follows the rows when a
+    chain exists.
 
     Args:
-        manager: Manager the sub-issues were read with.
-        children: Sub-issues as returned by ``list_sub_issues``.
-        prefixes: Trust prefix of each child, in the order of ``children``.
+        rows: Sub-issues as returned by ``list_sub_issue_rows``.
+        prefixes: Trust prefix of each row, in the order of ``rows``.
         max_results: Maximum number of rows.
+        base: "owner/repo" the tool reads; refs in it render as ``#N``.
 
     Returns:
         The newline-joined rows and trailing lines.
@@ -70,28 +51,23 @@ def work_order_rows(
     )
     from mcp_workspace.github_operations.issues.types import DependencyRef
 
-    lookups, rate_limited = blocker_lookups(manager, children)
-    base = repo_full_name(manager) or manager.repo_identifier.full_name
-    repos = [_child_repo(c, base) for c in children]
-    keys: list[IssueKey] = [
-        (repo.lower(), c.number) for repo, c in zip(repos, children, strict=True)
-    ]
+    keys: list[IssueKey] = [(row.repo.lower(), row.number) for row in rows]
 
     # First occurrence wins, matching rank_work's deduplication
     first: dict[IssueKey, int] = {}
     for i, key in enumerate(keys):
         first.setdefault(key, i)
-    is_open = {key: children[i].state == "open" for key, i in first.items()}
+    is_open = {key: rows[i].state == "open" for key, i in first.items()}
 
     edges: list[tuple[IssueKey, IssueKey]] = []
     extra: list[IssueKey] = []
     for i in first.values():
-        if children[i].state != "open":
+        row = rows[i]
+        # Blockers count only while the summary reports open ones
+        if row.state != "open" or row.blocked_by_open <= 0:
             continue
-        lookup = lookups[i]
-        if lookup.open_count > 0:
-            extra.append(keys[i])
-        for ref in lookup.refs or []:
+        extra.append(keys[i])
+        for ref in row.blockers or []:
             blocker = (ref.repo_full_name.lower(), ref.number)
             edges.append((blocker, keys[i]))
             is_open.setdefault(blocker, ref.state == "open")
@@ -99,13 +75,13 @@ def work_order_rows(
     ranks = rank_work(keys, edges, is_open.__getitem__, extra_blocked=extra)
     chain = critical_chain(keys, edges, is_open.__getitem__)
 
-    rows: list[str] = []
+    lines: list[str] = []
     for rank in ranks:
         i = first[rank.key]
-        child, lookup = children[i], lookups[i]
+        row = rows[i]
         parts: list[str] = []
-        if lookup.open_count > 0:
-            parts.append(format_blocked_marker(lookup.open_count, lookup.refs, base))
+        if row.blocked_by_open > 0:
+            parts.append(format_blocked_marker(row.blocked_by_open, row.blockers, base))
         if rank.blocks_count > 0:
             parts += [f"[blocks {rank.blocks_count}]", f"[path {rank.path:g}]"]
         if rank.on_critical_path:
@@ -113,30 +89,28 @@ def work_order_rows(
         if rank.in_cycle:
             parts.append("[cycle]")
         markers = " ".join(parts)
-        rows.append(
-            f"#{child.number}  open  {markers + '  ' if markers else ''}"
-            f"{prefixes[i]}{child.title}"
+        lines.append(
+            f"#{row.number}  open  {markers + '  ' if markers else ''}"
+            f"{prefixes[i]}{row.title}"
         )
-    rows += [
-        f"#{children[i].number}  {children[i].state}  {prefixes[i]}{children[i].title}"
+    lines += [
+        f"#{rows[i].number}  {rows[i].state}  {prefixes[i]}{rows[i].title}"
         for i in first.values()
-        if children[i].state != "open"
+        if rows[i].state != "open"
     ]
 
-    lines = rows[: max(0, max_results)]
+    lines = lines[: max(0, max_results)]
     if chain:
         labels = [
             format_dependency_ref(
                 DependencyRef(
-                    repos[first[key]],
-                    children[first[key]].number,
-                    children[first[key]].state,
+                    rows[first[key]].repo,
+                    rows[first[key]].number,
+                    rows[first[key]].state,
                 ),
                 base,
             )
             for key in chain
         ]
         lines.append("critical path: " + " → ".join(labels))
-    if rate_limited:
-        lines.append("degraded (rate limit)")
     return "\n".join(lines)

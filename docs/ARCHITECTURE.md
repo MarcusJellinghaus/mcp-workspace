@@ -305,6 +305,88 @@ toolset/reference_copy.copy_reference_files
   imported inside the diff function, so `tool_specs(...)` still loads no
   GitPython.
 
+### 10. GitHub Tools in Threads
+
+The GitHub tools are sync and wait on the network for up to ~30 s per request.
+Run on the event loop, one slow call would block every other tool. The server
+sink (`server.FastMCPSink.add`) therefore registers every spec of the
+`workspace.github` group, plus `get_base_branch`, as an `async def` wrapper that
+runs the tool body through `asyncio.to_thread`.
+
+- Only the sink wraps them. `ToolSpec.fn` stays sync, so library users of
+  `tool_specs(...)` see the same callables. `functools.wraps` keeps name,
+  docstring and signature, so FastMCP builds the same schema.
+- GitHub writes (`read_only=False`) share one `asyncio.Lock` per sink: they run
+  one at a time, in the order sent, and hold no pool thread while waiting.
+  Reads run freely.
+- Before a tool body runs, the worker thread calls
+  `toolset/_github_common.preload_github_modules()`, which imports the GitHub
+  modules under a `threading.Lock`. They import each other in a circle; two
+  first imports in parallel threads otherwise fail with "partially initialized
+  module". The import cannot happen at server start (startup performance), and
+  the helper lives in `toolset/` because `tach.toml` does not let `server`
+  import `github_operations`.
+
+Accepted limits:
+
+- A cancelled write releases the lock while its thread still runs, as with
+  `git_write_lock`; the next write may start before it ends.
+- GitHub tools, the git tools and `check_branch_status` share the default
+  thread pool.
+- A read sent together with a write may show the state before the write; the
+  read tools' descriptions say so.
+
+Request flow of `github_issue_view` (`toolset/_issue_view.py`):
+
+```
+enable_connection_stop(client)            # opt-in for this call
+read_cached_issues(repo)                  # cache baseline, no request
+get_issue_for_view(number)                # GET issue (+ base-branch trust lookup
+                                          #   where it applies); GET comments,
+                                          #   100 per page, only when there are any
+query_issue_links(number)                 # one GraphQL: PRs, closer, linked
+                                          #   branches, blockedBy, blocking
+update_cached_issue(repo, issue, base)    # only an existing, older entry
+```
+
+- 2 requests, 3 with comments; plus the repository GET the first time per
+  process.
+- After a connection failure, also a swallowed one in the trust lookup, no
+  further request is sent: the GraphQL query is skipped (PR, linked branches
+  and blockers render "unknown (lookup failed)") and so is the cache update, so
+  an empty base branch never reaches the cache.
+- The `Blocked by:` / `Blocking:` lines show only when the payload's total is
+  positive; after a GraphQL rate limit they show "N total".
+
+`github_subissue_list` sends 2 requests: the REST parent load
+(`list_sub_issue_rows`, which rejects PRs and reports transferred issues), then
+`query_sub_issue_rows`. Markers and work order read the rows directly.
+
+Combined GraphQL reads (`github_operations/issues/graphql_reads.py`):
+
+- `query_issue_links` (closing PRs and closer, linked branches, `blockedBy`,
+  `blocking`) and `query_sub_issue_rows` (sub-issues with title, state, author,
+  repository, open-blocker count and blockers) each fetch in one request what
+  took one request per part before.
+- Sent via `requestJsonAndCheck`, not `graphql_query`, so a partial answer
+  keeps its readable parts. Each part is parsed on its own: a null part is
+  `None` ("unknown (lookup failed)"); an answer without `data` leaves every
+  part `None`.
+- `RATE_LIMITED` is detected with `caching.errors.graphql_rate_limit_error`:
+  the links query marks the result rate-limited, the sub-issue query raises the
+  rate-limit error.
+
+Stop after a connection failure (`github_operations/_client.py`): the request
+wrapper installed by `_install_traffic_log` checks the client's
+`ConnectionStop`, attached per call by `enable_connection_stop`. A requests
+`ConnectionError` or `Timeout` sets `stop.failed`; from then on every request
+raises `ConnectionSkipped` (a `requests.ConnectionError` subclass) without
+being sent, so existing handlers treat it as a network failure and helpers
+that swallow errors still stop later requests. `RetryError`, HTTP and
+permission errors do not set it. `github_issue_view`, `github_subissue_list`
+and `get_base_branch` (one stop shared by its two clients) enable it, so a
+weak connection costs one timeout per call.
+
 ## Architecture Enforcement Tools
 
 We use three tools to enforce architectural boundaries, and deptry for dependency declarations:

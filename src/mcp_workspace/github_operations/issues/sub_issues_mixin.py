@@ -17,7 +17,9 @@ from github.SubIssueSummary import SubIssueSummary
 from mcp_coder_utils.log_utils import log_function_call
 
 from ..base_manager import BaseGitHubManager, IssueIdentityMismatchError
+from . import graphql_reads
 from .base import validate_issue_number
+from .graphql_reads import SubIssueRow
 
 logger = logging.getLogger(__name__)
 
@@ -200,3 +202,41 @@ class SubIssuesMixin:
 
         parent = _fetch_issue(self, repo, parent_number)
         return list(islice(parent.get_sub_issues(), max(0, max_results)))
+
+    @log_function_call
+    def list_sub_issue_rows(
+        self: BaseGitHubManager, parent_number: int, max_results: int = 30
+    ) -> list[SubIssueRow] | None:
+        """List an issue's sub-issues with their blockers in two requests.
+
+        The parent is loaded over REST first, so a pull request is rejected and
+        a transferred issue reported before the GraphQL query is sent.
+
+        Args:
+            parent_number: Parent issue number
+            max_results: Maximum number of sub-issues to return (at most 100)
+
+        Returns:
+            Sub-issues in epic order, or None when the repository is unavailable
+
+        Raises:
+            ValueError: If the number is invalid or refers to a pull request,
+                or the GraphQL answer holds no sub-issue data.
+            IssueIdentityMismatchError: If GitHub returns an issue from another
+                repository (the issue was transferred) or with a different number.
+            GitHubRateLimitError: If the GraphQL answer reports a rate limit.
+            GithubException: If an API call fails.
+        """  # noqa: DOC502  # raised by _fetch_issue, query_sub_issue_rows and PyGithub
+        validate_issue_number(parent_number)
+
+        repo = self._get_repository()
+        if repo is None:
+            logger.error("Failed to get repository")
+            return None
+
+        _fetch_issue(self, repo, parent_number)
+        if max_results <= 0:
+            return []
+        return graphql_reads.query_sub_issue_rows(
+            self, repo.owner.login, repo.name, parent_number, min(max_results, 100)
+        )

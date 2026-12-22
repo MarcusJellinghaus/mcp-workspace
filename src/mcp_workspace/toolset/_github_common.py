@@ -1,24 +1,55 @@
 """GitHub helpers shared by the workspace.github tool modules."""
 
 import logging
+import threading
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset.reference import reference_repo_url
 
 if TYPE_CHECKING:
     # Type-only: does not execute, so PyGithub stays off the startup import path
+    from mcp_workspace.github_operations._client import ConnectionStop
     from mcp_workspace.github_operations.issues import IssueManager
-    from mcp_workspace.github_operations.issues.types import (
-        DependencyKind,
-        DependencyRef,
-        IssueData,
-    )
     from mcp_workspace.github_operations.pr_manager import PullRequestManager
 
 logger = logging.getLogger(__name__)
+
+_preload_lock = threading.Lock()
+
+
+def preload_github_modules() -> None:
+    """Import the GitHub modules once, under a lock, before a GitHub tool runs.
+
+    The modules import each other in a circle, so two first imports in
+    parallel threads fail with "partially initialized module". Imported here,
+    not at module top level, to keep PyGithub off the server startup path.
+    Later calls find the modules cached and only cost the lock.
+    """
+    # pylint: disable=import-outside-toplevel,unused-import
+    with _preload_lock:
+        import mcp_workspace.github_operations  # noqa: F401
+        import mcp_workspace.github_operations.formatters  # noqa: F401
+        import mcp_workspace.github_operations.issues  # noqa: F401
+        import mcp_workspace.github_operations.issues.issue_prs  # noqa: F401
+        import mcp_workspace.github_operations.pr_manager  # noqa: F401
+
+
+def preload_branch_status_modules() -> None:
+    """Import check_branch_status's modules under the GitHub import lock.
+
+    They import the GitHub modules at top level, so a first import racing a
+    GitHub tool's first import in a worker thread fails with "partially
+    initialized module". Run it in a worker thread: the lock may be held.
+    """
+    preload_github_modules()
+    # pylint: disable=import-outside-toplevel,unused-import
+    with _preload_lock:
+        import mcp_workspace.checks.branch_status  # noqa: F401
+        import mcp_workspace.checks.branch_status_polling  # noqa: F401
+        import mcp_workspace.checks.branch_status_target  # noqa: F401
 
 
 def ref_suffix(reference_name: str | None) -> str:
@@ -103,38 +134,11 @@ def pr_manager(
     return PullRequestManager(repo_url=reference_repo_url(ctx, reference_name))
 
 
-def linked_branches(
-    ctx: WorkspaceContext, number: int, reference_name: str | None
-) -> list[str] | None:
-    """Look up an issue's linked branches; None when the lookup fails for any reason.
-
-    Args:
-        ctx: Context holding the project directory and reference projects.
-        number: Issue number to look up.
-        reference_name: Optional reference project name. When None, the
-            workspace repository is used.
-
-    Returns:
-        Names of the branches linked to the issue, or None if the lookup failed.
-    """
-    # Lazy import: keeps PyGithub off the server startup import path
-    from mcp_workspace.github_operations.issues import IssueBranchManager
-
-    try:
-        if reference_name is None:
-            manager = IssueBranchManager(project_dir=ctx.project_dir)
-        else:
-            manager = IssueBranchManager(
-                repo_url=reference_repo_url(ctx, reference_name)
-            )
-        return manager.get_linked_branches_or_none(number)
-    except Exception:  # pylint: disable=broad-exception-caught
-        logger.debug("Linked branch lookup failed", exc_info=True)
-        return None
-
-
 def resolve_base_branch(
-    project_dir: Path, branch: str, pr_manager: Any
+    project_dir: Path,
+    branch: str,
+    pr_manager: Any,
+    stop: "ConnectionStop | None" = None,
 ) -> tuple[str | None, str | None]:
     """Resolve the base branch for ``branch`` from its issue, PR, merge-base or default.
 
@@ -142,6 +146,10 @@ def resolve_base_branch(
         project_dir: Path to the git repository.
         branch: Branch whose base is wanted.
         pr_manager: PullRequestManager for the PR lookup, or None to skip it.
+        stop: Attached to the issue manager's client; when the caller shares
+            it with ``pr_manager``'s client, a connection failure on the issue
+            fetch makes the PR lookup skip without a request, and detection
+            goes on locally. None sends every request.
 
     Returns:
         (base, None) — base may be None when detection found nothing — or
@@ -155,13 +163,18 @@ def resolve_base_branch(
         extract_issue_number_from_branch,
     )
     from mcp_workspace.github_operations import IssueIdentityMismatchError
+    from mcp_workspace.github_operations._client import enable_connection_stop
     from mcp_workspace.github_operations.issues import IssueManager
 
     issue_data = None
     number = extract_issue_number_from_branch(branch)
     if number is not None:
         try:
-            fetched = IssueManager(project_dir=project_dir).get_issue(number)
+            manager = IssueManager(project_dir=project_dir)
+            if stop is not None:
+                # pylint: disable-next=protected-access
+                enable_connection_stop(manager._github_client, stop)
+            fetched = manager.get_issue(number)
             issue_data = fetched if fetched.get("number", 0) > 0 else None
         except IssueIdentityMismatchError as e:
             # Must precede the broad catch: this is a ValueError subclass.
@@ -247,165 +260,6 @@ def _rate_limit_message(exc: Exception) -> str | None:
     if isinstance(exc, GitHubRateLimitError):
         return exc.message
     return format_rate_limit_error(exc)
-
-
-def dependency_refs(
-    manager: "IssueManager", repo: str, number: int, kind: "DependencyKind"
-) -> "list[DependencyRef] | None":
-    """Look up one issue's dependency links; None when the lookup fails.
-
-    Args:
-        manager: Manager whose client performs the request.
-        repo: "owner/repo" of the issue whose links are read.
-        number: Issue number.
-        kind: "blocked_by" or "blocking".
-
-    Returns:
-        The readable links, or None when the lookup failed for any reason
-        other than a rate limit.
-
-    Raises:
-        Exception: A rate-limit failure is re-raised, so the caller can stop
-            further lookups in the same tool call.
-    """  # noqa: DOC502 - re-raised from list_dependencies() via bare raise
-    try:
-        return manager.list_dependencies(repo, number, kind)
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-        if _rate_limit_message(exc) is not None:
-            raise
-        logger.debug("Dependency lookup failed", exc_info=True)
-        return None
-
-
-def dependency_lines(
-    manager: "IssueManager", issue: "IssueData"
-) -> tuple[str | None, str | None]:
-    """Build the values of the view's ``Blocked by:`` and ``Blocking:`` lines.
-
-    No request is made when neither total is positive. After the first rate
-    limit, the remaining lookup is skipped and renders its total only.
-
-    Args:
-        manager: Manager the issue was read with.
-        issue: The issue being viewed.
-
-    Returns:
-        (blocked_by_text, blocking_text); None omits that line.
-    """
-    # Lazy import: keeps PyGithub off the server startup import path
-    from mcp_workspace.github_operations.formatters import format_dependency_text
-
-    totals: list[tuple[DependencyKind, int | None]] = [
-        ("blocked_by", issue.get("blocked_by_total")),
-        ("blocking", issue.get("blocking_total")),
-    ]
-    if not any(total and total > 0 for _, total in totals):
-        return None, None
-    repo = repo_full_name(manager) or manager.repo_identifier.full_name
-    stopped = False
-    texts: list[str | None] = []
-    for kind, total in totals:
-        if not total or total <= 0:
-            texts.append(None)
-            continue
-        if stopped:
-            texts.append(format_dependency_text(None, total, repo, skipped=True))
-            continue
-        try:
-            refs = dependency_refs(manager, repo, issue["number"], kind)
-        except Exception:  # pylint: disable=broad-exception-caught
-            # Only rate limits get here: dependency_refs swallows everything else
-            logger.debug("Dependency lookup rate-limited", exc_info=True)
-            stopped, refs = True, None
-        texts.append(format_dependency_text(refs, total, repo))
-    return texts[0], texts[1]
-
-
-class BlockerLookup(NamedTuple):
-    """Blocker data of one sub-issue row."""
-
-    open_count: int
-    """Open blockers per the dependency summary; 0 for closed children."""
-    refs: "list[DependencyRef] | None"
-    """The blockers read; None when not looked up, skipped after a rate
-    limit, or failed."""
-
-
-def blocker_lookups(
-    manager: "IssueManager", children: list[Any]
-) -> tuple[list[BlockerLookup], bool]:
-    """Look up the blockers of each open sub-issue that has open blockers.
-
-    Each such child costs one lookup in its own repository. After the first
-    rate limit, the remaining children keep their open count without a lookup.
-
-    Args:
-        manager: Manager the sub-issues were read with.
-        children: Sub-issues as returned by ``list_sub_issues``.
-
-    Returns:
-        (one lookup per child in the order of ``children``, rate_limited).
-    """
-    # Lazy imports: keep PyGithub off the server startup import path
-    from mcp_workspace.github_operations.base_manager import (
-        repo_full_name_from_api_url,
-    )
-    from mcp_workspace.github_operations.issues.types import dependency_summary
-
-    lookups: list[BlockerLookup] = []
-    stopped = False
-    for child in children:
-        open_count = dependency_summary(child).blocked_by_open or 0
-        if child.state != "open" or open_count <= 0:
-            lookups.append(BlockerLookup(0, None))
-            continue
-        refs = None
-        if not stopped:
-            try:
-                # repository_url, not .repository: the latter is a lazy GET
-                child_repo = repo_full_name_from_api_url(child.repository_url)
-                refs = dependency_refs(manager, child_repo, child.number, "blocked_by")
-            except Exception as exc:  # pylint: disable=broad-exception-caught
-                # Only a rate limit stops later lookups; any other failure
-                # (e.g. reading repository_url) costs this row its refs only
-                if _rate_limit_message(exc) is None:
-                    logger.debug("Dependency lookup failed", exc_info=True)
-                else:
-                    logger.debug("Dependency lookup rate-limited", exc_info=True)
-                    stopped = True
-        lookups.append(BlockerLookup(open_count, refs))
-    return lookups, stopped
-
-
-def blocked_markers(manager: "IssueManager", children: list[Any]) -> list[str]:
-    """Build the ``[blocked by ...]`` marker of each sub-issue row.
-
-    Only open children with open blockers get a marker; see
-    ``blocker_lookups`` for the lookups and the rate-limit stop. The base
-    repository is resolved only when some row gets a marker.
-
-    Args:
-        manager: Manager the sub-issues were read with.
-        children: Sub-issues as returned by ``list_sub_issues``.
-
-    Returns:
-        One marker per child ("" for none), in the order of ``children``.
-    """
-    # Lazy import: keeps PyGithub off the server startup import path
-    from mcp_workspace.github_operations.formatters import format_blocked_marker
-
-    lookups, _ = blocker_lookups(manager, children)
-    if not any(lookup.open_count > 0 for lookup in lookups):
-        return [""] * len(children)
-    base = repo_full_name(manager) or manager.repo_identifier.full_name
-    return [
-        (
-            format_blocked_marker(lookup.open_count, lookup.refs, base)
-            if lookup.open_count > 0
-            else ""
-        )
-        for lookup in lookups
-    ]
 
 
 def api_error(exc: Exception, reference_name: str | None) -> str:

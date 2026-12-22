@@ -204,6 +204,83 @@ class TestIssueManagerSubIssues:
         assert exc_info.value.status == 422
 
 
+_QUERY_ROWS = (
+    "mcp_workspace.github_operations.issues.graphql_reads.query_sub_issue_rows"
+)
+
+
+def _repo(manager: IssueManager, parent: MagicMock) -> MagicMock:
+    """Return the manager's mock repository, answering get_issue with ``parent``."""
+    repo = cast(MagicMock, manager._repository)
+    repo.get_issue.return_value = parent
+    return repo
+
+
+class TestListSubIssueRows:
+    """list_sub_issue_rows: REST parent guard, then one GraphQL query."""
+
+    def test_rows_from_query(self, mock_issue_manager: IssueManager) -> None:
+        """The parent is loaded, then the query runs with the repo's owner/name."""
+        repo = _repo(mock_issue_manager, _make_issue(3))
+        repo.owner.login = "test"
+        repo.name = "repo"
+        rows = [MagicMock()]
+        with patch(_QUERY_ROWS, return_value=rows) as query:
+            result = mock_issue_manager.list_sub_issue_rows(3, max_results=250)
+
+        assert result is rows
+        query.assert_called_once_with(mock_issue_manager, "test", "repo", 3, 100)
+
+    @pytest.mark.parametrize("max_results", [0, -1])
+    def test_non_positive_max_results_sends_no_query(
+        self, mock_issue_manager: IssueManager, max_results: int
+    ) -> None:
+        """A cap of zero or less returns [] without the GraphQL request."""
+        _repo(mock_issue_manager, _make_issue(3))
+        with patch(_QUERY_ROWS) as query:
+            assert mock_issue_manager.list_sub_issue_rows(3, max_results) == []
+
+        query.assert_not_called()
+
+    def test_pull_request_parent_raises(self, mock_issue_manager: IssueManager) -> None:
+        """A pull request as parent is rejected before the query."""
+        _repo(mock_issue_manager, make_mock_issue(3))  # truthy pull_request
+        with (
+            patch(_QUERY_ROWS) as query,
+            pytest.raises(ValueError, match="#3 is a pull request, not an issue"),
+        ):
+            mock_issue_manager.list_sub_issue_rows(3)
+
+        query.assert_not_called()
+
+    def test_transferred_parent_raises(self, mock_issue_manager: IssueManager) -> None:
+        """A transferred parent is reported before the query."""
+        moved = make_mock_issue(3, repo_full_name="other/place")
+        moved.pull_request = None
+        _repo(mock_issue_manager, moved)
+        with patch(_QUERY_ROWS) as query, pytest.raises(IssueIdentityMismatchError):
+            mock_issue_manager.list_sub_issue_rows(3)
+
+        query.assert_not_called()
+
+    def test_repository_inaccessible_returns_none(
+        self, mock_issue_manager: IssueManager
+    ) -> None:
+        """No repository → None, no query."""
+        with (
+            patch.object(mock_issue_manager, "_get_repository", return_value=None),
+            patch(_QUERY_ROWS) as query,
+        ):
+            assert mock_issue_manager.list_sub_issue_rows(3) is None
+
+        query.assert_not_called()
+
+    def test_invalid_number_raises(self, mock_issue_manager: IssueManager) -> None:
+        """A non-positive number is rejected."""
+        with pytest.raises(ValueError):
+            mock_issue_manager.list_sub_issue_rows(0)
+
+
 class TestSubIssueTotal:
     """Tests for sub_issue_total."""
 

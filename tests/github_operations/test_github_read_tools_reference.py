@@ -7,10 +7,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mcp_workspace.github_operations.issues.graphql_reads import IssueLinks
+from mcp_workspace.github_operations.issues.issue_prs import IssuePRs
 from mcp_workspace.reference_projects import ReferenceProject
 from tests.conftest import ToolMap
 
-from ._github_read_tools_helpers import make_issue, mock_pull
+from ._github_read_tools_helpers import QUERY_ISSUE_LINKS, make_issue, mock_pull
 
 
 @pytest.fixture
@@ -37,8 +39,7 @@ def ref_tools(make_tools: Callable[..., ToolMap]) -> ToolMap:
 def _configure_manager(mock_mgr: MagicMock) -> None:
     """Set up a mock IssueManager that satisfies all four read tools."""
     # pylint: disable=protected-access
-    mock_mgr.get_issue_or_raise.return_value = make_issue()
-    mock_mgr.get_comments_or_raise.return_value = []
+    mock_mgr.get_issue_for_view.return_value = (make_issue(), [])
     mock_mgr._list_issues_no_error_handling.return_value = []
     mock_repo = MagicMock()
     mock_repo.full_name = "owner/sibling"
@@ -76,25 +77,28 @@ def test_reference_name_uses_repo_url(
     }
 
 
-@patch("mcp_workspace.github_operations.issues.IssueBranchManager")
+@patch(QUERY_ISSUE_LINKS)
 @patch("mcp_workspace.github_operations.issues.IssueManager")
 def test_issue_view_linked_branches_reference_uses_repo_url(
     mock_manager_cls: MagicMock,
-    mock_branch_cls: MagicMock,
+    mock_links: MagicMock,
     ref_tools: ToolMap,
 ) -> None:
-    """The linked-branch lookup targets the reference project's URL."""
+    """The links query runs on the manager built for the reference project's URL."""
     mock_mgr = MagicMock()
     _configure_manager(mock_mgr)
     mock_manager_cls.return_value = mock_mgr
+    mock_links.return_value = IssueLinks(IssuePRs(), ["42-fix"])
 
-    ref_tools["github_issue_view"](
+    result = ref_tools["github_issue_view"](
         number=42, reference_name="sibling", include_linked_branches=True
     )
 
-    assert mock_branch_cls.call_args.kwargs == {
+    assert "Linked branches: 42-fix" in result
+    assert mock_manager_cls.call_args.kwargs == {
         "repo_url": "https://github.com/owner/sibling"
     }
+    mock_links.assert_called_once_with(mock_mgr, 42)
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")
