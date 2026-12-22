@@ -31,3 +31,26 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-22
+
+**Findings**:
+
+pr_info/steps/step_6.md:19 — high — Step 6 deletes `dependency_refs` from `_github_common.py`, but `blocker_lookups` still calls it (`_github_common.py:367`), and `github_subissue_list` uses `blocker_lookups` until step 7. After step 6, mypy/ruff fail (undefined name) and the sub-issue tool breaks. Keep `dependency_refs` in step 6 and remove it in step 7, next to `blocker_lookups` (pr_info/steps/step_7.md:20).
+pr_info/steps/step_1.md:84 — medium — `FakeGitHubApi.calls` is `list[tuple[str, str]]`, and routing ignores the query string. The plan never says whether `calls` keeps it. Steps 4 (step_4.md:69) and 6 (step_6.md:101) assert `per_page=100` "in its query string", which only works if the query is recorded. State that `calls` records the full URL including the query, and that only routing ignores it.
+pr_info/steps/step_1.md:118 — low — The fresh-process test checks only that `get_base_branch` returns a string. `get_base_branch` swallows failures in its inner lookups and falls back to "main", so a swallowed import error inside it still passes. Assert the expected value (the local-detection result for branch `5-x`), and fail the test if any "partially initialized" / "cannot import name" text shows up in the debug log, not only in stderr.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_6.md (around line 19), keep `dependency_refs` in `_github_common.py` during step 6, because `blocker_lookups` still calls it and `github_subissue_list` still uses `blocker_lookups` until step 7. Move the removal of `dependency_refs` to pr_info/steps/step_7.md (around line 20), next to the removal of `blocker_lookups`.
+- In pr_info/steps/step_1.md (around line 84), state that `FakeGitHubApi.calls` records the full request URL, query string included, and that only route matching ignores the query string. This lets the `per_page=100` assertions in step_4.md:69 and step_6.md:101 work.
+- In pr_info/steps/step_1.md (around line 118), make the fresh-process test assert the exact value `get_base_branch` should return for branch `5-x` from local detection, not just any string. Also make it fail if 'partially initialized' or 'cannot import name' appears in the debug log, as well as in stderr.
+
+**Changes**:
+
+applied
+applied
+applied
+applied
