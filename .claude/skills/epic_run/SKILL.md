@@ -4,7 +4,6 @@ disable-model-invocation: true
 argument-hint: "<epic-issue-number> | --issues <N,N,...>"
 allowed-tools:
   - "Bash(mcp-coder watch *)"
-  - "Bash(tools/jenkins_watch.sh *)"
   - "Bash(mcp-coder config get *)"
   - TaskStop
 ---
