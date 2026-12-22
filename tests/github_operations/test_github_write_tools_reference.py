@@ -259,7 +259,7 @@ def test_subissue_rate_limit_names_reference_project(
 ) -> None:
     """A rate limit through api_error keeps the reference-project suffix."""
     mock_mgr = _make_manager()
-    mock_mgr.list_sub_issues.side_effect = make_retry_error(403)
+    mock_mgr.list_sub_issue_rows.side_effect = make_retry_error(403)
     mock_manager_cls.return_value = mock_mgr
 
     result = ref_tools["github_subissue_list"](

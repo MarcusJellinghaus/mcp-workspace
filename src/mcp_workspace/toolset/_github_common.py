@@ -4,7 +4,7 @@ import logging
 import threading
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset.reference import reference_repo_url
@@ -12,10 +12,6 @@ from mcp_workspace.toolset.reference import reference_repo_url
 if TYPE_CHECKING:
     # Type-only: does not execute, so PyGithub stays off the startup import path
     from mcp_workspace.github_operations.issues import IssueManager
-    from mcp_workspace.github_operations.issues.types import (
-        DependencyKind,
-        DependencyRef,
-    )
     from mcp_workspace.github_operations.pr_manager import PullRequestManager
 
 logger = logging.getLogger(__name__)
@@ -236,121 +232,6 @@ def _rate_limit_message(exc: Exception) -> str | None:
     if isinstance(exc, GitHubRateLimitError):
         return exc.message
     return format_rate_limit_error(exc)
-
-
-def dependency_refs(
-    manager: "IssueManager", repo: str, number: int, kind: "DependencyKind"
-) -> "list[DependencyRef] | None":
-    """Look up one issue's dependency links; None when the lookup fails.
-
-    Args:
-        manager: Manager whose client performs the request.
-        repo: "owner/repo" of the issue whose links are read.
-        number: Issue number.
-        kind: "blocked_by" or "blocking".
-
-    Returns:
-        The readable links, or None when the lookup failed for any reason
-        other than a rate limit.
-
-    Raises:
-        Exception: A rate-limit failure is re-raised, so the caller can stop
-            further lookups in the same tool call.
-    """  # noqa: DOC502 - re-raised from list_dependencies() via bare raise
-    try:
-        return manager.list_dependencies(repo, number, kind)
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-        if _rate_limit_message(exc) is not None:
-            raise
-        logger.debug("Dependency lookup failed", exc_info=True)
-        return None
-
-
-class BlockerLookup(NamedTuple):
-    """Blocker data of one sub-issue row."""
-
-    open_count: int
-    """Open blockers per the dependency summary; 0 for closed children."""
-    refs: "list[DependencyRef] | None"
-    """The blockers read; None when not looked up, skipped after a rate
-    limit, or failed."""
-
-
-def blocker_lookups(
-    manager: "IssueManager", children: list[Any]
-) -> tuple[list[BlockerLookup], bool]:
-    """Look up the blockers of each open sub-issue that has open blockers.
-
-    Each such child costs one lookup in its own repository. After the first
-    rate limit, the remaining children keep their open count without a lookup.
-
-    Args:
-        manager: Manager the sub-issues were read with.
-        children: Sub-issues as returned by ``list_sub_issues``.
-
-    Returns:
-        (one lookup per child in the order of ``children``, rate_limited).
-    """
-    # Lazy imports: keep PyGithub off the server startup import path
-    from mcp_workspace.github_operations.base_manager import (
-        repo_full_name_from_api_url,
-    )
-    from mcp_workspace.github_operations.issues.types import dependency_summary
-
-    lookups: list[BlockerLookup] = []
-    stopped = False
-    for child in children:
-        open_count = dependency_summary(child).blocked_by_open or 0
-        if child.state != "open" or open_count <= 0:
-            lookups.append(BlockerLookup(0, None))
-            continue
-        refs = None
-        if not stopped:
-            try:
-                # repository_url, not .repository: the latter is a lazy GET
-                child_repo = repo_full_name_from_api_url(child.repository_url)
-                refs = dependency_refs(manager, child_repo, child.number, "blocked_by")
-            except Exception as exc:  # pylint: disable=broad-exception-caught
-                # Only a rate limit stops later lookups; any other failure
-                # (e.g. reading repository_url) costs this row its refs only
-                if _rate_limit_message(exc) is None:
-                    logger.debug("Dependency lookup failed", exc_info=True)
-                else:
-                    logger.debug("Dependency lookup rate-limited", exc_info=True)
-                    stopped = True
-        lookups.append(BlockerLookup(open_count, refs))
-    return lookups, stopped
-
-
-def blocked_markers(manager: "IssueManager", children: list[Any]) -> list[str]:
-    """Build the ``[blocked by ...]`` marker of each sub-issue row.
-
-    Only open children with open blockers get a marker; see
-    ``blocker_lookups`` for the lookups and the rate-limit stop. The base
-    repository is resolved only when some row gets a marker.
-
-    Args:
-        manager: Manager the sub-issues were read with.
-        children: Sub-issues as returned by ``list_sub_issues``.
-
-    Returns:
-        One marker per child ("" for none), in the order of ``children``.
-    """
-    # Lazy import: keeps PyGithub off the server startup import path
-    from mcp_workspace.github_operations.formatters import format_blocked_marker
-
-    lookups, _ = blocker_lookups(manager, children)
-    if not any(lookup.open_count > 0 for lookup in lookups):
-        return [""] * len(children)
-    base = repo_full_name(manager) or manager.repo_identifier.full_name
-    return [
-        (
-            format_blocked_marker(lookup.open_count, lookup.refs, base)
-            if lookup.open_count > 0
-            else ""
-        )
-        for lookup in lookups
-    ]
 
 
 def api_error(exc: Exception, reference_name: str | None) -> str:

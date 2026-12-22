@@ -1,11 +1,11 @@
 """Tests for the dependency output of the issue view, list and sub-issue tools."""
 
 from collections.abc import Generator
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
-from github import GithubException
 
+from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
 from mcp_workspace.github_operations.issues.graphql_reads import IssueLinks
 from mcp_workspace.github_operations.issues.issue_prs import IssuePRs
 from mcp_workspace.github_operations.issues.types import DependencyRef, IssueData
@@ -16,7 +16,6 @@ from ._github_read_tools_helpers import (
     make_child,
     make_issue,
     make_sub_manager,
-    rate_limit_error,
     view_manager,
 )
 from .search_helpers import FakeSearchResults, make_search_items
@@ -301,14 +300,16 @@ def test_list_empty_result_names_filter(
     assert result == expected
 
 
-@pytest.mark.parametrize("blocked_by", [None, 0])
+@pytest.mark.parametrize(
+    "blockers", [[], [DependencyRef("owner/repo", 3, "closed")]], ids=["none", "closed"]
+)
 @patch(_MANAGER)
 def test_subissue_unblocked_child_has_no_marker(
-    mock_manager_cls: MagicMock, tools: ToolMap, blocked_by: int | None
+    mock_manager_cls: MagicMock, tools: ToolMap, blockers: list[DependencyRef]
 ) -> None:
-    """No summary, or no open blockers → no marker and no lookup."""
+    """No open blockers → no marker, and the repository is not resolved."""
     mock_mgr = make_sub_manager(
-        mock_manager_cls, [make_child(12, blocked_by=blocked_by)]
+        mock_manager_cls, [make_child(12, blocked_by=0, blockers=blockers)]
     )
 
     result = tools["github_subissue_list"](parent_number=3)
@@ -322,14 +323,16 @@ def test_subissue_unblocked_child_has_no_marker(
 def test_subissue_open_blocker_renders_ref(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
-    """An open child with an open blocker shows the blocker's ref."""
-    mock_mgr = make_sub_manager(mock_manager_cls, [make_child(12, blocked_by=1)])
-    mock_mgr.list_dependencies.return_value = [DependencyRef("owner/repo", 3, "open")]
+    """An open child with an open blocker shows the blocker's ref, no lookup."""
+    blocker = DependencyRef("owner/repo", 3, "open")
+    mock_mgr = make_sub_manager(
+        mock_manager_cls, [make_child(12, blocked_by=1, blockers=[blocker])]
+    )
 
     result = tools["github_subissue_list"](parent_number=3)
 
     assert result == "#12  open  [blocked by #3]  Title"
-    mock_mgr.list_dependencies.assert_called_once_with("owner/repo", 12, "blocked_by")
+    mock_mgr.list_dependencies.assert_not_called()
 
 
 @patch(_MANAGER)
@@ -337,8 +340,10 @@ def test_subissue_closed_blocker_is_filtered(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
     """A closed blocker (summary lagging) is dropped; the count is the fallback."""
-    mock_mgr = make_sub_manager(mock_manager_cls, [make_child(12, blocked_by=1)])
-    mock_mgr.list_dependencies.return_value = [DependencyRef("owner/repo", 3, "closed")]
+    blocker = DependencyRef("owner/repo", 3, "closed")
+    make_sub_manager(
+        mock_manager_cls, [make_child(12, blocked_by=1, blockers=[blocker])]
+    )
 
     result = tools["github_subissue_list"](parent_number=3)
 
@@ -346,20 +351,17 @@ def test_subissue_closed_blocker_is_filtered(
 
 
 @patch(_MANAGER)
-def test_subissue_cross_repo_child_uses_its_repo(
+def test_subissue_cross_repo_blocker_renders_full_ref(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
-    """A cross-repo child's blockers are read from its own repo."""
-    child = make_child(
-        12, blocked_by=1, repo_url="https://api.github.com/repos/other/proj"
-    )
-    mock_mgr = make_sub_manager(mock_manager_cls, [child])
-    mock_mgr.list_dependencies.return_value = [DependencyRef("other/proj", 5, "open")]
+    """A blocker in another repository renders as owner/repo#N."""
+    blocker = DependencyRef("other/proj", 5, "open")
+    child = make_child(12, blocked_by=1, blockers=[blocker], repo="other/proj")
+    make_sub_manager(mock_manager_cls, [child])
 
     result = tools["github_subissue_list"](parent_number=3)
 
     assert result == "#12  open  [blocked by other/proj#5]  Title"
-    mock_mgr.list_dependencies.assert_called_once_with("other/proj", 12, "blocked_by")
 
 
 @patch(_MANAGER)
@@ -367,11 +369,13 @@ def test_subissue_several_blockers_partly_readable(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
     """Several blockers join with commas; unreadable ones are counted."""
-    mock_mgr = make_sub_manager(mock_manager_cls, [make_child(12, blocked_by=3)])
-    mock_mgr.list_dependencies.return_value = [
+    blockers = [
         DependencyRef("owner/repo", 3, "open"),
         DependencyRef("other/proj", 5, "open"),
     ]
+    make_sub_manager(
+        mock_manager_cls, [make_child(12, blocked_by=3, blockers=blockers)]
+    )
 
     result = tools["github_subissue_list"](parent_number=3)
 
@@ -385,29 +389,34 @@ def test_subissue_closed_child_has_no_marker(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
     """A closed child gets no marker even with open blockers."""
-    mock_mgr = make_sub_manager(
-        mock_manager_cls, [make_child(12, "closed", blocked_by=2)]
+    blocker = DependencyRef("owner/repo", 3, "open")
+    make_sub_manager(
+        mock_manager_cls,
+        [make_child(12, "closed", blocked_by=2, blockers=[blocker])],
     )
 
     result = tools["github_subissue_list"](parent_number=3)
 
     assert result == "#12  closed  Title"
-    mock_mgr.list_dependencies.assert_not_called()
 
 
 @patch(_MANAGER)
-def test_subissue_lookup_error_falls_back_to_count(
+def test_subissue_null_blockers_fall_back_to_count(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
-    """A failed lookup renders the count; later children still look up."""
-    mock_mgr = make_sub_manager(
+    """A null blocker list renders the count; other rows keep their refs."""
+    make_sub_manager(
         mock_manager_cls,
-        [make_child(12, blocked_by=2), make_child(13, title="Other", blocked_by=1)],
+        [
+            make_child(12, blocked_by=2, blockers=None),
+            make_child(
+                13,
+                title="Other",
+                blocked_by=1,
+                blockers=[DependencyRef("owner/repo", 4, "open")],
+            ),
+        ],
     )
-    mock_mgr.list_dependencies.side_effect = [
-        GithubException(404, {"message": "Not Found"}, None),
-        [DependencyRef("owner/repo", 4, "open")],
-    ]
 
     result = tools["github_subissue_list"](parent_number=3)
 
@@ -418,46 +427,18 @@ def test_subissue_lookup_error_falls_back_to_count(
 
 
 @patch(_MANAGER)
-def test_subissue_rate_limit_stops_lookups(
+def test_subissue_rate_limit_returns_error(
     mock_manager_cls: MagicMock, tools: ToolMap
 ) -> None:
-    """After the first rate limit, later blocked children render counts only."""
-    mock_mgr = make_sub_manager(
-        mock_manager_cls,
-        [make_child(12, blocked_by=2), make_child(13, title="Other", blocked_by=1)],
+    """A rate limit returns the rate-limit message for the whole listing."""
+    mock_mgr = make_sub_manager(mock_manager_cls, [])
+    mock_mgr.list_sub_issue_rows.side_effect = GitHubRateLimitError(
+        "GitHub `graphql` rate limit exhausted"
     )
-    mock_mgr.list_dependencies.side_effect = rate_limit_error()
 
     result = tools["github_subissue_list"](parent_number=3)
 
-    assert result.splitlines() == [
-        "#12  open  [blocked by 2 open]  Title",
-        "#13  open  [blocked by 1 open]  Other",
-    ]
-    mock_mgr.list_dependencies.assert_called_once()
-
-
-@patch(_MANAGER)
-def test_subissue_repository_url_error_affects_only_its_row(
-    mock_manager_cls: MagicMock, tools: ToolMap
-) -> None:
-    """A non-rate-limit failure reading repository_url keeps later lookups."""
-    broken = make_child(12, blocked_by=2)
-    type(broken).repository_url = PropertyMock(
-        side_effect=GithubException(500, {"message": "Server Error"}, None)
-    )
-    mock_mgr = make_sub_manager(
-        mock_manager_cls, [broken, make_child(13, title="Other", blocked_by=1)]
-    )
-    mock_mgr.list_dependencies.return_value = [DependencyRef("owner/repo", 4, "open")]
-
-    result = tools["github_subissue_list"](parent_number=3)
-
-    assert result.splitlines() == [
-        "#12  open  [blocked by 2 open]  Title",
-        "#13  open  [blocked by #4]  Other",
-    ]
-    mock_mgr.list_dependencies.assert_called_once_with("owner/repo", 13, "blocked_by")
+    assert result == "GitHub `graphql` rate limit exhausted"
 
 
 @patch(_MANAGER)
@@ -469,9 +450,11 @@ def test_subissue_marker_precedes_untrusted_prefix(
         "mcp_workspace.config.get_trusted_commenters",
         MagicMock(return_value=frozenset()),
     )
-    child = make_child(12, blocked_by=1, login="x", association="NONE")
-    mock_mgr = make_sub_manager(mock_manager_cls, [child])
-    mock_mgr.list_dependencies.return_value = [DependencyRef("owner/repo", 3, "open")]
+    blocker = DependencyRef("owner/repo", 3, "open")
+    child = make_child(
+        12, blocked_by=1, blockers=[blocker], login="x", association="NONE"
+    )
+    make_sub_manager(mock_manager_cls, [child])
 
     result = tools["github_subissue_list"](parent_number=3)
 

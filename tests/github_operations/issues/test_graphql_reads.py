@@ -3,12 +3,16 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
 import requests
 from github import GithubException
 
+from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
 from mcp_workspace.github_operations.issues.graphql_reads import (
     IssueLinks,
+    SubIssueRow,
     query_issue_links,
+    query_sub_issue_rows,
 )
 from mcp_workspace.github_operations.issues.issue_prs import IssuePR, IssuePRs
 from mcp_workspace.github_operations.issues.types import DependencyRef
@@ -194,3 +198,104 @@ class TestQueryIssueLinks:
         manager._get_repository.return_value = None
         assert query_issue_links(manager, 42) == IssueLinks()
         _requester(manager).requestJsonAndCheck.assert_not_called()
+
+
+def _sub_node(number: int, **overrides: Any) -> dict[str, Any]:
+    node: dict[str, Any] = {
+        "number": number,
+        "title": f"Child {number}",
+        "state": "OPEN",
+        "repository": {"nameWithOwner": THIS_REPO},
+        "author": {"__typename": "User", "login": "alice"},
+        "authorAssociation": "MEMBER",
+        "issueDependenciesSummary": {"blockedBy": 0},
+        "blockedBy": {"nodes": []},
+    }
+    node.update(overrides)
+    return node
+
+
+def _sub_body(nodes: list[Any]) -> dict[str, Any]:
+    return {"data": {"repository": {"issue": {"subIssues": {"nodes": nodes}}}}}
+
+
+class TestQuerySubIssueRows:
+    """query_sub_issue_rows sends one POST and returns one row per child."""
+
+    def test_rows_parsed(self) -> None:
+        nodes = [
+            _sub_node(
+                7,
+                issueDependenciesSummary={"blockedBy": 2},
+                blockedBy={"nodes": [_ref_node(3), _ref_node(9, "CLOSED", "o/r")]},
+            ),
+            _sub_node(
+                8,
+                state="CLOSED",
+                repository={"nameWithOwner": "Other/Proj"},
+                author={"__typename": "Bot", "login": "helper"},
+                authorAssociation="NONE",
+                issueDependenciesSummary=None,
+            ),
+            _sub_node(9, author=None, blockedBy=None),
+        ]
+        manager = _manager(_sub_body(nodes))
+
+        rows = query_sub_issue_rows(manager, "owner", "repo", 42, 30)
+
+        assert rows == [
+            SubIssueRow(
+                7,
+                "Child 7",
+                "open",
+                THIS_REPO,
+                "alice",
+                "MEMBER",
+                2,
+                [
+                    DependencyRef(THIS_REPO, 3, "open"),
+                    DependencyRef("o/r", 9, "closed"),
+                ],
+            ),
+            SubIssueRow(
+                8, "Child 8", "closed", "Other/Proj", "helper[bot]", "NONE", 0, []
+            ),
+            SubIssueRow(9, "Child 9", "open", THIS_REPO, None, "MEMBER", 0, None),
+        ]
+        requester = _requester(manager)
+        requester.requestJsonAndCheck.assert_called_once()
+        kwargs = requester.requestJsonAndCheck.call_args.kwargs
+        assert kwargs["input"]["variables"] == {
+            "owner": "owner",
+            "repo": "repo",
+            "issueNumber": 42,
+            "first": 30,
+        }
+        order = "orderBy: {field: DEPENDENCY_ADDED_AT, direction: ASC}"
+        assert f"blockedBy(first: 100, {order})" in kwargs["input"]["query"]
+
+    def test_null_child_node_skipped(self) -> None:
+        manager = _manager(_sub_body([None, _sub_node(5)]))
+
+        rows = query_sub_issue_rows(manager, "owner", "repo", 42, 30)
+
+        assert [row.number for row in rows] == [5]
+
+    def test_rate_limited(self) -> None:
+        body = {"data": None, "errors": [{"type": "RATE_LIMITED", "message": "x"}]}
+
+        with pytest.raises(GitHubRateLimitError):
+            query_sub_issue_rows(_manager(body), "owner", "repo", 42, 30)
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"errors": [{"message": "Field 'x' doesn't exist"}]},
+            {"data": {"repository": None}},
+            {"data": {"repository": {"issue": {"subIssues": None}}}},
+        ],
+        ids=["no-data", "no-repository", "null-sub-issues"],
+    )
+    def test_no_data_raises(self, body: dict[str, Any]) -> None:
+        with pytest.raises(ValueError, match="sub-issues of #42 could not be read"):
+            query_sub_issue_rows(_manager(body), "owner", "repo", 42, 30)

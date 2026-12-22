@@ -13,11 +13,11 @@ from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset._github_common import (
     allowlist_for,
     api_error,
-    blocked_markers,
     github_read_error,
     issue_manager,
     ref_suffix,
     repo_access_error,
+    repo_full_name,
     tool_error,
 )
 from mcp_workspace.toolset._issue_view import view_issue
@@ -566,8 +566,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
 
         An open child with open blockers gets "[blocked by #3, owner/repo#5]"
         before the title, or "[blocked by N open]" when no open blocker is
-        readable. Each such child costs one extra request; closed children
-        get no marker.
+        readable. The blockers come with the sub-issues in one request; closed
+        children get no marker. A rate limit returns the rate-limit error for
+        the whole listing.
 
         With order="work", up to 100 sub-issues are read and the open ones are
         ranked: not blocked first, then by the number of open sub-issues
@@ -575,8 +576,7 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         rows add "[blocks N] [path P]" when others wait behind, "[critical]" on
         a longest chain and "[cycle]" in a dependency cycle. Closed sub-issues
         follow; max_results cuts the rows, closed ones first. A
-        "critical path: #a → #b" line and, after a rate limit,
-        "degraded (rate limit)" end the output.
+        "critical path: #a → #b" line ends the output.
 
         A call sent together with a GitHub write may show the state before the
         write: read the result in a later step.
@@ -587,9 +587,18 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             "No sub-issues." when there are none, or error message string.
         """
         # Lazy import: keeps PyGithub off the server startup import path
-        from mcp_workspace.github_operations import GithubException, RetryError
-        from mcp_workspace.github_operations.formatters import untrusted_prefix
-        from mcp_workspace.github_operations.trust import normalize_author_association
+        from mcp_workspace.github_operations import (
+            GithubException,
+            RequestException,
+            RetryError,
+        )
+        from mcp_workspace.github_operations._client import enable_connection_stop
+        from mcp_workspace.github_operations.base_manager import _format_error_message
+        from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
+        from mcp_workspace.github_operations.formatters import (
+            format_blocked_marker,
+            untrusted_prefix,
+        )
 
         if parent_number <= 0:
             return (
@@ -602,35 +611,47 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             # No suffix: the message already names the reference project
             return f"Error: {exc}"
         try:
-            children = manager.list_sub_issues(
-                parent_number,
-                max_results=WORK_ORDER_FETCH if order == "work" else max_results,
+            # After a connection failure no further request is sent
+            enable_connection_stop(
+                manager._github_client  # pylint: disable=protected-access
             )
-            if children is None:
+            rows = manager.list_sub_issue_rows(
+                parent_number, WORK_ORDER_FETCH if order == "work" else max_results
+            )
+            if rows is None:
                 return repo_access_error(manager)
-            if not children:
+            if not rows:
                 return "No sub-issues."
-            authors = [
-                (
-                    c.user.login if c.user else None,
-                    normalize_author_association(c.author_association),
-                )
-                for c in children
-            ]
-            trusted = allowlist_for(assoc for _, assoc in authors)
+            trusted = allowlist_for(row.association for row in rows)
             prefixes = [
-                untrusted_prefix(login, assoc, trusted) for login, assoc in authors
+                untrusted_prefix(row.login, row.association, trusted) for row in rows
             ]
-            if order == "work":
-                return work_order_rows(manager, children, prefixes, max_results)
-            markers = blocked_markers(manager, children)
-            return "\n".join(
-                f"#{c.number}  {c.state}  {marker + '  ' if marker else ''}"
-                f"{prefix}{c.title}"
-                for c, prefix, marker in zip(children, prefixes, markers, strict=True)
+            marked = [row.state == "open" and row.blocked_by_open > 0 for row in rows]
+            # The repository is cached on the manager: resolving it costs no request
+            base = (
+                (repo_full_name(manager) or manager.repo_identifier.full_name)
+                if order == "work" or any(marked)
+                else ""
             )
-        except (GithubException, RetryError, ValueError) as exc:
+            if order == "work":
+                return work_order_rows(rows, prefixes, max_results, base)
+            markers = [
+                (
+                    format_blocked_marker(row.blocked_by_open, row.blockers, base)
+                    if mark
+                    else ""
+                )
+                for row, mark in zip(rows, marked, strict=True)
+            ]
+            return "\n".join(
+                f"#{row.number}  {row.state}  {marker + '  ' if marker else ''}"
+                f"{prefix}{row.title}"
+                for row, prefix, marker in zip(rows, prefixes, markers, strict=True)
+            )
+        except (GithubException, RetryError, GitHubRateLimitError, ValueError) as exc:
             return api_error(exc, reference_name)
+        except RequestException as exc:
+            return f"Error: {_format_error_message(exc)}{ref_suffix(reference_name)}"
 
     for fn in (
         github_issue_view,

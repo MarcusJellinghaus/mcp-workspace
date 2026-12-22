@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .._diagnostics import format_rate_limit_error
 from ..caching.errors import graphql_rate_limit_error
+from ..trust import bot_login, normalize_author_association
 from .issue_prs import IssuePRs, _only_issue_not_found, _parse
 from .types import DependencyRef
 
@@ -23,7 +24,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["IssueLinks", "query_issue_links"]
+__all__ = [
+    "IssueLinks",
+    "SubIssueRow",
+    "query_issue_links",
+    "query_sub_issue_rows",
+]
 
 
 class IssueLinks(NamedTuple):
@@ -34,6 +40,24 @@ class IssueLinks(NamedTuple):
     blocked_by: list[DependencyRef] | None = None
     blocking: list[DependencyRef] | None = None
     rate_limited: bool = False
+
+
+class SubIssueRow(NamedTuple):
+    """One sub-issue with its author and blockers, from ``query_sub_issue_rows``."""
+
+    number: int
+    title: str
+    state: str
+    """Lower case, e.g. "open"."""
+    repo: str
+    """"owner/repo" of the sub-issue, case preserved."""
+    login: str | None
+    """Author login in allowlist form (``name[bot]`` for an App); None for a ghost."""
+    association: str | None
+    blocked_by_open: int
+    """Open blockers per ``issueDependenciesSummary``; 0 when the summary is absent."""
+    blockers: list[DependencyRef] | None
+    """The readable blockers, oldest first; None when the list is null."""
 
 
 _DEPENDENCY_NODES = "nodes { number state repository { nameWithOwner } }"
@@ -73,6 +97,28 @@ query($owner: String!, $repo: String!, $issueNumber: Int!) {{
       linkedBranches(first: 100) {{ nodes {{ ref {{ name }} }} }}
       blockedBy(first: 100, {_DEPENDENCY_ORDER}) {{ {_DEPENDENCY_NODES} }}
       blocking(first: 100, {_DEPENDENCY_ORDER}) {{ {_DEPENDENCY_NODES} }}
+    }}
+  }}
+}}
+"""
+
+# Sub-issue order is GraphQL's default, the same order REST lists them in.
+_SUB_ISSUES_QUERY = f"""
+query($owner: String!, $repo: String!, $issueNumber: Int!, $first: Int!) {{
+  repository(owner: $owner, name: $repo) {{
+    issue(number: $issueNumber) {{
+      subIssues(first: $first) {{
+        nodes {{
+          number
+          title
+          state
+          repository {{ nameWithOwner }}
+          author {{ __typename login }}
+          authorAssociation
+          issueDependenciesSummary {{ blockedBy }}
+          blockedBy(first: 100, {_DEPENDENCY_ORDER}) {{ {_DEPENDENCY_NODES} }}
+        }}
+      }}
     }}
   }}
 }}
@@ -185,4 +231,69 @@ def _links_from_result(result: dict[str, Any], this_repo: str) -> IssueLinks:
         linked_branches=_branch_names(issue.get("linkedBranches")),
         blocked_by=_dependency_refs(issue.get("blockedBy")),
         blocking=_dependency_refs(issue.get("blocking")),
+    )
+
+
+def query_sub_issue_rows(
+    manager: BaseGitHubManager,
+    owner: str,
+    name: str,
+    parent_number: int,
+    first: int,
+) -> list[SubIssueRow]:
+    """One GraphQL request for an issue's sub-issues and their blockers.
+
+    Args:
+        manager: Manager whose GitHub client sends the request.
+        owner: Owner of the parent's repository.
+        name: Name of the parent's repository.
+        parent_number: Parent issue number.
+        first: Maximum number of sub-issues (GitHub allows up to 100).
+
+    Returns:
+        The sub-issues in epic order; null nodes are skipped.
+
+    Raises:
+        GitHubRateLimitError: The answer reports ``RATE_LIMITED``.
+        ValueError: The answer holds no sub-issue data.
+    """  # noqa: DOC502  # GithubException and requests errors propagate unchanged
+    variables = {
+        "owner": owner,
+        "repo": name,
+        "issueNumber": parent_number,
+        "first": first,
+    }
+    result = _post_graphql(manager, _SUB_ISSUES_QUERY, variables)
+    if (rate_limit := graphql_rate_limit_error(result)) is not None:
+        raise rate_limit
+    repository = (result.get("data") or {}).get("repository") or {}
+    connection = (repository.get("issue") or {}).get("subIssues")
+    if not isinstance(connection, dict):
+        raise ValueError(f"sub-issues of #{parent_number} could not be read")
+    fallback_repo = f"{owner}/{name}"
+    return [
+        _sub_issue_row(node, fallback_repo)
+        for node in _nodes(connection)
+        if node.get("number") is not None
+    ]
+
+
+def _sub_issue_row(node: dict[str, Any], fallback_repo: str) -> SubIssueRow:
+    """Return the SubIssueRow of one ``subIssues`` node."""
+    author = node.get("author")
+    login = (
+        bot_login(str(author["login"]), author.get("__typename"))
+        if isinstance(author, dict) and author.get("login")
+        else None
+    )
+    summary = node.get("issueDependenciesSummary") or {}
+    return SubIssueRow(
+        number=int(node["number"]),
+        title=str(node.get("title") or ""),
+        state=str(node.get("state")).lower(),
+        repo=str((node.get("repository") or {}).get("nameWithOwner") or fallback_repo),
+        login=login,
+        association=normalize_author_association(node.get("authorAssociation")),
+        blocked_by_open=int(summary.get("blockedBy") or 0),
+        blockers=_dependency_refs(node.get("blockedBy")),
     )
