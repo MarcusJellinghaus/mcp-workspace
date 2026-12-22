@@ -87,8 +87,10 @@ class FakeGitHubApi:
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Patch github.Requester.Requester._Requester__requestRaw."""
 ```
-Routing matches verb + URL path (query ignored); GraphQL requests are `POST
-/graphql` and may be answered by a callable that receives the request body.
+`calls` records `(verb, full request URL)`, query string included, so tests
+can assert parameters such as `per_page=100` (steps 4 and 6). Only route
+matching ignores the query: it matches verb + URL path. GraphQL requests are
+`POST /graphql` and may be answered by a callable that receives the request body.
 Unknown routes answer 404. Also usable without pytest (`install_global()`),
 for the fresh-process script.
 
@@ -110,14 +112,19 @@ for the fresh-process script.
   write a script to `tmp_path`, run it with `sys.executable` (env: `PYTHONPATH`
   = `src` + repo root, `GITHUB_TOKEN=dummy`, `HOME` and `USERPROFILE` =
   `tmp_path` so no real config or cache is read). The script creates a git repo
-  on branch `5-x` with origin `https://github.com/owner/repo.git`, installs
-  `FakeGitHubApi` globally (repo, issue #5 without comments,
-  `GET /repos/owner/repo/issues/5/comments` → `[]`, GraphQL → null issue),
-  builds `create_server`, and sends `get_base_branch` and
-  `github_issue_view(number=5)` together with `asyncio.gather` as the first
-  calls. Assert both results are strings; the view is a real issue view: it
-  does not start with `Error:` and contains `#5`; neither output nor stderr
-  contains "partially initialized" or "cannot import name".
+  with origin `https://github.com/owner/repo.git` and local branches only:
+  one commit on `main`, branch `develop` from it with one more commit, then
+  branch `5-x` from `develop` with one commit (checked out). It sets up
+  `logging.basicConfig(filename=<tmp_path>/debug.log, level=logging.DEBUG)`,
+  installs `FakeGitHubApi` globally (repo, issue #5 without comments and
+  without a Base Branch section, `GET /repos/owner/repo/issues/5/comments` →
+  `[]`, GraphQL → null issue; the PR lookup gets the default 404), builds
+  `create_server`, and sends `get_base_branch` and `github_issue_view(number=5)`
+  together with `asyncio.gather` as the first calls. Assert `get_base_branch`
+  returns exactly `develop` (the merge-base result; the "main" fallback would
+  hide a swallowed failure); the view is a real issue view: it does not start
+  with `Error:` and contains `#5`; none of the script output, stderr and
+  `debug.log` contains "partially initialized" or "cannot import name".
 
 Existing tests that must keep passing unchanged: `tests/toolset/test_toolset.py`,
 `tests/test_startup_performance.py`, `tests/toolset/test_toolset_imports.py`.

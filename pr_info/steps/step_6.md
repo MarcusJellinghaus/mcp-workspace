@@ -16,8 +16,9 @@ Read `pr_info/steps/summary.md` first (sections 2–4). Steps 2–5 provide
 
 - `src/mcp_workspace/toolset/_issue_view.py` (new)
 - `src/mcp_workspace/toolset/github_read.py` — `github_issue_view` delegates; description
-- `src/mcp_workspace/toolset/_github_common.py` — remove `dependency_refs`,
-  `dependency_lines`, `linked_branches` (only the view used them)
+- `src/mcp_workspace/toolset/_github_common.py` — remove `dependency_lines`
+  and `linked_branches` (only the view used them). Keep `dependency_refs`:
+  `blocker_lookups` still calls it until step 7 removes both
 - `docs/ARCHITECTURE.md` — section 10 gets the view's request flow
 - `tests/github_operations/test_github_issue_view_requests.py` (new)
 - update: `tests/github_operations/test_github_read_tools_issues.py`,

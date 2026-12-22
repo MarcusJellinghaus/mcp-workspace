@@ -18,7 +18,8 @@ write one line to `pr_info/.blocked.txt` and stop.
 - `src/mcp_workspace/toolset/github_read.py` — `github_subissue_list` body + description
 - `src/mcp_workspace/toolset/_work_order.py` — works on rows
 - `src/mcp_workspace/toolset/_github_common.py` — remove `BlockerLookup`,
-  `blocker_lookups`, `blocked_markers`
+  `blocker_lookups`, `blocked_markers` and `dependency_refs` (its last caller
+  was `blocker_lookups`; step 6 kept it for that reason)
 - tests: `tests/github_operations/issues/test_graphql_reads.py` (extend),
   `tests/github_operations/issues/test_sub_issues_mixin.py` (extend),
   `tests/github_operations/test_github_subissue_list_requests.py` (new),
