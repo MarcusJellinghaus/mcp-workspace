@@ -1,7 +1,6 @@
 """Tool group workspace.github: the read-only GitHub tools."""
 
 import logging
-import secrets
 from datetime import datetime
 from itertools import islice
 from typing import Annotated, Any, Literal
@@ -15,15 +14,13 @@ from mcp_workspace.toolset._github_common import (
     allowlist_for,
     api_error,
     blocked_markers,
-    dependency_lines,
     github_read_error,
     issue_manager,
-    linked_branches,
     ref_suffix,
     repo_access_error,
     tool_error,
 )
-from mcp_workspace.toolset._github_write_helpers import check_body_target, save_body
+from mcp_workspace.toolset._issue_view import view_issue
 from mcp_workspace.toolset._work_order import WORK_ORDER_FETCH, work_order_rows
 
 logger = logging.getLogger(__name__)
@@ -59,8 +56,8 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             Field(
                 description=(
                     'Add a "Linked branches" line listing branch names, "none", '
-                    'or "unknown (lookup failed)". Costs two extra GitHub '
-                    "requests (default: False)"
+                    'or "unknown (lookup failed)". Comes from the same request '
+                    "as the PR line, no extra request (default: False)"
                 )
             ),
         ] = False,
@@ -110,60 +107,15 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             Formatted issue detail text, or error message string. A failed read
             of the issue or its comments returns an error, never an empty view.
         """
-        # Lazy import: keeps PyGithub off the server startup import path
-        from mcp_workspace.github_operations.formatters import format_issue_view
-        from mcp_workspace.github_operations.issues.issue_prs import query_issue_prs
-
-        try:
-            # Checked before any GitHub call, so a refused path costs no request
-            target = (
-                check_body_target(ctx, body_file) if body_file is not None else None
-            )
-            manager = issue_manager(ctx, reference_name)
-            try:
-                issue = manager.get_issue_or_raise(number)
-                comments = (
-                    manager.get_comments_or_raise(number) if include_comments else []
-                )
-            except Exception as e:  # pylint: disable=broad-exception-caught
-                return github_read_error(e, manager, number)
-            blocked_by, blocking = dependency_lines(manager, issue)
-            linked = (
-                linked_branches(ctx, number, reference_name)
-                if include_linked_branches
-                else None
-            )
-            try:
-                issue_prs = query_issue_prs(manager, number)
-            except Exception:  # pylint: disable=broad-exception-caught
-                logger.debug("Issue PR lookup failed", exc_info=True)
-                issue_prs = None
-            # Another repo's PR has no association, so it forces the allowlist read
-            pr_associations = (
-                [pr.association for pr in issue_prs.prs] if issue_prs else []
-            )
-            trusted = allowlist_for(
-                [issue.get("author_association")]
-                + [c["author_association"] for c in comments]
-                + pr_associations
-            )
-            # Written only after every fetch, so an API error leaves no file behind
-            body_note = save_body(*target, issue["body"]) if target else None
-            return format_issue_view(
-                issue,
-                comments,
-                max_lines,
-                trusted=trusted,
-                fence_id=secrets.token_hex(8),
-                linked_branches=linked,
-                include_linked_branches=include_linked_branches,
-                body_note=body_note,
-                issue_prs=issue_prs,
-                blocked_by=blocked_by,
-                blocking=blocking,
-            )
-        except Exception as e:
-            return tool_error(e)
+        return view_issue(
+            ctx,
+            number,
+            include_comments=include_comments,
+            max_lines=max_lines,
+            reference_name=reference_name,
+            include_linked_branches=include_linked_branches,
+            body_file=body_file,
+        )
 
     @log_function_call
     def github_issue_list(

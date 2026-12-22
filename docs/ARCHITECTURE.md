@@ -336,6 +336,28 @@ Accepted limits:
 - A read sent together with a write may show the state before the write; the
   read tools' descriptions say so.
 
+Request flow of `github_issue_view` (`toolset/_issue_view.py`):
+
+```
+enable_connection_stop(client)            # opt-in for this call
+read_cached_issues(repo)                  # cache baseline, no request
+get_issue_for_view(number)                # GET issue (+ base-branch trust lookup
+                                          #   where it applies); GET comments,
+                                          #   100 per page, only when there are any
+query_issue_links(number)                 # one GraphQL: PRs, closer, linked
+                                          #   branches, blockedBy, blocking
+update_cached_issue(repo, issue, base)    # only an existing, older entry
+```
+
+- 2 requests, 3 with comments; plus the repository GET the first time per
+  process.
+- After a connection failure, also a swallowed one in the trust lookup, no
+  further request is sent: the GraphQL query is skipped (PR, linked branches
+  and blockers render "unknown (lookup failed)") and so is the cache update, so
+  an empty base branch never reaches the cache.
+- The `Blocked by:` / `Blocking:` lines show only when the payload's total is
+  positive; after a GraphQL rate limit they show "N total".
+
 ## Architecture Enforcement Tools
 
 We use three tools to enforce architectural boundaries, and deptry for dependency declarations:

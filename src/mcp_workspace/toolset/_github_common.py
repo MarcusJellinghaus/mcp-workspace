@@ -15,7 +15,6 @@ if TYPE_CHECKING:
     from mcp_workspace.github_operations.issues.types import (
         DependencyKind,
         DependencyRef,
-        IssueData,
     )
     from mcp_workspace.github_operations.pr_manager import PullRequestManager
 
@@ -121,36 +120,6 @@ def pr_manager(
     if reference_name is None:
         return PullRequestManager(project_dir=ctx.project_dir)
     return PullRequestManager(repo_url=reference_repo_url(ctx, reference_name))
-
-
-def linked_branches(
-    ctx: WorkspaceContext, number: int, reference_name: str | None
-) -> list[str] | None:
-    """Look up an issue's linked branches; None when the lookup fails for any reason.
-
-    Args:
-        ctx: Context holding the project directory and reference projects.
-        number: Issue number to look up.
-        reference_name: Optional reference project name. When None, the
-            workspace repository is used.
-
-    Returns:
-        Names of the branches linked to the issue, or None if the lookup failed.
-    """
-    # Lazy import: keeps PyGithub off the server startup import path
-    from mcp_workspace.github_operations.issues import IssueBranchManager
-
-    try:
-        if reference_name is None:
-            manager = IssueBranchManager(project_dir=ctx.project_dir)
-        else:
-            manager = IssueBranchManager(
-                repo_url=reference_repo_url(ctx, reference_name)
-            )
-        return manager.get_linked_branches_or_none(number)
-    except Exception:  # pylint: disable=broad-exception-caught
-        logger.debug("Linked branch lookup failed", exc_info=True)
-        return None
 
 
 def resolve_base_branch(
@@ -295,50 +264,6 @@ def dependency_refs(
             raise
         logger.debug("Dependency lookup failed", exc_info=True)
         return None
-
-
-def dependency_lines(
-    manager: "IssueManager", issue: "IssueData"
-) -> tuple[str | None, str | None]:
-    """Build the values of the view's ``Blocked by:`` and ``Blocking:`` lines.
-
-    No request is made when neither total is positive. After the first rate
-    limit, the remaining lookup is skipped and renders its total only.
-
-    Args:
-        manager: Manager the issue was read with.
-        issue: The issue being viewed.
-
-    Returns:
-        (blocked_by_text, blocking_text); None omits that line.
-    """
-    # Lazy import: keeps PyGithub off the server startup import path
-    from mcp_workspace.github_operations.formatters import format_dependency_text
-
-    totals: list[tuple[DependencyKind, int | None]] = [
-        ("blocked_by", issue.get("blocked_by_total")),
-        ("blocking", issue.get("blocking_total")),
-    ]
-    if not any(total and total > 0 for _, total in totals):
-        return None, None
-    repo = repo_full_name(manager) or manager.repo_identifier.full_name
-    stopped = False
-    texts: list[str | None] = []
-    for kind, total in totals:
-        if not total or total <= 0:
-            texts.append(None)
-            continue
-        if stopped:
-            texts.append(format_dependency_text(None, total, repo, skipped=True))
-            continue
-        try:
-            refs = dependency_refs(manager, repo, issue["number"], kind)
-        except Exception:  # pylint: disable=broad-exception-caught
-            # Only rate limits get here: dependency_refs swallows everything else
-            logger.debug("Dependency lookup rate-limited", exc_info=True)
-            stopped, refs = True, None
-        texts.append(format_dependency_text(refs, total, repo))
-    return texts[0], texts[1]
 
 
 class BlockerLookup(NamedTuple):

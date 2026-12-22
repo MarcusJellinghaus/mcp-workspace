@@ -50,6 +50,23 @@ def make_comment(
     )
 
 
+QUERY_ISSUE_LINKS = (
+    "mcp_workspace.github_operations.issues.graphql_reads.query_issue_links"
+)
+
+
+def view_manager(
+    mock_manager_cls: MagicMock,
+    issue: IssueData,
+    comments: list[CommentData] | None = None,
+) -> MagicMock:
+    """Wire a mock IssueManager whose ``get_issue_for_view`` returns the issue."""
+    mock_mgr = MagicMock()
+    mock_mgr.get_issue_for_view.return_value = (issue, comments or [])
+    mock_manager_cls.return_value = mock_mgr
+    return mock_mgr
+
+
 def mock_pull(
     number: int = 10,
     title: str = "Fix bug",
