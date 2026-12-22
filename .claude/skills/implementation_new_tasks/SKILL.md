@@ -32,5 +32,6 @@ Please update the **summary** (`pr_info/steps/summary.md`).
 - **HOW**: Integration points (decorators, imports, etc.)
 - **ALGORITHM**: 5-6 line pseudocode for core logic (if any)
 - **DATA**: Return values and data structures
+- **TESTS**: the test files to write or change; the slow or integration tests that exercise this step, as test files or as test groups named in the project's rules ("none" if none); tests that need external services only when the step is about that service
 
 Please also update the task tracker (`pr_info/TASK_TRACKER.md`).

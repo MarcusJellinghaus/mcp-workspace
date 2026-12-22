@@ -32,6 +32,7 @@ We do not need to challenge them again unless absolutely necessary.
 - Appropriate level of detail
 - Opportunities for simplification (KISS principle)
 - Test coverage strategy
+- TESTS in every step — present and matching the step (external-service tests only when the step is about that service)
 - Step granularity — each step should produce exactly one commit. Flag steps with multiple independent parts (A, B, C) that should be split.
 - Potential risks or blockers
 - **Requirement changes** — flag new dependencies (the dependency manifest) that should be applied during planning, not deferred to implementation

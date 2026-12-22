@@ -137,7 +137,7 @@ git add / rebase / push --force-with-lease (rebase conflict resolution: git add 
 
 **Status labels:** `github_issue_create` and `github_issue_edit` reject `status-*` labels; use `mcp__mcp-workspace__github_issue_set_status` to change issue workflow status (`from_status` guards the current status; `reference_name` for reference projects).
 
-**Privileged agents:** `commit-pusher`, `issue-updater` and `issue-approver` each carry a frontmatter `PreToolUse` hook that allows their extra tools without a prompt — `git_commit` and `git_push` for `commit-pusher`, `github_issue_edit` for `issue-updater`, `github_issue_set_status` for `issue-approver`. No `bypassPermissions`. Frontmatter hooks are skipped in untrusted folders and under `-p` → there the tools prompt (interactive) or are denied (`-p`). That is an ergonomics device, not access control — any session can launch them. None of the three has `Bash`. Rationale and limits: `docs/repository-setup/agent-permissions.md` in the mcp-coder repository.
+**Privileged agents:** `commit-pusher`, `issue-updater`, `issue-approver` and `epic-run-operator` each carry a frontmatter `PreToolUse` hook that allows their extra tools without a prompt — `git_commit` and `git_push` for `commit-pusher`, `github_issue_edit` for `issue-updater`, `github_issue_set_status` for `issue-approver`, `Bash` (only `mcp-coder gh-tool merge-pr <N>`, optionally with `--repo`, redirected to its log file), `git_branch`, `git_branch_delete` and `github_issue_set_status` for `epic-run-operator` (a hook script). No `bypassPermissions`. Frontmatter hooks are skipped in untrusted folders and under `-p` → there the tools prompt (interactive) or are denied (`-p`). That is an ergonomics device, not access control — any session can launch them. Only `epic-run-operator` has `Bash`, limited by its hook script to one command. Rationale and limits: `docs/repository-setup/agent-permissions.md` in the mcp-coder repository.
 
 **Before every commit:** run `mcp__mcp-tools-py__run_format_code`, then commit with `mcp__mcp-workspace__git_commit`.
 
@@ -147,8 +147,7 @@ git add / rebase / push --force-with-lease (rebase conflict resolution: git add 
 
 ## Jenkins builds
 
-- Follow one issue's builds live until something needs a look: `/jenkins_watch <issue>` (runs `tools/jenkins_watch.sh --output …` in the background; a Monitor on `tools/jenkins_watch_follow.sh` reports each new build and status change in the chat; logs go to `.scratch/jenkins_watch_<issue or all>_<date>/`, deleted when the watch ends).
-- The watcher is a copy of mcp_coder's `tools/jenkins_watch*`; `jenkins_watch.sh` runs it with the tool env's Python (`MCP_CODER_VENV_PATH`), which has mcp-coder. Its tests stay in mcp_coder.
+- Follow one issue's builds live until something needs a look: `/jenkins_watch <issue>` (runs `mcp-coder watch --output …` from the tool env in the background; a Monitor on `mcp-coder watch --follow` reports each new build and status change in the chat; logs go to `.scratch/jenkins_watch_<issue or all>_<date>/`, deleted when the watch ends).
 
 ## Shared Libraries
 
@@ -167,6 +166,14 @@ This project uses **mcp-coder-utils** (`mcp-coder-utils` reference project) for 
 Before sending, cut any sentence that doesn't tell the reader something new or change what they do next — chat, commits, PRs, docs, comments, skill output alike. No pleasantries, no hedging, no filler opens or closes; hedge only when the uncertainty changes the action. Stay readable: short clauses or arrow chains over dense paragraphs; lead with the outcome.
 
 Don't restate investigation the tool calls already show (file reads, searches, test runs). In chat, give the conclusion and the decision points only — not a narrated walkthrough of how you got there.
+
+**Chat answers: short and plain.** Aim for one screen.
+- First line answers the question asked, in plain words.
+- Explain *what it does* and *why it matters*, not where it lives. File paths, line numbers, function names and contract IDs only when I need them to act.
+- One recommendation, not a menu. Options only when the choice is really mine — at most three, one line each.
+- A three-line example beats a table or a paragraph.
+- Detail goes into the issue, plan or file, not the chat.
+- Before sending: would someone who hasn't seen the code follow it? If not, cut and simplify.
 
 Code comments and docstrings, tests included, say what the code does and why it must stay that way — not what changed or which issue changed it; that belongs in the commit message.
 

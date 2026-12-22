@@ -25,60 +25,85 @@ jobs:
               return;
             }
 
+            const { owner, repo } = context.repo;
             const issue = context.payload.issue;
             const labels = issue.labels.map(l => l.name);
 
-            // Define the promotion paths: [current_status, next_status]
-            const promotions = {
-              'status-01:created': 'status-02:awaiting-planning',
-              'status-04:plan-review': 'status-05:plan-ready',
-              'status-07:code-review': 'status-08:ready-pr',
-            };
+            // current status -> { to: promotes_to, whenBlocked: promotes_to_when_blocked }
+            const promotions = {"status-01:created": {"to": "status-02:awaiting-planning", "whenBlocked": "status-01b:analysed-awaiting-blocker"}, "status-01b:analysed-awaiting-blocker": {"to": "status-02:awaiting-planning", "whenBlocked": "status-01b:analysed-awaiting-blocker"}, "status-04:plan-review": {"to": "status-05:plan-ready", "whenBlocked": null}, "status-07:code-review": {"to": "status-08:ready-pr", "whenBlocked": null}, "status-11q:issue-your-turn": {"to": "status-02:awaiting-planning", "whenBlocked": "status-01b:analysed-awaiting-blocker"}};
 
-            let promoted = false;
-            let oldStatus = null;
-            let newStatus = null;
+            const say = body => github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body });
 
-            // Check which status the issue currently has and promote it
-            for (const [currentStatus, nextStatus] of Object.entries(promotions)) {
-              if (labels.includes(currentStatus)) {
-                // Remove old status
-                await github.rest.issues.removeLabel({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  issue_number: issue.number,
-                  name: currentStatus
-                }).catch(() => {}); // Ignore errors if label doesn't exist
+            // Labels whose issues' status label is ignored; compared ignoring case
+            const ignoreStatus = ["epic"];
+            const replaced = labels.find(l => ignoreStatus.includes(l.toLowerCase()));
+            if (replaced) {
+              await say(`⚠️ Not promoted: label ${replaced} replaces the status`);
+              return;
+            }
 
-                // Add new status
-                await github.rest.issues.addLabels({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  issue_number: issue.number,
-                  labels: [nextStatus]
-                });
+            const current = Object.keys(promotions).find(status => labels.includes(status));
+            if (!current) {
+              const allowed = Object.keys(promotions).map(status => `- \`${status}\``).join('\n');
+              const statuses = labels.filter(l => l.startsWith('status-')).join(', ') || 'none';
+              await say(`⚠️ Cannot promote issue. The issue must have one of these statuses:\n${allowed}\n\nCurrent labels: ${statuses}`);
+              return;
+            }
 
-                oldStatus = currentStatus;
-                newStatus = nextStatus;
-                promoted = true;
-                break;
+            const { to, whenBlocked } = promotions[current];
+            let openBlockers = 0;
+            if (whenBlocked) {
+              try {
+                const { data } = await github.rest.issues.get({ owner, repo, issue_number: issue.number });
+                // Open count includes blockers the token cannot read
+                openBlockers = data.issue_dependencies_summary?.blocked_by ?? 0;
+              } catch (error) {
+                core.warning(`Blocker check failed, promoting to ${to}: ${error.message}`);
               }
             }
 
-            // Post confirmation comment
-            if (promoted) {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: issue.number,
-                body: `✅ Status promoted: \`${oldStatus}\` → \`${newStatus}\`\n\nThe bot can now pick up this issue for the next step.`
+            let target = to;
+            let blockers = '';
+            if (openBlockers > 0) {
+              target = whenBlocked;
+              // The endpoint has no state filter; it lists only blockers the token can read
+              let refs = [];
+              let listError = null;
+              try {
+                const response = await github.request(
+                  'GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by',
+                  { owner, repo, issue_number: issue.number, per_page: 100 }
+                );
+                refs = response.data;
+              } catch (error) {
+                listError = error.message;
+                core.warning(`Listing blockers failed: ${listError}`);
+              }
+              const here = `${owner}/${repo}`.toLowerCase();
+              const names = refs.filter(ref => ref.state === 'open').map(ref => {
+                const fullName = ref.repository_url.split('/repos/')[1];
+                return fullName.toLowerCase() === here ? `#${ref.number}` : `${fullName}#${ref.number}`;
               });
+              if (names.length) {
+                blockers = `blocked by ${names.join(', ')}`;
+              } else if (listError) {
+                blockers = `blocked by ${openBlockers} issue(s) (blocker check failed: ${listError})`;
+              } else {
+                blockers = `blocked by ${openBlockers} issue(s) the token cannot read`;
+              }
+            }
+
+            if (target === current) {
+              await say(`⏸️ Not promoted: \`${current}\` is still ${blockers}.`);
+              return;
+            }
+
+            await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: current })
+              .catch(() => {}); // Ignore errors if label doesn't exist
+            await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [target] });
+
+            if (openBlockers > 0) {
+              await say(`⏸️ Parked at \`${target}\`: ${blockers}, re-analysis once it is merged.`);
             } else {
-              // No matching status found
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: issue.number,
-                body: `⚠️ Cannot promote issue. The issue must have one of these statuses:\n- \`status-01:created\`\n- \`status-04:plan-review\`\n- \`status-07:code-review\`\n\nCurrent labels: ${labels.filter(l => l.startsWith('status-')).join(', ') || 'none'}`
-              });
+              await say(`✅ Status promoted to \`${target}\` (from \`${current}\`).`);
             }
