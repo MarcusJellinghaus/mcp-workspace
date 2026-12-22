@@ -258,6 +258,12 @@ module = ["gitdb", "gitdb.*"]
 ignore_missing_imports = true  # gitdb ships no type information
 
 [[tool.mypy.overrides]]
+module = ["yaml", "yaml.*"]
+# run_mypy_check runs in the shared tool env, which may lack types-PyYAML;
+# where the stubs are installed (dev and typecheck extras), mypy still uses them.
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 module = ["tests.*"]
 # Disable unreachable warnings for test files due to mypy false positives with assertions
 # Disable union-attr for test files where mocked attributes are intentionally set
