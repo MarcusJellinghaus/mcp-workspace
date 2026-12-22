@@ -11,11 +11,14 @@ import contextlib
 import logging
 import time
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from github import Auth, Github, GithubRetry
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import Timeout as RequestsTimeout
 
 from mcp_workspace import config
 from mcp_workspace.github_operations.rate_limit_status import record_rate_limit
@@ -41,6 +44,49 @@ _warned_missing = False
 # hop's response from the enclosing API-host call too, so the API-host
 # wrapper must not record those headers as the API host's budget.
 _foreign_hop: ContextVar[bool] = ContextVar("_foreign_hop", default=False)
+
+
+class ConnectionSkipped(RequestsConnectionError):
+    """Raised instead of sending a request after an earlier connection failure.
+
+    A ``requests`` ``ConnectionError``, so every existing handler treats a
+    skipped request like any other network failure.
+    """
+
+
+@dataclass
+class ConnectionStop:
+    """Opt-in per call: once ``failed``, the clients it is attached to send nothing.
+
+    Set by a requests ``ConnectionError`` or ``Timeout`` on any attached
+    client. ``RetryError``, HTTP errors and other exceptions leave it unset.
+    """
+
+    failed: bool = False
+
+
+def enable_connection_stop(
+    client: Github, stop: ConnectionStop | None = None
+) -> ConnectionStop:
+    """Attach ``stop`` (a new one when None) to ``client``; return it.
+
+    Passing the same object to several clients makes them stop together.
+    Clients without a stop send every request (mcp-coder reuses clients
+    across calls, so the stop must not outlive the call that enabled it).
+
+    Args:
+        client: A client built by ``build_github_client``.
+        stop: An existing stop to share, or None for a new one.
+
+    Returns:
+        The stop now attached to ``client``.
+    """
+    if stop is None:
+        stop = ConnectionStop()
+    # Any: the attribute is ad hoc, read by the traffic-log wrapper.
+    requester: Any = client.requester
+    requester._mcp_connection_stop = stop  # pylint: disable=protected-access
+    return stop
 
 
 class _LoggingGithubRetry(GithubRetry):
@@ -247,6 +293,11 @@ def _install_traffic_log(
 
     The wrapper is an instance attribute, so PyGithub's own recursive
     ``self.__requestRaw(...)`` calls for 202/301/302 hops pass it again.
+
+    It also enforces a ``ConnectionStop`` attached by
+    ``enable_connection_stop``, read at call time: a connection failure sets
+    it, and once set every request raises ``ConnectionSkipped`` unsent,
+    writing no traffic line.
     """
     global _warned_missing  # noqa: PLW0603  # module-level state, reset by tests
     # Any: this function patches a private, name-mangled PyGithub attribute.
@@ -267,6 +318,14 @@ def _install_traffic_log(
         # (__customConnection, e.g. the 302 hop to a signed blob URL); drop
         # that hop's query (SAS signature).
         logged_url = url.split("?", 1)[0] if cnx is not None else url
+        stop: ConnectionStop | None = getattr(requester, "_mcp_connection_stop", None)
+        if stop is not None and stop.failed:
+            # Nothing is sent, so no traffic line; the marker keeps an
+            # enclosing hop's wrapper from writing one either.
+            logger.debug("skipped %s %s after a connection failure", verb, logged_url)
+            skipped = ConnectionSkipped(f"skipped {verb} after a connection failure")
+            cast(Any, skipped)._traffic_logged = True
+            raise skipped
         # An API-host hop starts unflagged and restores the outer flag when
         # done; a foreign hop flags itself for the API-host hop around it.
         hop_token = _foreign_hop.set(False) if cnx is None else None
@@ -276,6 +335,10 @@ def _install_traffic_log(
         try:
             status, headers, output = original(cnx, verb, url, *args, **kwargs)
         except Exception as exc:
+            if stop is not None and isinstance(
+                exc, (RequestsConnectionError, RequestsTimeout)
+            ):
+                stop.failed = True
             if not getattr(exc, "_traffic_logged", False):
                 # The hop that raised handles it; enclosing hops only re-raise.
                 if cnx is None:
