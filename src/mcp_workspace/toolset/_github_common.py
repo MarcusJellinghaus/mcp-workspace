@@ -11,6 +11,7 @@ from mcp_workspace.toolset.reference import reference_repo_url
 
 if TYPE_CHECKING:
     # Type-only: does not execute, so PyGithub stays off the startup import path
+    from mcp_workspace.github_operations._client import ConnectionStop
     from mcp_workspace.github_operations.issues import IssueManager
     from mcp_workspace.github_operations.pr_manager import PullRequestManager
 
@@ -119,7 +120,10 @@ def pr_manager(
 
 
 def resolve_base_branch(
-    project_dir: Path, branch: str, pr_manager: Any
+    project_dir: Path,
+    branch: str,
+    pr_manager: Any,
+    stop: "ConnectionStop | None" = None,
 ) -> tuple[str | None, str | None]:
     """Resolve the base branch for ``branch`` from its issue, PR, merge-base or default.
 
@@ -127,6 +131,10 @@ def resolve_base_branch(
         project_dir: Path to the git repository.
         branch: Branch whose base is wanted.
         pr_manager: PullRequestManager for the PR lookup, or None to skip it.
+        stop: Attached to the issue manager's client; when the caller shares
+            it with ``pr_manager``'s client, a connection failure on the issue
+            fetch makes the PR lookup skip without a request, and detection
+            goes on locally. None sends every request.
 
     Returns:
         (base, None) — base may be None when detection found nothing — or
@@ -140,13 +148,18 @@ def resolve_base_branch(
         extract_issue_number_from_branch,
     )
     from mcp_workspace.github_operations import IssueIdentityMismatchError
+    from mcp_workspace.github_operations._client import enable_connection_stop
     from mcp_workspace.github_operations.issues import IssueManager
 
     issue_data = None
     number = extract_issue_number_from_branch(branch)
     if number is not None:
         try:
-            fetched = IssueManager(project_dir=project_dir).get_issue(number)
+            manager = IssueManager(project_dir=project_dir)
+            if stop is not None:
+                # pylint: disable-next=protected-access
+                enable_connection_stop(manager._github_client, stop)
+            fetched = manager.get_issue(number)
             issue_data = fetched if fetched.get("number", 0) > 0 else None
         except IssueIdentityMismatchError as e:
             # Must precede the broad catch: this is a ValueError subclass.

@@ -231,20 +231,33 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         from mcp_workspace.git_operations.branch_queries import (
             get_current_branch_name,
         )
+        from mcp_workspace.github_operations._client import (
+            ConnectionStop,
+            enable_connection_stop,
+        )
         from mcp_workspace.github_operations.pr_manager import PullRequestManager
 
+        # Shared by the issue and PR clients: after a connection failure on
+        # the issue fetch, the PR lookup sends nothing and detection goes on
+        # locally.
+        stop = ConnectionStop()
         pr_manager: PullRequestManager | None = None
 
         try:
             pr_manager = PullRequestManager(ctx.project_dir)
+            # pylint: disable-next=protected-access
+            enable_connection_stop(pr_manager._github_client, stop)
         except Exception:  # pylint: disable=broad-exception-caught
+            pr_manager = None
             logger.debug("GitHub manager initialization failed", exc_info=True)
 
         try:
             branch = get_current_branch_name(ctx.project_dir)
             if branch is None:
                 return "main"
-            base, error = resolve_base_branch(ctx.project_dir, branch, pr_manager)
+            base, error = resolve_base_branch(
+                ctx.project_dir, branch, pr_manager, stop=stop
+            )
             if error is not None:
                 return error
             if base is None:
