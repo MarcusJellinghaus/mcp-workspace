@@ -226,8 +226,11 @@ def _links_from_result(result: dict[str, Any], this_repo: str) -> IssueLinks:
         if _only_issue_not_found(result.get("errors") or []):
             return IssueLinks(issue_prs=IssuePRs())
         return IssueLinks()
+    # _parse reads a null PR connection as "no PRs"; here it means the part
+    # failed, so it must render "unknown (lookup failed)" like the others.
+    prs_readable = isinstance(issue.get("closedByPullRequestsReferences"), dict)
     return IssueLinks(
-        issue_prs=_parse(issue, this_repo),
+        issue_prs=_parse(issue, this_repo) if prs_readable else None,
         linked_branches=_branch_names(issue.get("linkedBranches")),
         blocked_by=_dependency_refs(issue.get("blockedBy")),
         blocking=_dependency_refs(issue.get("blocking")),

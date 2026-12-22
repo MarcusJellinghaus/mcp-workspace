@@ -17,6 +17,7 @@ from mcp_workspace.checks.file_sizes import (
 from mcp_workspace.toolset._context import WorkspaceContext
 from mcp_workspace.toolset._github_common import (
     api_error,
+    preload_branch_status_modules,
     ref_suffix,
     reference_name_text,
     resolve_base_branch,
@@ -184,6 +185,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         Returns:
             Formatted branch status report for LLM consumption.
         """
+        # In a worker thread under the GitHub import lock, so the first import
+        # cannot race a GitHub tool's; the imports below then find them cached.
+        await asyncio.to_thread(preload_branch_status_modules)
         # Lazy import: keeps PyGithub/GitPython off the server startup import path
         from mcp_workspace.checks.branch_status_polling import (
             async_poll_branch_status,

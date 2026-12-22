@@ -192,11 +192,17 @@ git("config", "user.name", "Test User")
 git("config", "user.email", "test@example.com")
 git("config", "commit.gpgsign", "false")
 git("remote", "add", "origin", "https://github.com/owner/repo.git")
+# Fetches (check_branch_status) go to a local bare repo; the configured URL,
+# which names the GitHub repository, stays as it is.
+bare = tmp / "origin.git"
+subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+git("config", f"url.{bare.as_posix()}.insteadOf", "https://github.com/owner/repo.git")
 commit("a.txt")
 git("checkout", "-b", "develop")
 commit("b.txt")
 git("checkout", "-b", "5-x")
 commit("c.txt")
+git("push", "origin", "main", "develop")
 
 from tests._fake_github_api import FakeGitHubApi
 
@@ -244,12 +250,14 @@ def text(result):
 
 async def main():
     mcp = create_server(repo)
-    base, view = await asyncio.gather(
+    base, view, status = await asyncio.gather(
         mcp.call_tool("get_base_branch", {}),
         mcp.call_tool("github_issue_view", {"number": 5}),
+        mcp.call_tool("check_branch_status", {"ci_timeout": 0, "pr_timeout": 0}),
     )
     (tmp / "result.json").write_text(
-        json.dumps({"base": text(base), "view": text(view)}), encoding="utf-8"
+        json.dumps({"base": text(base), "view": text(view), "status": text(status)}),
+        encoding="utf-8",
     )
 
 
@@ -291,3 +299,6 @@ def test_fresh_process_first_calls_both_succeed(tmp_path: Path) -> None:
     assert result["base"] == "develop"
     assert not result["view"].startswith("Error:")
     assert "#5" in result["view"]
+    assert result["status"]
+    assert "partially initialized" not in result["status"]
+    assert "cannot import name" not in result["status"]

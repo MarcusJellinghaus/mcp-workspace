@@ -37,6 +37,21 @@ def preload_github_modules() -> None:
         import mcp_workspace.github_operations.pr_manager  # noqa: F401
 
 
+def preload_branch_status_modules() -> None:
+    """Import check_branch_status's modules under the GitHub import lock.
+
+    They import the GitHub modules at top level, so a first import racing a
+    GitHub tool's first import in a worker thread fails with "partially
+    initialized module". Run it in a worker thread: the lock may be held.
+    """
+    preload_github_modules()
+    # pylint: disable=import-outside-toplevel,unused-import
+    with _preload_lock:
+        import mcp_workspace.checks.branch_status  # noqa: F401
+        import mcp_workspace.checks.branch_status_polling  # noqa: F401
+        import mcp_workspace.checks.branch_status_target  # noqa: F401
+
+
 def ref_suffix(reference_name: str | None) -> str:
     """Return the clause naming a reference project, or "" for the workspace.
 

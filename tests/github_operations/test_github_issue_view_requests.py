@@ -383,6 +383,24 @@ def test_partial_graphql_answer(fake: FakeGitHubApi, view: Any) -> None:
     assert "Blocking: #9 (open)" in result
 
 
+def test_partial_graphql_answer_null_prs(fake: FakeGitHubApi, view: Any) -> None:
+    body = _links_body(
+        _links_issue(closedByPullRequestsReferences=None),
+        errors=[
+            {
+                "type": "FORBIDDEN",
+                "path": ["repository", "issue", "closedByPullRequestsReferences"],
+            }
+        ],
+    )
+    fake.route("POST", GRAPHQL_PATH, 200, _graphql(body))
+
+    result = view(number=5, include_linked_branches=True)
+
+    assert f"PR: {_UNKNOWN}" in result
+    assert "Linked branches: 5-view-branch" in result
+
+
 @pytest.mark.parametrize(
     ("listed", "expected"),
     [
