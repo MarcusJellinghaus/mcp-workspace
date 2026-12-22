@@ -13,6 +13,8 @@ re-list that fails or is cut off by a rate limit leaves the
 
 ``refresh_issue_in_cache`` re-reads one issue and writes only its entry and
 the sub-issue refs of its old and new parent, through the same gate.
+``update_cached_issue`` writes an issue the caller already read over its
+existing entry, without any listing call.
 
 This module must never import ``cache`` or ``cache_dependencies``: both
 import it.
@@ -20,6 +22,7 @@ import it.
 
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from github.GithubException import GithubException
@@ -28,6 +31,7 @@ from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from mcp_workspace.utils.timezone_utils import format_for_cache, now_utc
 
 from ..base_manager import IssueIdentityMismatchError
+from ..caching._store import run_locked
 from ..caching.errors import (
     GitHubRateLimitError,
     rate_limit_guard,
@@ -38,6 +42,8 @@ from ._cache_io import (
     _get_cache_file_path,
     _load_cache_file,
     _log_cache_metrics,
+    _parsed_timestamp,
+    _save_cache_file,
     merge_into_cache_file,
 )
 from .types import (
@@ -466,3 +472,82 @@ def refresh_issue_in_cache(
     if rate_limited is not None:
         raise rate_limited
     return entry
+
+
+def read_cached_issues(repo_identifier: RepoIdentifier) -> dict[str, IssueData]:
+    """Return the cached entries as on disk now; never raises.
+
+    The baseline a caller reads before loading an issue from GitHub, passed to
+    ``update_cached_issue`` as ``loaded``.
+
+    Args:
+        repo_identifier: The cached repository
+
+    Returns:
+        Entries keyed by issue number as string; empty when there is no file.
+    """
+    return _load_cache_file(_get_cache_file_path(repo_identifier))["issues"]
+
+
+def _not_newer(disk_updated_at: Any, issue_updated_at: Any) -> bool:
+    """Return True when the disk entry is not newer than the read issue.
+
+    An unparseable timestamp on either side returns False, so nothing is written.
+    """
+    disk_at = _parsed_timestamp(disk_updated_at)
+    issue_at = _parsed_timestamp(issue_updated_at)
+    if disk_at is None or issue_at is None:
+        return False
+    return disk_at <= issue_at
+
+
+def update_cached_issue(
+    repo_identifier: RepoIdentifier, issue: IssueData, loaded: Mapping[str, IssueData]
+) -> bool:
+    """Write a freshly read issue over its existing cache entry; never raises.
+
+    Skipped when the entry is missing (a removed entry must not come back) or
+    its ``updated_at`` is newer than the issue's, or either is unparseable.
+    The cached ``parent`` and link lists are kept: the poll compares the old
+    and the new parent to notice moved sub-issues. When the disk entry differs
+    from ``loaded`` (another process wrote it since the baseline), the disk
+    labels win. Stamps ``cached_at``; ``last_checked`` and the other poll
+    stamps stay as on disk.
+
+    Args:
+        repo_identifier: The cached repository
+        issue: The issue as just read from GitHub
+        loaded: The entries as read before the GitHub load; the conflict baseline
+
+    Returns:
+        True when saved; False when skipped or failed.
+    """
+    key = str(issue.get("number"))
+    try:
+        path = _get_cache_file_path(repo_identifier)
+        return run_locked(path, lambda: _write_over_entry(path, key, issue, loaded))
+    except Exception:  # pylint: disable=broad-exception-caught  # never fail a view
+        logger.debug(f"Cache update for issue #{key} skipped", exc_info=True)
+        return False
+
+
+def _write_over_entry(
+    path: Path, key: str, issue: IssueData, loaded: Mapping[str, IssueData]
+) -> bool:
+    """Reload, write ``issue`` over the existing entry, save; for ``run_locked``.
+
+    Returns:
+        True when saved; False when skipped or the save failed.
+    """
+    on_disk = _load_cache_file(path)
+    disk = on_disk["issues"].get(key)
+    if disk is None or not _not_newer(disk.get("updated_at"), issue.get("updated_at")):
+        return False
+    entry = keep_cached_parents(
+        {key: carry_over_links(issue, disk)}, {key: disk.get("parent")}
+    )[key]
+    if disk != loaded.get(key):
+        entry = cast(IssueData, {**entry, "labels": disk.get("labels", [])})
+    on_disk["issues"][key] = entry
+    on_disk.setdefault("cached_at", {})[key] = format_for_cache(now_utc())
+    return _save_cache_file(path, on_disk)
