@@ -235,6 +235,12 @@ _._clear_cache
 _._no_read_max_lines
 # Autouse fixture keeping cache tests off the is:blocked search (pytest collection only)
 _._no_blocked_search
+# Autouse fixture fixing the now_utc timestamp cache_links writes (pytest collection only)
+_._clock
+# Autouse fixture stubbing the issue-links query (pytest collection only)
+_.issue_links_lookup
+# Fake GitHub API helper, called only from a subprocess script held in a string in test_server_github_threads.py
+_.install_global
 # Named fixtures in issues/test_status.py (issue #388, pytest collection only)
 _._cache_write  # name="cache_write"
 _._cached_labels  # name="cached_labels"
