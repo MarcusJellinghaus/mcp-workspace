@@ -3,6 +3,7 @@
 ## Next minor release — rate-limit record: reset drift, no traceback (#520)
 
 - `get_rate_limit_status()`: resets at most 5 s apart count as one window, so a drifting `X-RateLimit-Reset` no longer keeps an old, too high budget; within a window the response with the lower `remaining` is kept whole.
+- `_get_repository` logs a rate limit as one ERROR line without a traceback; a missing git remote no longer logs an ERROR with a traceback (the `ValueError` still reaches the caller), and its DEBUG call, result and timing lines are gone.
 
 ## Next minor release — GitHub tools in threads, fewer requests (#511)
 

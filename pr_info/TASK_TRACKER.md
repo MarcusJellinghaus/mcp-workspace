@@ -31,9 +31,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 2: No traceback for a rate limit in `_get_repository` — [step_2.md](./steps/step_2.md)
 
-- [ ] Implementation: extend `test_rate_limit_error_propagates` with log assertions (fails first), remove `@log_function_call` and its import, release-notes line
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: extend `test_rate_limit_error_propagates` with log assertions (fails first), remove `@log_function_call` and its import, release-notes line
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

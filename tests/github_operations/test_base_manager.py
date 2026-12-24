@@ -1886,12 +1886,19 @@ class TestGetRepositoryRateLimit:
 
     @pytest.mark.parametrize("make_error", _RATE_LIMIT_ERRORS)
     def test_rate_limit_error_propagates(
-        self, make_error: Callable[[], BaseException]
+        self,
+        make_error: Callable[[], BaseException],
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """403 rate limit, 429 and RetryError are raised to the caller."""
+        """403 rate limit, 429 and RetryError are raised and logged once, without a traceback."""
         error = make_error()
-        with pytest.raises(type(error)):
-            self._call_get_repository(error)
+        with caplog.at_level(logging.ERROR):
+            with pytest.raises(type(error)):
+                self._call_get_repository(error)
+
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert len(errors) == 1
+        assert errors[0].exc_info is None
 
     def test_rate_limit_error_logged_with_repository(
         self, caplog: pytest.LogCaptureFixture

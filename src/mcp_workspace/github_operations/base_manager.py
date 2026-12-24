@@ -16,7 +16,6 @@ from github import Github
 from github.GithubException import GithubException
 from github.Issue import Issue
 from github.Repository import Repository
-from mcp_coder_utils.log_utils import log_function_call
 from mcp_coder_utils.user_app_data import get_user_app_data_dir
 
 from mcp_workspace import git_operations
@@ -460,7 +459,6 @@ class BaseGitHubManager:
         # Comparison is lazy: the API call happens on the attribute read.
         return int(repo.compare(base, branch).behind_by)
 
-    @log_function_call
     def _get_repository(self) -> Repository | None:
         """Get the GitHub repository object.
 
