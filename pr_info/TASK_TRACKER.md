@@ -23,6 +23,19 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: Reset tolerance in the rate-limit budget record — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: `test_merge_window` parameter table (drift rows fail first), `RESET_TOLERANCE` and tolerance in `_merge`, release-notes section
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
+
+### Step 2: No traceback for a rate limit in `_get_repository` — [step_2.md](./steps/step_2.md)
+
+- [ ] Implementation: extend `test_rate_limit_error_propagates` with log assertions (fails first), remove `@log_function_call` and its import, release-notes line
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against `main`, fix any findings
+- [ ] PR summary prepared
