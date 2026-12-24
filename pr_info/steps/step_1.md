@@ -12,6 +12,7 @@ produce exactly one commit.
 
 - `src/mcp_workspace/github_operations/rate_limit_status.py`
 - `tests/github_operations/test_rate_limit_status.py`
+- `docs/release-notes.md`
 
 ## WHAT
 
@@ -37,6 +38,11 @@ Signature unchanged. `record_rate_limit` and the lock are not touched.
   it earlier is stale and ignored. Within one window the response with the lower
   `remaining` is kept whole (`reset_at` included), a tie goes to the new one, and when
   the old record is kept only `observed_at` moves forward.
+- `docs/release-notes.md`: add a section at the top,
+  `## Next minor release — rate-limit record: reset drift, no traceback (#520)`,
+  with one line, e.g.: "`get_rate_limit_status()`: resets at most 5 s apart count
+  as one window, so a drifting `X-RateLimit-Reset` no longer keeps an old, too high
+  budget; within a window the response with the lower `remaining` is kept whole."
 
 ## ALGORITHM
 
@@ -57,9 +63,13 @@ Returns a `RateLimitStatus(limit, remaining, used, reset_at, observed_at)`: eith
 File: `tests/github_operations/test_rate_limit_status.py`.
 
 Add one test with a parameter table, `test_merge_window`. Each row is:
-`(id, resource, first (remaining, reset offset s), second (remaining, reset offset s), expected)`,
+`(id, resource, limit, first (remaining, reset offset s), second (remaining, reset offset s), expected)`,
 where `expected` is `"first"`, `"first-moved"` or `"second"`. Each row:
-- records two responses with `_headers(...)`, passing `used = limit - remaining`;
+- records two responses with `_headers(...)`, passing the row's `resource` and
+  `limit` and `used = limit - remaining`;
+- builds the expected `RateLimitStatus` from the same `limit`, with
+  `used = limit - remaining`, and reads the stored record with
+  `get_rate_limit_status()[resource]`;
 - uses the `clock` fixture;
 - builds the expected record as a full `RateLimitStatus` and compares the stored
   record to it in **one equality assert**. This covers `limit`, `remaining`, `used`,
@@ -68,16 +78,20 @@ where `expected` is `"first"`, `"first-moved"` or `"second"`. Each row:
   - `"first-moved"` → the first response, `observed_at = clock[1]`;
   - `"first"` → the first response, `observed_at = clock[0]`.
 
-| id | resource | first | second | expected |
-| --- | --- | --- | --- | --- |
-| drift-earlier | core | 3988 @ +1 | 0 @ +0 | second |
-| drift-later | core | 0 @ +0 | 3988 @ +1 | first-moved |
-| next-window | core | 0 @ +0 | 4999 @ +3600 | second |
-| search-rollover | search (limit 30) | 0 @ +0 | 30 @ +60 | second |
-| same-window-plus-5 | core | 100 @ +0 | 200 @ +5 | first-moved |
-| same-window-minus-5 | core | 100 @ +5 | 200 @ +0 | first-moved |
-| new-window-plus-6 | core | 100 @ +0 | 200 @ +6 | second |
-| stale-minus-6 | core | 200 @ +6 | 100 @ +0 | first |
+| id | resource | limit | first | second | expected |
+| --- | --- | --- | --- | --- | --- |
+| drift-earlier | core | 5000 | 3988 @ +1 | 0 @ +0 | second |
+| drift-later | core | 5000 | 0 @ +0 | 3988 @ +1 | first-moved |
+| next-window | core | 5000 | 0 @ +0 | 4999 @ +3600 | second |
+| search-rollover | search | 30 | 0 @ +0 | 30 @ +60 | second |
+| same-window-plus-5 | core | 5000 | 100 @ +0 | 200 @ +5 | first-moved |
+| same-window-minus-5 | core | 5000 | 100 @ +5 | 200 @ +0 | first-moved |
+| new-window-plus-6 | core | 5000 | 100 @ +0 | 200 @ +6 | second |
+| stale-minus-6 | core | 5000 | 200 @ +6 | 100 @ +0 | first |
+| tie-drift | core | 5000 | 100 @ +0 | 100 @ +1 | second |
+
+`tie-drift` pins the `<=` comparison in the ALGORITHM: on a tie within the
+tolerance the new response is stored, with its `reset_at`.
 
 Offsets are added to `RESET`; `reset_at = datetime.fromtimestamp(RESET + offset, UTC)`.
 A small `_status(...)` helper may build the expected `RateLimitStatus`.

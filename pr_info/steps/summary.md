@@ -55,9 +55,12 @@ traceback. The decorator is removed, and so is its import, its only use in
 | `tests/github_operations/test_rate_limit_status.py` | one test with a parameter table for the merge cases |
 | `src/mcp_workspace/github_operations/base_manager.py` | remove `@log_function_call` from `_get_repository` and its import |
 | `tests/github_operations/test_base_manager.py` | extend `TestGetRepositoryRateLimit.test_rate_limit_error_propagates` with log assertions |
+| `docs/release-notes.md` | new `## Next minor release — … (#520)` section at the top; one line per step |
 
-No files are created; no folders or modules are added. No docs change:
-`docs/github-traffic.md` already describes the 5 s tolerance (for the report tool).
+No files are created; no folders or modules are added. Release notes: step 1 adds
+the section with a line for the reset-window tolerance; step 2 adds a line for the
+dropped traceback and DEBUG lines in `_get_repository`. `docs/github-traffic.md`
+needs no change: it already describes the 5 s tolerance (for the report tool).
 
 ## Steps
 

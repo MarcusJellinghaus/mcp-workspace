@@ -12,6 +12,7 @@ project's checks, and produce exactly one commit.
 
 - `src/mcp_workspace/github_operations/base_manager.py`
 - `tests/github_operations/test_base_manager.py`
+- `docs/release-notes.md`
 
 ## WHAT
 
@@ -27,6 +28,11 @@ Body, signature and docstring unchanged.
 - Delete `from mcp_coder_utils.log_utils import log_function_call`. `_get_repository`
   is its only use in this file. If another use of `log_function_call` exists in
   `base_manager.py`, write one line to `pr_info/.blocked.txt` and stop.
+- `docs/release-notes.md`: add one line to the `(#520)` section at the top (create
+  the section as in step 1 if it is missing), e.g.: "`_get_repository` logs a rate
+  limit as one ERROR line without a traceback; a missing git remote no longer logs
+  an ERROR with a traceback (the `ValueError` still reaches the caller), and its
+  DEBUG call, result and timing lines are gone."
 
 ## ALGORITHM
 
