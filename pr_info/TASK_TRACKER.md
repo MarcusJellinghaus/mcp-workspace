@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Reset tolerance in the rate-limit budget record — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: `test_merge_window` parameter table (drift rows fail first), `RESET_TOLERANCE` and tolerance in `_merge`, release-notes section
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: `test_merge_window` parameter table (drift rows fail first), `RESET_TOLERANCE` and tolerance in `_merge`, release-notes section
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ### Step 2: No traceback for a rate limit in `_get_repository` — [step_2.md](./steps/step_2.md)
 

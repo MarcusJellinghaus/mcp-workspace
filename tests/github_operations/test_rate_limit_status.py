@@ -189,6 +189,72 @@ def test_older_reset_ignored(clock: list[datetime]) -> None:
     assert status.observed_at == clock[0]
 
 
+def _status(
+    limit: int, remaining: int, offset: int, observed_at: datetime
+) -> RateLimitStatus:
+    """Build the record one response with reset ``RESET + offset`` stores."""
+    return RateLimitStatus(
+        limit,
+        remaining,
+        limit - remaining,
+        datetime.fromtimestamp(RESET + offset, UTC),
+        observed_at,
+    )
+
+
+@pytest.mark.parametrize(
+    "resource, limit, first, second, expected",
+    [
+        ("core", 5000, (3988, 1), (0, 0), "second"),
+        ("core", 5000, (0, 0), (3988, 1), "first-moved"),
+        ("core", 5000, (0, 0), (4999, 3600), "second"),
+        ("search", 30, (0, 0), (30, 60), "second"),
+        ("core", 5000, (100, 0), (200, 5), "first-moved"),
+        ("core", 5000, (100, 5), (200, 0), "first-moved"),
+        ("core", 5000, (100, 0), (200, 6), "second"),
+        ("core", 5000, (200, 6), (100, 0), "first"),
+        ("core", 5000, (100, 0), (100, 1), "second"),
+    ],
+    ids=[
+        "drift-earlier",
+        "drift-later",
+        "next-window",
+        "search-rollover",
+        "same-window-plus-5",
+        "same-window-minus-5",
+        "new-window-plus-6",
+        "stale-minus-6",
+        "tie-drift",
+    ],
+)
+def test_merge_window(
+    clock: list[datetime],
+    resource: str,
+    limit: int,
+    first: tuple[int, int],
+    second: tuple[int, int],
+    expected: str,
+) -> None:
+    for remaining, offset in (first, second):
+        record_rate_limit(
+            HOST,
+            _headers(
+                resource=resource,
+                limit=str(limit),
+                remaining=str(remaining),
+                used=str(limit - remaining),
+                reset=RESET + offset,
+            ),
+        )
+
+    expected_status = {
+        "second": _status(limit, *second, clock[1]),
+        "first-moved": _status(limit, *first, clock[1]),
+        "first": _status(limit, *first, clock[0]),
+    }[expected]
+    assert get_rate_limit_status()[resource] == expected_status
+
+
 def test_returned_mapping_is_a_copy() -> None:
     record_rate_limit(HOST, _headers())
 

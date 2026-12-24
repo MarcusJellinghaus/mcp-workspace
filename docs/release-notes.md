@@ -1,5 +1,9 @@
 # Release notes
 
+## Next minor release — rate-limit record: reset drift, no traceback (#520)
+
+- `get_rate_limit_status()`: resets at most 5 s apart count as one window, so a drifting `X-RateLimit-Reset` no longer keeps an old, too high budget; within a window the response with the lower `remaining` is kept whole.
+
 ## Next minor release — GitHub tools in threads, fewer requests (#511)
 
 - The GitHub tools and `get_base_branch` run in threads, so a slow GitHub call no longer blocks the other tools. GitHub writes run one at a time, in the order sent; a read sent with a write may show the state before it.

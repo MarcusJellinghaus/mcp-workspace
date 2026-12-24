@@ -13,10 +13,16 @@ Recording never raises: malformed or missing headers are ignored.
 import logging
 import threading
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
 logger = logging.getLogger(__name__)
+
+# Resets this far apart still belong to one window: GitHub's X-RateLimit-Reset
+# can drift by a second between responses. Same value as RESET_TOLERANCE in
+# tools/traffic_log_report.py; not shared, the report tool runs without the
+# package installed.
+RESET_TOLERANCE = timedelta(seconds=5)
 
 
 class RateLimitStatus(NamedTuple):
@@ -41,18 +47,20 @@ def _now() -> datetime:
 def _merge(old: RateLimitStatus | None, new: RateLimitStatus) -> RateLimitStatus:
     """Combine the stored record with a new observation.
 
-    Responses can arrive out of order. A later reset starts a new window and
-    wins; an older reset is stale and is ignored. Within one window the lower
-    ``remaining`` is the newer state; the old record is kept whole so that
-    ``limit``, ``remaining`` and ``used`` come from one response, and only
+    Responses can arrive out of order, and GitHub's reset time can drift.
+    Resets at most ``RESET_TOLERANCE`` apart are one window. A reset beyond it
+    later is a new window and wins; one beyond it earlier is stale and is
+    ignored. Within one window the response with the lower ``remaining`` is
+    kept whole, ``reset_at`` included, so every field comes from one response;
+    a tie goes to the new one. When the old record is kept, only
     ``observed_at`` moves forward.
 
     Returns:
         The record to store for the resource.
     """
-    if old is None or new.reset_at > old.reset_at:
+    if old is None or new.reset_at - old.reset_at > RESET_TOLERANCE:
         return new
-    if new.reset_at < old.reset_at:
+    if old.reset_at - new.reset_at > RESET_TOLERANCE:
         return old
     if new.remaining <= old.remaining:
         return new
