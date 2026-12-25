@@ -23,6 +23,13 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: Keep one record per window, report the lowest open one — [step_1.md](./steps/step_1.md)
+
+- [ ] Implementation: window list, `_live`/`_rank`/`_merge` with expiry guard, read-time expiry, tests, docstrings, `docs/github-traffic.md` and `docs/release-notes.md`
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against the issue and plan
+- [ ] PR summary prepared
