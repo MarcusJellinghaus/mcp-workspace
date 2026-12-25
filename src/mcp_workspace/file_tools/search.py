@@ -215,8 +215,9 @@ def _scan(
             continue
 
         # Last block of this file and the exclusive end index of its window;
-        # blocks are never joined across files.
-        last: dict[str, Any] | None = None
+        # blocks are never joined across files. Empty until the file's first
+        # block is recorded.
+        last: dict[str, Any] = {}
         last_end = 0
 
         for i, line in enumerate(file_lines):
@@ -233,7 +234,7 @@ def _scan(
             start = max(0, i - context_lines)
             end = min(len(file_lines), i + context_lines + 1)
 
-            if context_lines > 0 and last is not None and start <= last_end:
+            if context_lines > 0 and last and start <= last_end:
                 # Overlapping or touching window: only the new lines count
                 # against the budgets, so a shared line is paid for once.
                 added = [_cap_line(raw) for raw in file_lines[last_end:end]]
