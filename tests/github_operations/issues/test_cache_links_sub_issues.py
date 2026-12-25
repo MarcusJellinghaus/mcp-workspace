@@ -341,10 +341,11 @@ class TestRereadKeysTrigger:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Expired blocked children are read once; young and listed, not again."""
+        search = Mock(return_value=BlockedSearch([2, 3], True))
         monkeypatch.setattr(
             "mcp_workspace.github_operations.issues.cache_dependencies"
             ".search_blocked_numbers",
-            lambda *_a, **_k: BlockedSearch([2, 3], True),
+            search,
         )
         manager = mock_cache_issue_manager
         cache_file = tmp_path / "cache.json"
@@ -381,8 +382,10 @@ class TestRereadKeysTrigger:
         assert saved["cached_at"]["3"] == _NOW_STR
 
         manager.reset_mock()
+        search.reset_mock()
         _run(cache_file, manager, None, now=_LATER)
 
+        search.assert_called_once()
         manager.get_issue.assert_not_called()
         manager.list_sub_issue_refs.assert_not_called()
 
