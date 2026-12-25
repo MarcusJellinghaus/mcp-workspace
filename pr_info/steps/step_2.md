@@ -73,6 +73,7 @@ Write first, in `tests/github_operations/issues/test_graphql_reads.py` (add `prT
 
 - the epic example: closing PRs empty; timeline holds `#2000` (`1994-fix`, merged into `epic/session-restart`) and `#2008` (`epic/session-restart` → `main`) → `prs` holds only `#2000`, with `base == "epic/session-restart"` and state `merged`
 - a PR both closing and in the timeline → listed once
+- a same-repo timeline PR (`1994-x`) by an author with `authorAssociation: NONE` → the `github_issue_view` output shows `PR: [untrusted @login] #N …` (test in `tests/github_operations/test_github_read_tools_issues.py`, via the existing `query_issue_links` stub returning that `IssuePR`; plus a `test_graphql_reads.py` assertion that the row's `association` is `NONE`, not `None`)
 - a timeline PR from another repository with a matching branch → dropped; a closing PR from another repository → still listed as `owner/repo#N`
 - `prTimeline: null` → the closing PRs as today
 - the same PR twice in the timeline → listed once

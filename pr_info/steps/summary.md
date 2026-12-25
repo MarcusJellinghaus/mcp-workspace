@@ -19,7 +19,7 @@ Three independent changes, one step each:
 
 ### Branch lookup (`resolve_branch_for_issue`): filter once, before the existing steps
 
-- `_TIMELINE_PRS_QUERY` additionally reads each PR's `repository { nameWithOwner }` and the issue's `closedByPullRequestsReferences(includeClosedPrs: true)` (numbers + repository). Still one request.
+- `_TIMELINE_PRS_QUERY` additionally reads each PR's `repository { nameWithOwner }` and the issue's `closedByPullRequestsReferences(includeClosedPrs: true)` (numbers + repository). Still one request, now sent through `requestJsonAndCheck`: an errored closing list reads as "no closing PRs"; any other error still raises.
 - "Closes the issue" comes from `closedByPullRequestsReferences`, not from `willCloseTarget` (the issue measured `willCloseTarget` as unreliable for merged PRs; the closing-PR list is already used across this codebase).
 - A new static helper filters the timeline nodes **once**:
   - only PRs from the issue's own repository (`repo_owner/repo_name`, case-insensitive)

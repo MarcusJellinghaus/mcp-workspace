@@ -77,7 +77,7 @@ if keep > 1: out["lines"] = lines
 Write first, in the new `tests/file_tools/test_search_paths_join.py` (in-memory reader as in `test_search_paths.py`):
 
 - `context_lines=0`, adjacent matches → one entry per match, no `lines` key
-- `context_lines=1`, matches on lines 2 and 4 (windows touch) → one block, `line == 2`, `lines == [2, 4]`, text = lines 1–5
+- `context_lines=1`, matches on lines 2 and 5 (windows 1–3 and 4–6 touch, no shared line) → one block, `line == 2`, `lines == [2, 5]`, text = lines 1–6 (covers the `start <= last_end` edge)
 - `context_lines=1`, matches on lines 2 and 3 (overlap) → one block, shared lines once
 - `context_lines=1`, matches on lines 2 and 6 (gap) → two entries, no `lines`
 - matches in two files → never joined across files

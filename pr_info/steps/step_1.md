@@ -37,6 +37,10 @@ def _issue_timeline_prs(
   - inside `... on PullRequest { ... }` add `repository { nameWithOwner }`
   - next to `timelineItems` add `closedByPullRequestsReferences(first: 100, includeClosedPrs: true) { nodes { number repository { nameWithOwner } } }`
   - this is the source for "closes the issue"; `willCloseTarget` is not used.
+- Send `_TIMELINE_PRS_QUERY` through `requestJsonAndCheck` instead of `graphql_query` (the pattern of `get_issue_branch_candidates`), so one closing PR the token can't read doesn't fail the whole lookup (#440 rule):
+  - `graphql_rate_limit_error(result)` → raise it (function-local import from `..caching.errors`, as in `get_issue_branch_candidates`);
+  - an `errors` entry whose `path` starts with `["repository", "issue", "closedByPullRequestsReferences"]` is tolerated: null nodes are skipped, and a null or missing closing list reads as "no closing PRs";
+  - any other `errors` entry → `BranchLookupError`, so every other failure still raises, as with `graphql_query`.
 - `resolve_branch_for_issue`: after reading `issue_data`, replace
   `timeline_items = issue_data.get("timelineItems", {}).get("nodes", [])`
   with
@@ -78,8 +82,11 @@ Write first:
   - same-named `123-x` PR from `other/repo` → ignored
   - closed PRs: only a closed `epic/...` PR → no `repo.get_branch` probe for it; a closed `123-x` PR → found as today
   - closing-PR entry from another repository with the same number → does not count
+  - partial answer: `data` with a `123-x` timeline PR and a null closing node, plus an `errors` entry with path `["repository", "issue", "closedByPullRequestsReferences", "nodes", 0]` → no exception, `found 123-x`
+  - an `errors` entry with any other path → `BranchLookupError`
+  - a RATE_LIMITED body returned by `requestJsonAndCheck` → the rate-limit error is raised
 
-Update existing fixtures so they keep testing what they test (add `"repository": {"nameWithOwner": "test-owner/test-repo"}` to every PR source, and use issue-matching head names, e.g. `123-feature`, where a test expects a PR's branch to be found):
+Update existing fixtures so they keep testing what they test (mock the timeline request on `requestJsonAndCheck` instead of `graphql_query`; the rate-limit tests return the RATE_LIMITED body instead of raising `GithubException`; add `"repository": {"nameWithOwner": "test-owner/test-repo"}` to every PR source, and use issue-matching head names, e.g. `123-feature`, where a test expects a PR's branch to be found):
 
 - `tests/github_operations/issues/test_branch_manager_resolve.py`
 - `tests/github_operations/issues/test_branch_manager_resolution.py`
