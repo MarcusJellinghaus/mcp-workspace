@@ -21,7 +21,7 @@ Three independent changes, one step each:
 
 - `_TIMELINE_PRS_QUERY` additionally reads each PR's `repository { nameWithOwner }` and the issue's `closedByPullRequestsReferences(includeClosedPrs: true)` (numbers + repository). Still one request, now sent through `requestJsonAndCheck`: an errored closing list reads as "no closing PRs"; any other error still raises.
 - "Closes the issue" comes from `closedByPullRequestsReferences`, not from `willCloseTarget` (the issue measured `willCloseTarget` as unreliable for merged PRs; the closing-PR list is already used across this codebase).
-- A new static helper filters the timeline nodes **once**:
+- A new module-level function `issue_timeline_prs` in `branch_naming.py` (next to `branch_belongs_to_issue`, keeping `branch_manager.py` under its 750-line limit) filters the timeline nodes **once**:
   - only PRs from the issue's own repository (`repo_owner/repo_name`, case-insensitive)
   - the PRs whose branch belongs to the issue; if none, the PRs that close the issue
   - a PR that only mentions the issue is dropped
@@ -52,8 +52,8 @@ Three independent changes, one step each:
 
 | File | Change |
 |---|---|
-| `src/mcp_workspace/github_operations/issues/branch_naming.py` | add `branch_belongs_to_issue` |
-| `src/mcp_workspace/github_operations/issues/branch_manager.py` | extend `_TIMELINE_PRS_QUERY`; `_pattern_lookup` uses the shared check; add `_issue_timeline_prs` filter; `resolve_branch_for_issue` uses it; docstring |
+| `src/mcp_workspace/github_operations/issues/branch_naming.py` | add `branch_belongs_to_issue` and the timeline-PR filter `issue_timeline_prs` |
+| `src/mcp_workspace/github_operations/issues/branch_manager.py` | extend `_TIMELINE_PRS_QUERY`; send it via `requestJsonAndCheck`; `_pattern_lookup` uses the shared check; `resolve_branch_for_issue` calls `issue_timeline_prs`; docstring |
 | `src/mcp_workspace/github_operations/issues/graphql_reads.py` | `_PR_FIELDS`, `prTimeline` alias in `_ISSUE_LINKS_QUERY`; add `_with_timeline_prs`; `_links_from_result` takes `issue_number` |
 | `src/mcp_workspace/toolset/github_read.py` | `github_issue_view` docstring: which PRs are found |
 | `src/mcp_workspace/file_tools/search.py` | `_scan` joins blocks; add `_cap_line`, `_trim_block`; `_content_result` puts back a trimmed block; docstrings |

@@ -10,8 +10,8 @@
 
 ## WHERE
 
-- `src/mcp_workspace/github_operations/issues/branch_naming.py`
-- `src/mcp_workspace/github_operations/issues/branch_manager.py` (currently 694 lines; the file-size limit is 750 — keep the addition compact)
+- `src/mcp_workspace/github_operations/issues/branch_naming.py` (`branch_belongs_to_issue` and the timeline-PR filter `issue_timeline_prs`, both module-level)
+- `src/mcp_workspace/github_operations/issues/branch_manager.py` (currently 694 lines; the file-size limit is 750 — only the query, the request/error handling and the call to `issue_timeline_prs` go here; the filter lives in `branch_naming.py`)
 - `docs/release-notes.md`
 
 ## WHAT
@@ -21,9 +21,8 @@
 def branch_belongs_to_issue(branch: str, issue_number: int) -> bool:
     """True when the branch name starts with "<N>-"/"<N>_", optionally after a "prefix/"."""
 
-# branch_manager.py, on IssueBranchManager
-@staticmethod
-def _issue_timeline_prs(
+# branch_naming.py, module-level, next to branch_belongs_to_issue
+def issue_timeline_prs(
     issue_data: dict[str, Any], issue_number: int, this_repo: str
 ) -> list[dict[str, Any]]:
     """Timeline nodes of the PRs that count for the issue."""
@@ -44,7 +43,8 @@ def _issue_timeline_prs(
 - `resolve_branch_for_issue`: after reading `issue_data`, replace
   `timeline_items = issue_data.get("timelineItems", {}).get("nodes", [])`
   with
-  `timeline_items = self._issue_timeline_prs(issue_data, issue_number, f"{repo_owner}/{repo_name}")`.
+  `timeline_items = issue_timeline_prs(issue_data, issue_number, f"{repo_owner}/{repo_name}")`
+  (imported from `.branch_naming` with `branch_belongs_to_issue`; `branch_naming.py` adds `Any` to its `typing` import and still has no project imports).
   The 100-items debug log reads the raw node count before filtering. The open-PR step, closed-PR step and pattern fallback stay unchanged.
 - Update the `resolve_branch_for_issue` docstring: steps 2 and 3 consider only PRs from this repository whose branch belongs to the issue or, if there are none, PRs that close it.
 - Release notes: new entry "Next minor release — branch lookup: ignore PRs that only mention the issue (#526)", 1–2 bullets (behaviour change: an epic PR is no longer returned for a sub-issue).
@@ -66,7 +66,7 @@ Missing or null connections/fields read as empty (`or {}` / `or []`); a source w
 ## DATA
 
 - `branch_belongs_to_issue` → `bool`.
-- `_issue_timeline_prs` → list of timeline node dicts in the shape `_extract_prs_by_states` already reads, so that helper stays unchanged.
+- `issue_timeline_prs` → list of timeline node dicts in the shape `_extract_prs_by_states` already reads, so that helper stays unchanged.
 - `resolve_branch_for_issue` keeps returning `BranchLookup` (`found` / `ambiguous` / `not_found`).
 
 ## TESTS
@@ -86,7 +86,7 @@ Write first:
   - an `errors` entry with any other path → `BranchLookupError`
   - a RATE_LIMITED body returned by `requestJsonAndCheck` → the rate-limit error is raised
 
-Update existing fixtures so they keep testing what they test (mock the timeline request on `requestJsonAndCheck` instead of `graphql_query`; the rate-limit tests return the RATE_LIMITED body instead of raising `GithubException`; add `"repository": {"nameWithOwner": "test-owner/test-repo"}` to every PR source, and use issue-matching head names, e.g. `123-feature`, where a test expects a PR's branch to be found):
+Update existing fixtures so they keep testing what they test (mock the timeline request on `requestJsonAndCheck` instead of `graphql_query`; move every `assert_not_called()` / call-count guard on the timeline query in `test_branch_manager_resolve.py`, `test_branch_manager_pr_fallback_a.py` and `test_branch_manager_pr_fallback_b.py` (e.g. `test_found_via_linked_branch`) onto `requestJsonAndCheck`, or it passes even when the timeline is queried; the timeline rate-limit test `test_timeline_rate_limited_body_raises` returns the RATE_LIMITED body from `requestJsonAndCheck` instead of raising `GithubException` from `graphql_query`; `test_linked_query_rate_limited_body_raises` and `test_get_linked_branches_rate_limited_body_returns_empty` stay on `graphql_query` unchanged, because the linked-branch query still uses it; add `"repository": {"nameWithOwner": "test-owner/test-repo"}` to every PR source, and use issue-matching head names, e.g. `123-feature`, where a test expects a PR's branch to be found):
 
 - `tests/github_operations/issues/test_branch_manager_resolve.py`
 - `tests/github_operations/issues/test_branch_manager_resolution.py`
