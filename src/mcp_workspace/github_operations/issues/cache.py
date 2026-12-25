@@ -4,9 +4,9 @@ This module provides caching functionality for GitHub issues to improve performa
 and reduce API calls. Its main entry point is get_all_cached_issues().
 
 Cache file I/O (CacheData, load, save, path, metrics) lives in ``_cache_io``;
-label updates to cached issues live in ``cache_labels``; the re-read of issues
-cached as blocked, or reported as newly blocked by an ``is:blocked`` search,
-lives in ``cache_dependencies``.
+label updates to cached issues live in ``cache_labels``; the re-read of cached
+issues whose blocked state an ``is:blocked`` search contradicts, or whose
+blocked entry has expired, lives in ``cache_dependencies``.
 """
 
 import logging
@@ -32,7 +32,7 @@ from ._cache_io import (
     _log_cache_metrics,
     merge_into_cache_file,
 )
-from .cache_dependencies import reread_blocked_issues, reread_newly_blocked_issues
+from .cache_dependencies import reread_blocked_issues
 from .cache_links import carry_over_links, keep_cached_parents, update_cache_links
 from .types import IssueData, IssueParentData
 
@@ -642,31 +642,26 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
                 now,
             )
 
-        # Step 5b2: Re-read open issues cached as blocked, then cached issues
-        # the is:blocked search reports as newly blocked; dependency changes
-        # don't move updated_at, so the incremental list misses them. One skip
-        # set keeps any issue from being read twice in this call.
+        # Step 5b2: Dependency changes don't move updated_at, so the
+        # incremental list misses them. Run the is:blocked search first and
+        # re-read a cached issue only when search and cache disagree, or when
+        # a blocked entry's cached_at has expired. Issues already read in this
+        # call are skipped.
         blocked_keys: set[str] = set()
-        newly_blocked_keys: set[str] = set()
         if not was_full_refresh:
-            skip = set(fresh_dict) | fetched_keys
-            blocked_keys = reread_blocked_issues(issue_manager, cache_data, skip, now)
-            skip |= blocked_keys
-            newly_blocked_keys = reread_newly_blocked_issues(
-                issue_manager, repo_identifier, cache_data, skip, now
+            blocked_keys = reread_blocked_issues(
+                issue_manager,
+                repo_identifier,
+                cache_data,
+                set(fresh_dict) | fetched_keys,
+                now,
             )
 
         # Step 5b3: Link lists. Runs on full and incremental refresh and never
         # changes cached_at. A full refresh re-lists every open issue with a
         # non-zero count, which catches a link swapped for another. Every
         # issue read in this call triggers a sub-issue re-list of its parent.
-        reread_keys = (
-            set(fresh_dict)
-            | fetched_keys
-            | put_back_keys
-            | blocked_keys
-            | newly_blocked_keys
-        )
+        reread_keys = set(fresh_dict) | fetched_keys | put_back_keys | blocked_keys
         before_links = dict(cache_data["issues"])
         update_cache_links(
             issue_manager,

@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from mcp_workspace.github_operations.issues import IssueBranchManager
+from mcp_workspace.github_operations.issues.cache_dependencies import BlockedSearch
 
 
 @pytest.fixture
@@ -31,8 +32,11 @@ def mock_manager() -> IssueBranchManager:
 
 @pytest.fixture(autouse=True)
 def _no_blocked_search(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep get_all_cached_issues tests off the is:blocked search."""
+    """Keep get_all_cached_issues tests off the is:blocked search.
+
+    The stub reports a complete search with nothing blocked.
+    """
     monkeypatch.setattr(
         "mcp_workspace.github_operations.issues.cache_dependencies.search_blocked_numbers",
-        lambda *_args, **_kwargs: [],
+        lambda *_args, **_kwargs: BlockedSearch([], True),
     )

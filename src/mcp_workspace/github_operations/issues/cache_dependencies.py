@@ -1,20 +1,36 @@
 """Re-read of cached issues whose blocked state may have changed.
 
 Adding or removing a dependency link, and closing a blocker, don't move the
-blocked issue's ``updated_at``. The incremental ``since`` refresh therefore
-never sees those changes, so each incremental refresh re-reads every open
-cached issue that still has an open blocker (``reread_blocked_issues``), and
-every cached issue that one ``is:blocked`` search reports as blocked while the
-cache holds it as unblocked (``reread_newly_blocked_issues``).
+blocked issue's ``updated_at``, so the incremental ``since`` refresh never
+sees those changes. Each incremental refresh therefore runs one ``is:blocked``
+search and compares it with the cache (``reread_blocked_issues``). A cached
+issue counts as blocked when it is open with ``blocked_by_open > 0``.
+
+- Cached as not blocked, listed by the search: re-read (newly blocked).
+- Cached as blocked, not listed by a complete search: re-read (a blocker was
+  closed or the link removed).
+- Cached as blocked otherwise (listed, or the search is not complete): re-read
+  only when its ``cached_at`` is missing, unparseable or older than
+  ``BLOCKED_REREAD_MAX_AGE_MINUTES``.
+- Cached as not blocked, not listed: no read.
+
+A search is not complete when it failed (including a search rate limit),
+returned more than one page of 100, or GitHub reported ``incomplete_results``;
+a number missing from it then proves nothing, so only the age limit applies.
+
+Accepted trade-off: adding or closing one of several blockers doesn't change
+the search result, so ``blocked_by_open`` and the blocker list of an issue
+that stays blocked can be stale up to the age limit.
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import islice
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
+from mcp_workspace.constants import BLOCKED_REREAD_MAX_AGE_MINUTES
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
-from mcp_workspace.utils.timezone_utils import format_for_cache
+from mcp_workspace.utils.timezone_utils import format_for_cache, parse_iso_timestamp
 
 from ..base_manager import IssueIdentityMismatchError, repo_full_name_from_api_url
 from ..caching.errors import to_rate_limit_error
@@ -29,6 +45,18 @@ logger = logging.getLogger(__name__)
 
 # One search page; GitHub's maximum page size.
 _SEARCH_LIMIT = 100
+
+
+class BlockedSearch(NamedTuple):
+    """Result of the is:blocked search.
+
+    ``complete`` is False when the search failed, returned more than one page,
+    or GitHub reported ``incomplete_results``: a number missing from
+    ``numbers`` then proves nothing.
+    """
+
+    numbers: list[int]
+    complete: bool
 
 
 def _reread_keys(
@@ -87,34 +115,25 @@ def _reread_keys(
     return stored
 
 
-def reread_blocked_issues(
-    issue_manager: "IssueManager",
-    cache_data: CacheData,
-    skip_keys: set[str],
-    now: datetime,
-) -> set[str]:
-    """Re-read open cached issues with an open blocker; updates cache_data in place.
-
-    Failure handling as in ``_reread_keys``.
+def _expired(cache_data: CacheData, key: str, now: datetime) -> bool:
+    """True when the key's cached_at is missing, unparseable or older than the limit.
 
     Args:
-        issue_manager: IssueManager for GitHub API calls
-        cache_data: Cache data after the incremental merge (modified in place)
-        skip_keys: Issue keys already read this call (incremental list,
-            additional issues)
+        cache_data: Cache data holding the ``cached_at`` sidecar
+        key: Issue key to check
         now: Current UTC timestamp
 
     Returns:
-        The keys whose re-read issue was stored.
+        True when the entry is due for a re-read.
     """
-    keys = [
-        key
-        for key, issue in cache_data["issues"].items()
-        if key not in skip_keys
-        and issue.get("state") == "open"
-        and (issue.get("blocked_by_open") or 0) > 0
-    ]
-    return _reread_keys(issue_manager, cache_data, keys, now)
+    stamp = cache_data.get("cached_at", {}).get(key)
+    if not stamp:
+        return True
+    try:
+        cached = parse_iso_timestamp(stamp)
+    except ValueError:
+        return True
+    return now - cached > timedelta(minutes=BLOCKED_REREAD_MAX_AGE_MINUTES)
 
 
 def blocked_search_query(repo_identifier: RepoIdentifier) -> str:
@@ -136,19 +155,24 @@ def blocked_search_query(repo_identifier: RepoIdentifier) -> str:
 
 def search_blocked_numbers(
     issue_manager: "IssueManager", repo_identifier: RepoIdentifier
-) -> list[int]:
+) -> BlockedSearch:
     """Return the numbers of open issues in this repo that have an open blocker.
 
     One advanced search, one page of 100. A failure, including a search rate
-    limit, logs a warning and returns ``[]``: raising a rate limit here would
-    stop the caller's whole run for a best-effort step.
+    limit, logs a warning and returns ``BlockedSearch([], False)``: raising a
+    rate limit here would stop the caller's whole run for a best-effort step.
+    A page with more than 100 results, or one GitHub marks
+    ``incomplete_results: true``, logs a warning and returns the listed
+    numbers with ``complete=False``.
 
     Args:
         issue_manager: IssueManager whose client sends the search
         repo_identifier: Repository to search
 
     Returns:
-        Issue numbers in this repository, pull requests excluded.
+        ``BlockedSearch``: ``numbers`` holds the issue numbers in this
+        repository, pull requests excluded; ``complete`` False means a number
+        missing from ``numbers`` proves nothing.
     """
     query = blocked_search_query(repo_identifier)
     client = issue_manager._github_client  # pylint: disable=protected-access
@@ -157,9 +181,11 @@ def search_blocked_numbers(
             client, query, None, None, per_page=_SEARCH_LIMIT
         )
         items = list(islice(results, _SEARCH_LIMIT))
-        # totalCount comes from the page already fetched only after iterating;
-        # read earlier, it sends a request of its own.
+        # totalCount and incomplete_results come from the page already fetched
+        # only after iterating; read earlier, they send a request of their own.
         total = results.totalCount
+        # ``is True``: PyGithub returns None when the key is absent.
+        incomplete = results.incomplete_results is True
     except Exception as e:  # pylint: disable=broad-exception-caught  # best-effort step, never fails the refresh
         reason = (
             "search rate limit"
@@ -168,19 +194,22 @@ def search_blocked_numbers(
         )
         logger.warning(
             f"Blocked-issue {reason} for {repo_identifier.full_name}: {e}; "
-            "skipping the newly-blocked re-read"
+            "only the age limit applies to cached blocked issues"
         )
-        return []
+        return BlockedSearch([], False)
 
-    if total > _SEARCH_LIMIT:
+    complete = total <= _SEARCH_LIMIT and not incomplete
+    if not complete:
         logger.warning(
-            f"{total} blocked issues in {repo_identifier.full_name}; "
-            f"only the first {_SEARCH_LIMIT} checked"
+            f"Blocked-issue search for {repo_identifier.full_name} not complete "
+            f"({total} results, page limit {_SEARCH_LIMIT}, "
+            f"incomplete_results={incomplete}); only the age limit applies to "
+            "cached blocked issues it doesn't list"
         )
     full_name = repo_identifier.full_name.lower()
     # pull_request is read from _rawData: the attribute is completed lazily and
     # could send a GET per item.
-    return [
+    numbers = [
         item.number
         for item in items
         if repo_full_name_from_api_url(item.repository_url).lower() == full_name
@@ -188,39 +217,45 @@ def search_blocked_numbers(
             "pull_request"
         )
     ]
+    return BlockedSearch(numbers, complete)
 
 
-def reread_newly_blocked_issues(
+def reread_blocked_issues(
     issue_manager: "IssueManager",
     repo_identifier: RepoIdentifier,
     cache_data: CacheData,
     skip_keys: set[str],
     now: datetime,
 ) -> set[str]:
-    """Re-read cached issues that became blocked; updates cache_data in place.
+    """Re-read cached issues whose blocked state may have changed; in place.
 
-    Only issues already cached, not read this call, and cached without an open
-    blocker are re-read. Failure handling as in ``_reread_keys``.
+    Runs the is:blocked search once and applies the rule in the module
+    docstring to every cached issue not in ``skip_keys``. Iterating the cache,
+    not the search numbers, reads each key at most once and never reads an
+    uncached issue. Failure handling as in ``_reread_keys``.
 
     Args:
         issue_manager: IssueManager for GitHub API calls
         repo_identifier: Repository the cache belongs to
         cache_data: Cache data after the incremental merge (modified in place)
-        skip_keys: Issue keys already read this call
+        skip_keys: Issue keys already read this call (incremental list,
+            additional issues)
         now: Current UTC timestamp
 
     Returns:
         The keys whose re-read issue was stored.
     """
-    issues = cache_data["issues"]
+    search = search_blocked_numbers(issue_manager, repo_identifier)
+    listed = {str(n) for n in search.numbers}
     keys: list[str] = []
-    for number in search_blocked_numbers(issue_manager, repo_identifier):
-        key = str(number)
-        if (
-            key in issues
-            and key not in skip_keys
-            and key not in keys
-            and not (issues[key].get("blocked_by_open") or 0) > 0
-        ):
+    for key, issue in cache_data["issues"].items():
+        if key in skip_keys:
+            continue
+        if issue.get("state") == "open" and (issue.get("blocked_by_open") or 0) > 0:
+            if _expired(cache_data, key, now) or (
+                search.complete and key not in listed
+            ):
+                keys.append(key)
+        elif key in listed:
             keys.append(key)
     return _reread_keys(issue_manager, cache_data, keys, now)

@@ -19,6 +19,7 @@ from mcp_workspace.github_operations.issues.cache import (
     CACHE_SCHEMA_VERSION,
     get_all_cached_issues,
 )
+from mcp_workspace.github_operations.issues.cache_dependencies import BlockedSearch
 from mcp_workspace.github_operations.issues.cache_links import refresh_issue_in_cache
 from mcp_workspace.github_operations.issues.types import (
     DependencyRef,
@@ -603,7 +604,7 @@ class TestFailedParentRelistRetried:
             patch(
                 "mcp_workspace.github_operations.issues.cache_dependencies"
                 ".search_blocked_numbers",
-                return_value=[],
+                return_value=BlockedSearch([], True),
             ),
         ):
             get_all_cached_issues(_REPO, manager)

@@ -18,13 +18,18 @@ from mcp_workspace.github_operations.issues.cache import (
     get_all_cached_issues,
 )
 from mcp_workspace.github_operations.issues.cache_dependencies import (
+    BlockedSearch,
     reread_blocked_issues,
 )
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 
+_MODULE = "mcp_workspace.github_operations.issues.cache_dependencies"
+_REPO = RepoIdentifier("owner", "repo")
 _NOW = datetime(2025, 12, 31, 12, 0, 0, tzinfo=UTC)
 _NOW_STR = "2025-12-31T12:00:00+00:00"
 _OLD_STAMP = "2025-12-31T11:00:00+00:00"
+_YOUNG_STAMP = "2025-12-31T11:55:00+00:00"
+_AT_LIMIT_STAMP = "2025-12-31T11:45:00+00:00"
 _COVERED_THROUGH = "2025-12-31T11:00:00+00:00"
 _UPDATED_AT = "2025-12-31T09:00:00Z"
 
@@ -252,7 +257,7 @@ class TestRereadBlockedIssues:
         manager.get_issue.side_effect = IssueIdentityMismatchError("transferred")
         cache_data = self._cache(_issue(5, blocked_by_open=1))
 
-        assert reread_blocked_issues(manager, cache_data, set(), _NOW) == set()
+        assert reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW) == set()
 
         assert "5" not in cache_data["issues"]
         assert "5" not in cache_data.get("cached_at", {})
@@ -263,7 +268,7 @@ class TestRereadBlockedIssues:
         cached = _issue(5, blocked_by_open=1)
         cache_data = self._cache(cached)
 
-        assert reread_blocked_issues(manager, cache_data, set(), _NOW) == set()
+        assert reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW) == set()
 
         assert cache_data["issues"]["5"] is cached
         assert cache_data.get("cached_at", {})["5"] == _OLD_STAMP
@@ -274,7 +279,7 @@ class TestRereadBlockedIssues:
         cached = _issue(5, blocked_by_open=1)
         cache_data = self._cache(cached)
 
-        assert reread_blocked_issues(manager, cache_data, set(), _NOW) == set()
+        assert reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW) == set()
 
         assert cache_data["issues"]["5"] is cached
         assert cache_data.get("cached_at", {})["5"] == _OLD_STAMP
@@ -283,7 +288,7 @@ class TestRereadBlockedIssues:
         manager = Mock()
         cache_data = self._cache(_issue(5, blocked_by_open=1))
 
-        assert reread_blocked_issues(manager, cache_data, {"5"}, _NOW) == set()
+        assert reread_blocked_issues(manager, _REPO, cache_data, {"5"}, _NOW) == set()
 
         manager.get_issue.assert_not_called()
 
@@ -293,7 +298,93 @@ class TestRereadBlockedIssues:
         manager.get_issue.return_value = fresh
         cache_data = self._cache(_issue(5, blocked_by_open=1))
 
-        assert reread_blocked_issues(manager, cache_data, set(), _NOW) == {"5"}
+        assert reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW) == {"5"}
 
         assert cache_data["issues"]["5"] is fresh
         assert cache_data.get("cached_at", {})["5"] == _NOW_STR
+
+
+class TestRereadRule:
+    """reread_blocked_issues compares the is:blocked search with the cache."""
+
+    @pytest.mark.parametrize(
+        ("state", "blocked_by_open", "stamp", "search", "read"),
+        [
+            ("open", 1, _YOUNG_STAMP, BlockedSearch([5], True), False),
+            ("open", 1, _AT_LIMIT_STAMP, BlockedSearch([5], True), False),
+            ("open", 1, _OLD_STAMP, BlockedSearch([5], True), True),
+            ("open", 1, _YOUNG_STAMP, BlockedSearch([], True), True),
+            ("open", 0, _YOUNG_STAMP, BlockedSearch([5], True), True),
+            ("open", 0, _YOUNG_STAMP, BlockedSearch([5], False), True),
+            ("open", 0, _YOUNG_STAMP, BlockedSearch([], True), False),
+            ("open", 1, _YOUNG_STAMP, BlockedSearch([], False), False),
+            ("open", 1, _OLD_STAMP, BlockedSearch([], False), True),
+            ("open", 1, _YOUNG_STAMP, BlockedSearch([9], False), False),
+            ("open", 1, _OLD_STAMP, BlockedSearch([9], False), True),
+            ("open", 1, None, BlockedSearch([5], True), True),
+            ("open", 1, "garbage", BlockedSearch([5], True), True),
+            ("closed", 1, _YOUNG_STAMP, BlockedSearch([], True), False),
+        ],
+        ids=[
+            "unchanged",
+            "at-limit",
+            "age-limit",
+            "unblocked",
+            "newly-blocked",
+            "newly-blocked-incomplete",
+            "not-blocked",
+            "failed-young",
+            "failed-expired",
+            "truncated-or-incomplete-young",
+            "truncated-or-incomplete-expired",
+            "missing-stamp",
+            "unparseable-stamp",
+            "closed",
+        ],
+    )
+    def test_rule(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        state: str,
+        blocked_by_open: int,
+        stamp: str | None,
+        search: BlockedSearch,
+        read: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            f"{_MODULE}.search_blocked_numbers", lambda *_a, **_k: search
+        )
+        manager = Mock()
+        manager.get_issue.return_value = _issue(5, blocked_by_open=blocked_by_open)
+        cache_data: CacheData = {
+            "last_checked": None,
+            "issues": {"5": _issue(5, state=state, blocked_by_open=blocked_by_open)},
+            "cached_at": {} if stamp is None else {"5": stamp},
+        }
+
+        result = reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW)
+
+        if read:
+            manager.get_issue.assert_called_once_with(5)
+            assert result == {"5"}
+        else:
+            manager.get_issue.assert_not_called()
+            assert result == set()
+
+    def test_skip_keys_respected_for_newly_blocked(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            f"{_MODULE}.search_blocked_numbers",
+            lambda *_a, **_k: BlockedSearch([5], True),
+        )
+        manager = Mock()
+        cache_data: CacheData = {
+            "last_checked": None,
+            "issues": {"5": _issue(5, blocked_by_open=0)},
+            "cached_at": {"5": _YOUNG_STAMP},
+        }
+
+        assert reread_blocked_issues(manager, _REPO, cache_data, {"5"}, _NOW) == set()
+
+        manager.get_issue.assert_not_called()

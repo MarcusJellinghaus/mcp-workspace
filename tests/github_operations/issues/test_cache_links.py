@@ -17,6 +17,7 @@ from mcp_workspace.github_operations.issues.cache import (
     CACHE_SCHEMA_VERSION,
     get_all_cached_issues,
 )
+from mcp_workspace.github_operations.issues.cache_dependencies import BlockedSearch
 from mcp_workspace.github_operations.issues.cache_links import (
     LinkAction,
     LinkKind,
@@ -346,7 +347,7 @@ class TestLinksThroughCache:
         monkeypatch.setattr(
             "mcp_workspace.github_operations.issues.cache_dependencies"
             ".search_blocked_numbers",
-            lambda *_a, **_k: [7],
+            lambda *_a, **_k: BlockedSearch([7], True),
         )
         manager = mock_cache_issue_manager
         manager._list_issues_no_error_handling.return_value = []
