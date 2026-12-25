@@ -89,7 +89,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
         as "owner/repo#N", untrusted authors prefixed "[untrusted @login]")
         and, for a closed issue, a "Closed:" line; "PR: unknown (lookup
         failed)" when the lookup fails. No PR line does not prove that no PR
-        exists: only PRs with "Closes #N" or a manual link are found.
+        exists: PRs with "Closes #N" into the default branch, manual links,
+        and PRs of this repository whose branch is named after the issue
+        ("<N>-…", "…/<N>-…") are found.
 
         Native issue dependencies add a "Blocked by:" and a "Blocking:" line,
         each omitted when the issue has no such links. Each lists numbers and

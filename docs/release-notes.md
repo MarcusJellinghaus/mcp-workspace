@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — github_issue_view: PRs into epic branches (#526)
+
+- `github_issue_view` also lists PRs from the issue's timeline: PRs of the issue's own repository whose branch belongs to the issue (`<N>-…`, `prefix/<N>_…`), each once. A PR into an epic branch closes nothing, so it was missing before. Still one GraphQL request for the PR, linked-branch and blocker lines.
+- PRs that only mention the issue, and timeline PRs from other repositories, are not added; closing PRs from other repositories stay listed as `owner/repo#N`. An unreadable timeline shows the closing PRs only.
+
 ## Next minor release — branch lookup: ignore PRs that only mention the issue (#526)
 
 - `resolve_branch_for_issue` / `get_branch_with_pr_fallback`: the open- and closed-PR steps consider only PRs from the issue's own repository whose branch belongs to the issue (`<N>-…`, `prefix/<N>_…`) or, if there are none, PRs that close it. Behaviour change: an epic PR (e.g. `epic/session-restart`) that only mentions a sub-issue is no longer returned as its branch; the lookup falls through to the branch-name search.

@@ -200,6 +200,130 @@ class TestQueryIssueLinks:
         _requester(manager).requestJsonAndCheck.assert_not_called()
 
 
+def _pr_node(
+    number: int,
+    head: str,
+    base: str = "main",
+    state: str = "OPEN",
+    repo: str = THIS_REPO,
+    association: str = "MEMBER",
+) -> dict[str, Any]:
+    return {
+        "number": number,
+        "state": state,
+        "isDraft": False,
+        "baseRefName": base,
+        "headRefName": head,
+        "repository": {"nameWithOwner": repo},
+        "author": {"__typename": "User", "login": "alice"},
+        "authorAssociation": association,
+    }
+
+
+def _timeline(*sources: Any) -> dict[str, Any]:
+    return {"nodes": [{"source": source} for source in sources]}
+
+
+def _closing(*nodes: Any) -> dict[str, Any]:
+    return {"nodes": list(nodes)}
+
+
+def _prs(issue: dict[str, Any], issue_number: int = 1994) -> IssuePRs:
+    result = query_issue_links(_manager(_body(issue)), issue_number)
+    assert result.issue_prs is not None
+    return result.issue_prs
+
+
+class TestTimelinePRs:
+    """Same-repo timeline PRs whose branch belongs to the issue join the PR list."""
+
+    def test_epic_example(self) -> None:
+        issue = _issue(
+            closedByPullRequestsReferences=_closing(),
+            prTimeline=_timeline(
+                _pr_node(2000, "1994-fix", "epic/session-restart", "MERGED"),
+                _pr_node(2008, "epic/session-restart", "main"),
+            ),
+        )
+        prs = _prs(issue)
+        assert [pr.ref for pr in prs.prs] == ["#2000"]
+        assert prs.prs[0].base == "epic/session-restart"
+        assert prs.prs[0].state == "merged"
+
+    def test_closing_and_timeline_listed_once(self) -> None:
+        node = _pr_node(2000, "1994-fix")
+        issue = _issue(
+            closedByPullRequestsReferences=_closing(node),
+            prTimeline=_timeline(node),
+        )
+        assert [pr.ref for pr in _prs(issue).prs] == ["#2000"]
+
+    def test_untrusted_author_keeps_association(self) -> None:
+        issue = _issue(
+            closedByPullRequestsReferences=_closing(),
+            prTimeline=_timeline(_pr_node(2001, "1994-x", association="NONE")),
+        )
+        [pr] = _prs(issue).prs
+        assert pr.association == "NONE"
+
+    def test_other_repository(self) -> None:
+        issue = _issue(
+            closedByPullRequestsReferences=_closing(
+                _pr_node(3, "anything", repo="o/r", state="MERGED")
+            ),
+            prTimeline=_timeline(_pr_node(4, "1994-fix", repo="o/r")),
+        )
+        assert [pr.ref for pr in _prs(issue).prs] == ["o/r#3"]
+
+    def test_repository_case_insensitive(self) -> None:
+        issue = _issue(
+            closedByPullRequestsReferences=_closing(),
+            prTimeline=_timeline(_pr_node(5, "feature/1994_x", repo="Owner/Repo")),
+        )
+        assert [pr.ref for pr in _prs(issue).prs] == ["#5"]
+
+    def test_null_timeline_shows_closing_prs(self) -> None:
+        issue = _issue(prTimeline=None)
+        assert [pr.ref for pr in _prs(issue, 42).prs] == ["#12"]
+
+    def test_missing_timeline_shows_closing_prs(self) -> None:
+        assert [pr.ref for pr in _prs(_issue(), 42).prs] == ["#12"]
+
+    def test_same_pr_twice_listed_once(self) -> None:
+        node = _pr_node(2000, "1994-fix")
+        issue = _issue(
+            closedByPullRequestsReferences=_closing(),
+            prTimeline=_timeline(node, dict(node)),
+        )
+        assert [pr.ref for pr in _prs(issue).prs] == ["#2000"]
+
+    def test_unreadable_timeline_nodes_skipped(self) -> None:
+        issue = _issue(
+            closedByPullRequestsReferences=_closing(),
+            prTimeline={
+                "nodes": [
+                    None,
+                    {},
+                    {"source": {}},
+                    {"source": {"number": 7, "repository": None}},
+                    {"source": _pr_node(8, "1994-ok")},
+                ]
+            },
+        )
+        assert [pr.ref for pr in _prs(issue).prs] == ["#8"]
+
+    def test_query_has_timeline_alias(self) -> None:
+        manager = _manager(_body(_issue()))
+        query_issue_links(manager, 42)
+        query = _requester(manager).requestJsonAndCheck.call_args.kwargs["input"][
+            "query"
+        ]
+        assert "prTimeline:" in query
+        assert "CROSS_REFERENCED_EVENT" in query
+        assert "CLOSED_EVENT" in query
+        assert "headRefName" in query
+
+
 def _sub_node(number: int, **overrides: Any) -> dict[str, Any]:
     node: dict[str, Any] = {
         "number": number,
