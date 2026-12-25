@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — search: join overlapping context blocks (#526)
+
+- `search_files` / `search_reference_files` with `context_lines > 0`: blocks of one file that overlap or touch are joined into one entry. A joined block adds `lines` with every matching line number (`line` is the first); a single match keeps its shape. `context_lines=0` output is unchanged.
+- `max_results` and `total_matches` count matches, a joined block each of its matches; the `max_result_lines` budget counts each shared line once.
+- A joined block that does not fit the budget or the 30,000-character result is returned shortened to its first matches instead of being dropped.
+
 ## Next minor release — github_issue_view: PRs into epic branches (#526)
 
 - `github_issue_view` also lists PRs from the issue's timeline: PRs of the issue's own repository whose branch belongs to the issue (`<N>-…`, `prefix/<N>_…`), each once. A PR into an epic branch closes nothing, so it was missing before. Still one GraphQL request for the PR, linked-branch and blocker lines.
