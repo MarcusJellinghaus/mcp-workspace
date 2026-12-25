@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: Keep one record per window, report the lowest open one — [step_1.md](./steps/step_1.md)
 
-- [ ] Implementation: window list, `_live`/`_rank`/`_merge` with expiry guard, read-time expiry, tests, docstrings, `docs/github-traffic.md` and `docs/release-notes.md`
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: window list, `_live`/`_rank`/`_merge` with expiry guard, read-time expiry, tests, docstrings, `docs/github-traffic.md` and `docs/release-notes.md`
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 
