@@ -23,6 +23,7 @@ class TestExtractPrsByStates:
                 "state": state,
                 "isDraft": is_draft,
                 "headRefName": head_ref,
+                "repository": {"nameWithOwner": "test-owner/test-repo"},
             },
         }
 

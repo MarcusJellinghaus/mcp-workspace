@@ -1,8 +1,29 @@
 """Unit tests for branch naming utilities."""
 
+import pytest
+
 from mcp_workspace.github_operations.issues import (
     generate_branch_name_from_issue,
 )
+from mcp_workspace.github_operations.issues.branch_naming import (
+    branch_belongs_to_issue,
+)
+
+
+class TestBranchBelongsToIssue:
+    """Test suite for branch_belongs_to_issue."""
+
+    @pytest.mark.parametrize("branch", ["1994-x", "1994_x", "feature/1994-x"])
+    def test_matching_branches(self, branch: str) -> None:
+        """A branch named "<N>-"/"<N>_", optionally after a prefix, belongs."""
+        assert branch_belongs_to_issue(branch, 1994)
+
+    @pytest.mark.parametrize(
+        "branch", ["19940-x", "x1994-y", "epic/session-restart", "1994"]
+    )
+    def test_non_matching_branches(self, branch: str) -> None:
+        """Other numbers, embedded numbers and unnumbered branches don't belong."""
+        assert not branch_belongs_to_issue(branch, 1994)
 
 
 class TestBranchNameGeneration:

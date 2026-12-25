@@ -1,5 +1,21 @@
 # Release notes
 
+## Next minor release — search: join overlapping context blocks (#526)
+
+- `search_files` / `search_reference_files` with `context_lines > 0`: blocks of one file that overlap or touch are joined into one entry. A joined block adds `lines` with every matching line number (`line` is the first); a single match keeps its shape. `context_lines=0` output is unchanged.
+- `max_results` and `total_matches` count matches, a joined block each of its matches; the `max_result_lines` budget counts each shared line once.
+- A joined block that does not fit the budget or the 30,000-character result is returned shortened to its first matches instead of being dropped.
+
+## Next minor release — github_issue_view: PRs into epic branches (#526)
+
+- `github_issue_view` also lists PRs from the issue's timeline: PRs of the issue's own repository whose branch belongs to the issue (`<N>-…`, `prefix/<N>_…`), each once. A PR into an epic branch closes nothing, so it was missing before. Still one GraphQL request for the PR, linked-branch and blocker lines.
+- PRs that only mention the issue, and timeline PRs from other repositories, are not added; closing PRs from other repositories stay listed as `owner/repo#N`. An unreadable timeline shows the closing PRs only.
+
+## Next minor release — branch lookup: ignore PRs that only mention the issue (#526)
+
+- `resolve_branch_for_issue` / `get_branch_with_pr_fallback`: the open- and closed-PR steps consider only PRs from the issue's own repository whose branch belongs to the issue (`<N>-…`, `prefix/<N>_…`) or, if there are none, PRs that close it. Behaviour change: an epic PR (e.g. `epic/session-restart`) that only mentions a sub-issue is no longer returned as its branch; the lookup falls through to the branch-name search.
+- A closing PR the token can't read no longer fails the lookup; any other error in the timeline response still raises.
+
 ## Next minor release — issue cache: re-read blocked issues only on change (#522)
 
 - An incremental refresh runs the `is:blocked` search first and re-reads a cached issue only when the search and the cache disagree (blocked ↔ not blocked), or when a blocked issue's `cached_at` is older than 15 min (`BLOCKED_REREAD_MAX_AGE_MINUTES`). Unchanged blocked issues cost no single-issue read and no parent sub-issue re-list.

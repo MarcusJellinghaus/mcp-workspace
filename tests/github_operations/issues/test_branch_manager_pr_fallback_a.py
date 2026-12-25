@@ -33,11 +33,11 @@ class TestGetBranchWithPRFallback:
             return_value=["123-feature-branch"]
         )
 
-        # Setup: Mock GraphQL client (should NOT be called)
+        # Setup: Mock timeline request (should NOT be called)
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_graphql_query = Mock()
-        mock_manager._github_client._Github__requester.graphql_query = (  # type: ignore[attr-defined]
-            mock_graphql_query
+        mock_timeline_request = Mock()
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = (  # type: ignore[attr-defined]
+            mock_timeline_request
         )
 
         # Execute
@@ -48,8 +48,8 @@ class TestGetBranchWithPRFallback:
         # Verify
         assert result == "123-feature-branch"
         mock_manager._fetch_linked_branches.assert_called_once_with(123)
-        # GraphQL should NOT be called (short-circuit)
-        mock_graphql_query.assert_not_called()
+        # Timeline should NOT be queried (short-circuit)
+        mock_timeline_request.assert_not_called()
 
     @pytest.mark.parametrize(
         "pr_state,is_draft,pr_number",
@@ -85,6 +85,9 @@ class TestGetBranchWithPRFallback:
                                 {
                                     "__typename": "CrossReferencedEvent",
                                     "source": {
+                                        "repository": {
+                                            "nameWithOwner": "test-owner/test-repo"
+                                        },
                                         "number": pr_number,
                                         "state": pr_state,
                                         "isDraft": is_draft,
@@ -99,7 +102,7 @@ class TestGetBranchWithPRFallback:
         }
 
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             return_value=({}, timeline_response)
         )
 
@@ -111,7 +114,7 @@ class TestGetBranchWithPRFallback:
         # Verify
         assert result == "123-feature-branch"
         mock_manager._fetch_linked_branches.assert_called_once_with(123)
-        mock_manager._github_client._Github__requester.graphql_query.assert_called_once()  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck.assert_called_once()  # type: ignore[attr-defined]
 
     def test_no_linked_branch_multiple_prs_returns_none(
         self, mock_manager: IssueBranchManager
@@ -136,6 +139,9 @@ class TestGetBranchWithPRFallback:
                                 {
                                     "__typename": "CrossReferencedEvent",
                                     "source": {
+                                        "repository": {
+                                            "nameWithOwner": "test-owner/test-repo"
+                                        },
                                         "number": 42,
                                         "state": "OPEN",
                                         "isDraft": True,
@@ -145,6 +151,9 @@ class TestGetBranchWithPRFallback:
                                 {
                                     "__typename": "CrossReferencedEvent",
                                     "source": {
+                                        "repository": {
+                                            "nameWithOwner": "test-owner/test-repo"
+                                        },
                                         "number": 43,
                                         "state": "OPEN",
                                         "isDraft": False,
@@ -159,7 +168,7 @@ class TestGetBranchWithPRFallback:
         }
 
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             return_value=({}, timeline_response)
         )
 
@@ -171,7 +180,7 @@ class TestGetBranchWithPRFallback:
         # Verify
         assert result is None
         mock_manager._fetch_linked_branches.assert_called_once_with(123)
-        mock_manager._github_client._Github__requester.graphql_query.assert_called_once()  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck.assert_called_once()  # type: ignore[attr-defined]
 
     def test_no_linked_branch_no_prs_returns_none(
         self, mock_manager: IssueBranchManager
@@ -192,7 +201,7 @@ class TestGetBranchWithPRFallback:
         }
 
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             return_value=({}, timeline_response)
         )
 
@@ -207,7 +216,7 @@ class TestGetBranchWithPRFallback:
         # Verify
         assert result is None
         mock_manager._fetch_linked_branches.assert_called_once_with(123)
-        mock_manager._github_client._Github__requester.graphql_query.assert_called_once()  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck.assert_called_once()  # type: ignore[attr-defined]
         mock_manager._pattern_lookup.assert_called_once_with(123, mock_repo)
 
     def test_invalid_issue_number_returns_none(
@@ -239,7 +248,7 @@ class TestGetBranchWithPRFallback:
 
         # Setup: Mock GraphQL to raise exception
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             side_effect=GithubException(500, {"message": "Internal Server Error"}, None)
         )
 
@@ -284,7 +293,7 @@ class TestGetBranchWithPRFallback:
         malformed_response: dict[str, Any] = {"data": None}  # Malformed response
 
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             return_value=({}, malformed_response)
         )
 
@@ -313,7 +322,7 @@ class TestGetBranchWithPRFallback:
         timeline_response: dict[str, Any] = {"data": {"repository": {"issue": None}}}
 
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             return_value=({}, timeline_response)
         )
 
@@ -346,6 +355,9 @@ class TestGetBranchWithPRFallback:
                                 {
                                     "__typename": "CrossReferencedEvent",
                                     "source": {
+                                        "repository": {
+                                            "nameWithOwner": "test-owner/test-repo"
+                                        },
                                         "number": 40,
                                         "state": "CLOSED",
                                         "isDraft": False,
@@ -355,6 +367,9 @@ class TestGetBranchWithPRFallback:
                                 {
                                     "__typename": "CrossReferencedEvent",
                                     "source": {
+                                        "repository": {
+                                            "nameWithOwner": "test-owner/test-repo"
+                                        },
                                         "number": 42,
                                         "state": "OPEN",
                                         "isDraft": True,
@@ -369,7 +384,7 @@ class TestGetBranchWithPRFallback:
         }
 
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             return_value=({}, timeline_response)
         )
 
@@ -417,7 +432,7 @@ class TestGetBranchWithPRFallback:
         }
 
         mock_manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             return_value=({}, timeline_response)
         )
 

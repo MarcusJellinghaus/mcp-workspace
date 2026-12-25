@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from .._diagnostics import format_rate_limit_error
 from ..caching.errors import graphql_rate_limit_error
 from ..trust import bot_login, normalize_author_association
+from .branch_naming import branch_belongs_to_issue
 from .issue_prs import IssuePRs, _only_issue_not_found, _parse
 from .types import DependencyRef
 
@@ -63,6 +64,13 @@ class SubIssueRow(NamedTuple):
 _DEPENDENCY_NODES = "nodes { number state repository { nameWithOwner } }"
 _DEPENDENCY_ORDER = "orderBy: {field: DEPENDENCY_ADDED_AT, direction: ASC}"
 
+# Shared by the closing PRs and the timeline PRs, so both parse alike.
+_PR_FIELDS = (
+    "number state isDraft baseRefName repository { nameWithOwner } "
+    "author { __typename login } authorAssociation createdAt mergedAt closedAt"
+)
+
+# ``timelineItems`` (CLOSED_EVENT) stays unaliased: ``_parse_closer`` reads it.
 _ISSUE_LINKS_QUERY = f"""
 query($owner: String!, $repo: String!, $issueNumber: Int!) {{
   repository(owner: $owner, name: $repo) {{
@@ -70,17 +78,13 @@ query($owner: String!, $repo: String!, $issueNumber: Int!) {{
       closed
       stateReason
       closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {{
+        nodes {{ {_PR_FIELDS} }}
+      }}
+      prTimeline: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], first: 100) {{
         nodes {{
-          number
-          state
-          isDraft
-          baseRefName
-          repository {{ nameWithOwner }}
-          author {{ __typename login }}
-          authorAssociation
-          createdAt
-          mergedAt
-          closedAt
+          ... on CrossReferencedEvent {{
+            source {{ ... on PullRequest {{ {_PR_FIELDS} headRefName }} }}
+          }}
         }}
       }}
       timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {{
@@ -207,7 +211,7 @@ def query_issue_links(manager: BaseGitHubManager, issue_number: int) -> IssueLin
     if graphql_rate_limit_error(result) is not None:
         return IssueLinks(rate_limited=True)
     try:
-        return _links_from_result(result, this_repo)
+        return _links_from_result(result, this_repo, issue_number)
     except Exception:  # pylint: disable=broad-exception-caught
         logger.debug(
             "Issue links answer unreadable for issue #%s", issue_number, exc_info=True
@@ -215,7 +219,57 @@ def query_issue_links(manager: BaseGitHubManager, issue_number: int) -> IssueLin
         return IssueLinks()
 
 
-def _links_from_result(result: dict[str, Any], this_repo: str) -> IssueLinks:
+def _with_timeline_prs(
+    issue: dict[str, Any], this_repo: str, issue_number: int
+) -> dict[str, Any]:
+    """The issue node with qualifying timeline PRs appended to its closing PRs.
+
+    PRs into an epic branch close nothing, so only the timeline shows them.
+
+    Args:
+        issue: The ``repository.issue`` node; its closing-PR list is a dict.
+        this_repo: ``owner/name`` of the queried repository.
+        issue_number: The issue whose branch names qualify.
+
+    Returns:
+        A copy of ``issue`` whose closing PRs also hold every timeline PR
+        from ``this_repo`` whose head branch belongs to the issue, each PR
+        once. A null or missing ``prTimeline`` adds nothing.
+    """
+    closing = _nodes(issue["closedByPullRequestsReferences"])
+    seen = {
+        (
+            str((node.get("repository") or {}).get("nameWithOwner")).lower(),
+            int(number),
+        )
+        for node in closing
+        if (number := node.get("number")) is not None
+    }
+    extra: list[dict[str, Any]] = []
+    timeline = issue.get("prTimeline")
+    for node in _nodes(timeline) if isinstance(timeline, dict) else []:
+        source = node.get("source")
+        if not isinstance(source, dict):
+            continue
+        repo = (source.get("repository") or {}).get("nameWithOwner")
+        number = source.get("number")
+        head = source.get("headRefName")
+        if not repo or number is None or not head:
+            continue
+        key = (str(repo).lower(), int(number))
+        if (
+            key[0] == this_repo.lower()
+            and branch_belongs_to_issue(str(head), issue_number)
+            and key not in seen
+        ):
+            extra.append(source)
+            seen.add(key)
+    return {**issue, "closedByPullRequestsReferences": {"nodes": closing + extra}}
+
+
+def _links_from_result(
+    result: dict[str, Any], this_repo: str, issue_number: int
+) -> IssueLinks:
     """Return the IssueLinks of a ``_ISSUE_LINKS_QUERY`` answer."""
     repository = (result.get("data") or {}).get("repository")
     if not isinstance(repository, dict):
@@ -230,7 +284,11 @@ def _links_from_result(result: dict[str, Any], this_repo: str) -> IssueLinks:
     # failed, so it must render "unknown (lookup failed)" like the others.
     prs_readable = isinstance(issue.get("closedByPullRequestsReferences"), dict)
     return IssueLinks(
-        issue_prs=_parse(issue, this_repo) if prs_readable else None,
+        issue_prs=(
+            _parse(_with_timeline_prs(issue, this_repo, issue_number), this_repo)
+            if prs_readable
+            else None
+        ),
         linked_branches=_branch_names(issue.get("linkedBranches")),
         blocked_by=_dependency_refs(issue.get("blockedBy")),
         blocking=_dependency_refs(issue.get("blocking")),

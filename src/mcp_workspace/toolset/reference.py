@@ -460,7 +460,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
             Field(
                 description=(
                     "Lines of context around each match (0 = match line only). "
-                    'No effect with output="files".'
+                    "Blocks of one file that overlap or touch are joined; a "
+                    "joined block adds `lines` with every matching line "
+                    'number. No effect with output="files".'
                 )
             ),
         ] = 0,

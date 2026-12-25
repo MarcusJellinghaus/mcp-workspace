@@ -1,7 +1,6 @@
 """Branch management operations for GitHub issues."""
 
 import logging
-import re
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -11,7 +10,12 @@ from mcp_coder_utils.log_utils import log_function_call
 
 from ..base_manager import BaseGitHubManager, _handle_github_errors
 from .base import validate_issue_number, validate_issue_number_or_log
-from .branch_naming import BranchCreationResult, generate_branch_name_from_issue
+from .branch_naming import (
+    BranchCreationResult,
+    branch_belongs_to_issue,
+    generate_branch_name_from_issue,
+    issue_timeline_prs,
+)
 from .issue_branch_candidates import (
     ISSUE_BRANCH_CANDIDATES_QUERY,
     IssueBranchCandidates,
@@ -45,15 +49,23 @@ query($owner: String!, $repo: String!, $issueNumber: Int!) {
                 state
                 isDraft
                 headRefName
+                repository { nameWithOwner }
               }
             }
           }
         }
       }
+      closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {
+        nodes { number repository { nameWithOwner } }
+      }
     }
   }
 }
 """
+
+# Errors under this path are tolerated: an unreadable closing PR reads as
+# "not closing", so one PR the token can't read doesn't fail the lookup.
+_CLOSING_PRS_PATH = ["repository", "issue", "closedByPullRequestsReferences"]
 
 
 class BranchLookupError(Exception):
@@ -158,14 +170,14 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
             ``found`` for exactly one match, ``ambiguous`` for several,
             ``not_found`` for none
         """
-        pattern = re.compile(r"(^|/)" + str(issue_number) + r"[-_]")
-
         # Pass 1: prefix match (cheap, catches "123-foo" style)
         refs = list(repo.get_git_matching_refs(f"heads/{issue_number}"))
         matches: list[str] = [
             cast(str, ref.ref.removeprefix("refs/heads/"))
             for ref in refs
-            if pattern.search(ref.ref.removeprefix("refs/heads/"))
+            if branch_belongs_to_issue(
+                ref.ref.removeprefix("refs/heads/"), issue_number
+            )
         ]
         if len(matches) == 1:
             logger.info(
@@ -190,7 +202,9 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
         matches = [
             cast(str, ref.ref.removeprefix("refs/heads/"))
             for ref in all_refs
-            if pattern.search(ref.ref.removeprefix("refs/heads/"))
+            if branch_belongs_to_issue(
+                ref.ref.removeprefix("refs/heads/"), issue_number
+            )
         ]
         if len(matches) == 1:
             logger.info(
@@ -539,9 +553,13 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
 
         Resolution order:
         1. Linked branches via GitHub's linked-branch API (fast)
-        2. Open PRs mentioning the issue in the timeline
+        2. Open PRs in the issue's timeline
         3. Closed PRs whose branch still exists (most recent first)
         4. Pattern-matching branch names by issue number
+
+        Steps 2 and 3 consider only PRs from this repository whose branch
+        belongs to the issue or, if there are none, PRs that close it; a PR
+        that only mentions the issue is ignored.
 
         Returns the first unambiguous match. Steps 1, 2, and 4 treat
         multiple matches as ambiguous. Step 3 returns the most recent
@@ -561,7 +579,9 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
         Raises:
             ValueError: If the issue number is invalid.
             BranchLookupError: If the repository or a GraphQL response is
-                unavailable or malformed.
+                unavailable or malformed, or the timeline query reports an
+                error outside the closing-PR list.
+            GitHubRateLimitError: If the timeline body reports RATE_LIMITED.
             GithubException: On any GitHub API error other than a closed-PR
                 branch probe returning 404, rate limits included (callers
                 convert them with ``caching.errors.rate_limit_guard``).
@@ -602,13 +622,31 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
             "issueNumber": issue_number,
         }
 
-        # Execute GraphQL query
-        _, result = self._github_client._Github__requester.graphql_query(  # type: ignore[attr-defined]  # pylint: disable=protected-access  # no public GraphQL API in PyGithub
-            query=_TIMELINE_PRS_QUERY, variables=variables
+        # requestJsonAndCheck instead of graphql_query: a partial answer with
+        # an unreadable closing PR must still yield the timeline
+        # Function-local import avoids the load-time cycle
+        # issues/_cache_io -> caching._store / caching.branches -> issues
+        from ..caching.errors import (  # pylint: disable=import-outside-toplevel
+            graphql_rate_limit_error,
         )
+
+        requester = self._github_client._Github__requester  # type: ignore[attr-defined]  # pylint: disable=protected-access  # no public GraphQL API in PyGithub
+        _, result = requester.requestJsonAndCheck(
+            "POST",
+            requester.graphql_url,
+            input={"query": _TIMELINE_PRS_QUERY, "variables": variables},
+        )
+        if (rate_limit := graphql_rate_limit_error(result)) is not None:
+            raise rate_limit
 
         # Step 5: Parse response and filter for OPEN PRs
         try:
+            for error in result.get("errors") or []:
+                if (error.get("path") or [])[:3] != _CLOSING_PRS_PATH:
+                    raise BranchLookupError(
+                        f"Issue #{issue_number}: Timeline query failed: {error}"
+                    )
+
             data = result.get("data")
             if data is None:
                 logger.debug(f"Issue #{issue_number}: Malformed GraphQL response")
@@ -626,12 +664,14 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
                 logger.debug(f"Issue #{issue_number}: Issue not found")
                 raise BranchLookupError(f"Issue #{issue_number}: Issue not found")
 
-            timeline_items = issue_data.get("timelineItems", {}).get("nodes", [])
-
-            if len(timeline_items) == 100:
+            raw_nodes = issue_data.get("timelineItems", {}).get("nodes", [])
+            if len(raw_nodes) == 100:
                 logger.debug(
                     f"Issue #{issue_number}: Retrieved 100 timeline items (API limit reached, may be truncated)"
                 )
+            timeline_items = issue_timeline_prs(
+                issue_data, issue_number, f"{repo_owner}/{repo_name}"
+            )
 
             # Filter for OPEN PRs using helper method
             open_prs = self._extract_prs_by_states(timeline_items, {"OPEN"})

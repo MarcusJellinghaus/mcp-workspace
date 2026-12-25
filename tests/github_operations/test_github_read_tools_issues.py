@@ -340,6 +340,30 @@ def test_github_issue_view_issue_prs_allowlist(
 
 
 @patch(_MANAGER)
+def test_github_issue_view_timeline_pr_untrusted(
+    mock_manager_cls: MagicMock,
+    links_lookup: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    tools: ToolMap,
+) -> None:
+    """A same-repo timeline PR by an outside author is marked untrusted."""
+    monkeypatch.setattr(
+        "mcp_workspace.config.get_trusted_commenters",
+        MagicMock(return_value=frozenset()),
+    )
+    view_manager(mock_manager_cls, _make_issue())
+    links_lookup.return_value = IssueLinks(
+        IssuePRs(
+            (IssuePR("#2001", "open", False, "epic/session-restart", "eve", "NONE"),)
+        )
+    )
+
+    result = tools["github_issue_view"](number=42)
+
+    assert "PR: [untrusted @eve] #2001 open → epic/session-restart" in result
+
+
+@patch(_MANAGER)
 def test_github_issue_view_issue_prs_all_trusted_skips_allowlist(
     mock_manager_cls: MagicMock,
     links_lookup: MagicMock,

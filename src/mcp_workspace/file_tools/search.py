@@ -201,6 +201,7 @@ def _scan(
     char_budget = max_result_lines * CHARS_PER_LINE
     chars_used = 0  # match text only: the max_result_lines budget
     size_used = 0  # lower bound of the details' JSON size
+    returned = 0  # matches in scan.matches, joined blocks counting each match
 
     for rel_path in files:
         try:
@@ -212,6 +213,12 @@ def _scan(
         except (ValueError, OSError):
             scan.skipped.append(rel_path)
             continue
+
+        # Last block of this file and the exclusive end index of its window;
+        # blocks are never joined across files. Empty until the file's first
+        # block is recorded.
+        last: dict[str, Any] = {}
+        last_end = 0
 
         for i, line in enumerate(file_lines):
             if not compiled.search(line):
@@ -226,23 +233,42 @@ def _scan(
 
             start = max(0, i - context_lines)
             end = min(len(file_lines), i + context_lines + 1)
-            raw_lines = file_lines[start:end]
-            capped = []
-            for raw in raw_lines:
-                stripped = raw.rstrip("\n")
-                if len(stripped) > _MAX_LINE_CHARS:
-                    stripped = (
-                        stripped[:_MAX_LINE_CHARS]
-                        + f" ... [line truncated: showing {_MAX_LINE_CHARS}"
-                        f" of {len(stripped)} chars]"
-                    )
-                capped.append(stripped)
-            context = "\n".join(capped)
+
+            if context_lines > 0 and last and start <= last_end:
+                # Overlapping or touching window: only the new lines count
+                # against the budgets, so a shared line is paid for once.
+                added = [_cap_line(raw) for raw in file_lines[last_end:end]]
+                delta = "".join("\n" + text for text in added)
+                if returned >= max_results:
+                    scan.cut_by = "max_results"
+                    continue
+                if size_used + len(delta) > RESULT_CHAR_LIMIT:
+                    scan.cut_by = "size"
+                    continue
+                if chars_used + len(delta) > char_budget:
+                    scan.cut_by = "max_result_lines"
+                    scan.needed_chars = chars_used + len(delta)
+                    continue
+
+                if "lines" not in last:
+                    # Rebuilt so "lines" precedes "text" in the JSON.
+                    text = last.pop("text")
+                    last["lines"] = [last["line"]]
+                    last["text"] = text
+                last["lines"].append(i + 1)
+                last["text"] += delta
+                last_end = max(last_end, end)
+                returned += 1
+                chars_used += len(delta)
+                size_used += len(delta)
+                continue
+
+            context = "\n".join(_cap_line(raw) for raw in file_lines[start:end])
             # Escaping only adds characters, so this never exceeds the
             # entry's JSON size and later matches could never fit either.
             entry_size = len(context) + len(rel_path) + MATCH_OVERHEAD
 
-            if len(scan.matches) >= max_results:
+            if returned >= max_results:
                 scan.cut_by = "max_results"
                 continue
             if size_used + entry_size > RESULT_CHAR_LIMIT:
@@ -253,11 +279,58 @@ def _scan(
                 scan.needed_chars = chars_used + len(context)
                 continue
 
-            scan.matches.append({"file": rel_path, "line": i + 1, "text": context})
+            last = {"file": rel_path, "line": i + 1, "text": context}
+            last_end = end
+            scan.matches.append(last)
+            returned += 1
             chars_used += len(context)
             size_used += entry_size
 
     return scan
+
+
+def _cap_line(raw: str) -> str:
+    """Return one line without its newline, cut at ``_MAX_LINE_CHARS``.
+
+    Args:
+        raw: A file line, newline kept or not.
+
+    Returns:
+        The line, or its first ``_MAX_LINE_CHARS`` characters followed by a
+        note giving the full length.
+    """
+    stripped = raw.rstrip("\n")
+    if len(stripped) > _MAX_LINE_CHARS:
+        stripped = (
+            stripped[:_MAX_LINE_CHARS]
+            + f" ... [line truncated: showing {_MAX_LINE_CHARS}"
+            f" of {len(stripped)} chars]"
+        )
+    return stripped
+
+
+def _trim_block(block: dict[str, Any], keep: int, context_lines: int) -> dict[str, Any]:
+    """Return a joined block cut after its first ``keep`` matches.
+
+    The text ends with the context window of the last kept match.
+
+    Args:
+        block: Joined block with ``lines``, as built by ``_scan``.
+        keep: Number of leading matches to keep, at least 1.
+        context_lines: Context lines the search used.
+
+    Returns:
+        A new entry; with ``lines`` only when ``keep`` is more than 1.
+    """
+    lines = block["lines"][:keep]
+    start = max(0, block["line"] - 1 - context_lines)
+    text_lines = block["text"].split("\n")
+    end = min(start + len(text_lines), lines[-1] + context_lines)
+    out: dict[str, Any] = {"file": block["file"], "line": block["line"]}
+    if keep > 1:
+        out["lines"] = lines
+    out["text"] = "\n".join(text_lines[: end - start])
+    return out
 
 
 def _add_notes(
@@ -414,9 +487,42 @@ def _content_result(
             glob_for=glob_for,
         )
     )
+    details = scan.matches
     if fit_prefix(result, "details", RESULT_CHAR_LIMIT):
         result["hints"] = drop_limit_hints(result["hints"])
+        _put_back_trimmed(result, details, context_lines)
     return result
+
+
+def _put_back_trimmed(
+    result: dict[str, Any], details: list[dict[str, Any]], context_lines: int
+) -> None:
+    """Append the first dropped block, trimmed to as many matches as fit.
+
+    A joined block can hold many matches; dropping it whole would lose the
+    ones that still fit within ``RESULT_CHAR_LIMIT``.
+
+    Args:
+        result: Fitted content_search result, modified in place.
+        details: The entries before fitting, in order.
+        context_lines: Context lines the search used.
+    """
+    kept = len(result["details"])
+    if kept >= len(details) or "lines" not in details[kept]:
+        return
+    block = details[kept]
+    head = details[:kept]
+    lo, hi = 0, len(block["lines"]) - 1  # invariant: keep=lo fits (0 = none)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        result["details"] = head + [_trim_block(block, mid, context_lines)]
+        if result_size(result) <= RESULT_CHAR_LIMIT:
+            lo = mid
+        else:
+            hi = mid - 1
+    result["details"] = (
+        head + [_trim_block(block, lo, context_lines)] if lo > 0 else head
+    )
 
 
 def _read_local_lines(project_dir: Path, rel_path: str) -> list[str]:
@@ -458,8 +564,11 @@ def search_paths(
             ``search_files``.
         pattern: Python regex to match file contents. Invalid regex patterns
             are automatically treated as literal text.
-        context_lines: Number of context lines around matches.
-        max_results: Maximum number of results to return.
+        context_lines: Number of context lines around matches. Blocks of one
+            file that overlap or touch are joined into one entry whose
+            ``lines`` lists every matching line number.
+        max_results: Maximum number of matches to return; a joined block
+            counts each of its matches.
         max_result_lines: Character budget for match text:
             ``max_result_lines × 120`` characters, within the 30,000-character
             result limit. No effect with ``output="files"``.
@@ -559,8 +668,11 @@ def search_files(
         pattern: Python regex to match file contents. Invalid regex patterns
             are automatically treated as literal text.
             (e.g. "def foo", "TODO.*fix")
-        context_lines: Number of context lines around matches.
-        max_results: Maximum number of results to return.
+        context_lines: Number of context lines around matches. Blocks of one
+            file that overlap or touch are joined into one entry whose
+            ``lines`` lists every matching line number.
+        max_results: Maximum number of matches or files to return; a joined
+            block counts each of its matches, as ``total_matches`` does.
         max_result_lines: Character budget for match text:
             ``max_result_lines × 120`` characters, within the 30,000-character
             result limit. No effect with ``output="files"``.
