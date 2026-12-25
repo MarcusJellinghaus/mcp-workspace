@@ -49,11 +49,15 @@ _merge(windows, new, now):
     near = [i for i, w in enumerate(windows) if abs(w.reset_at - new.reset_at) <= RESET_TOLERANCE]
     if near:
         old = rest.pop(min(near, key=lambda i: abs(windows[i].reset_at - new.reset_at)))
-        if new.remaining > old.remaining: new = old._replace(observed_at=new.observed_at)
+        expired_over_open = old.reset_at > now >= new.reset_at
+        if new.remaining > old.remaining or expired_over_open:
+            new = old._replace(observed_at=new.observed_at)
     return _live([*rest, new], now)
 ```
 
 Within a window, the rule from #520 stays: the lower `remaining` is kept whole, a tie goes to the new response, and keeping the old record moves only `observed_at`.
+
+Expiry guard: when the stored window is still open and the new response has already expired (`old.reset_at > now >= new.reset_at`), the old window is kept and only `observed_at` moves. Without it, an expired response with a lower `remaining` that lands within 5 s of an open window would replace that window: `_live` then drops it while another window is open (the low counter is lost), or keeps it as the only window (callers see "budget reset" too early).
 
 ## DATA
 
@@ -63,7 +67,7 @@ Within a window, the rule from #520 stays: the lower `remaining` is kept whole, 
 ## Docstrings and docs
 
 - **Module docstring:** records are kept per `(api host, resource)` and window. One token can have two open windows of one resource, and the status reports the one with the least budget left.
-- **`_merge`:** describe joining the closest window within `RESET_TOLERANCE`, the same-window rule and pruning. Remove the "later wins / earlier is stale" wording.
+- **`_merge`:** describe joining the closest window within `RESET_TOLERANCE`, the same-window rule, the expiry guard and pruning. Remove the "later wins / earlier is stale" wording.
 - **`get_rate_limit_status`:** per resource, the open window with the lowest `remaining / limit`; on a tie, the later reset; the latest window if all have expired. Expiry uses the local clock.
 - **`docs/github-traffic.md`, "Budget window" paragraph:** add that one token can have two open windows of one resource (`core` and `graphql`, resets minutes apart; the endpoint decides which one a request counts against). The report lists them as separate windows. `get_rate_limit_status()` keeps them apart and reports the open one with the least budget left.
 - **`docs/release-notes.md`:** add a new section above #520, `## Next minor release — rate-limit record: two counters per token (#523)`, with one bullet:
@@ -99,6 +103,7 @@ File: `tests/github_operations/test_rate_limit_status.py`.
 | new-window-plus-6 | core 5000 | (100, 0) | (200, 6) | BEFORE | first |
 | stale-minus-6 | core 5000 | (200, 6) | (100, 0) | BEFORE | second |
 | stale-minus-6-expired | core 5000 | (200, 6) | (100, 0) | 1 | first |
+| expired-joins-open | core 5000 | (100, 3) | (50, 0) | -1 | first-moved |
 | tie-drift | core 5000 | (100, 0) | (100, 1) | BEFORE | second |
 | two-counters | core 5000 | (942, 0) | (4221, 600) | BEFORE | first |
 | two-counters-reversed | core 5000 | (4221, 600) | (942, 0) | BEFORE | second |

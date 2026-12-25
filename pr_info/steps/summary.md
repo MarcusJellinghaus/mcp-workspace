@@ -15,7 +15,7 @@ GitHub reports two counters for one token: two `core` counters and two `graphql`
 
 Effects:
 - The public API is unchanged: same function, same return type `Mapping[str, RateLimitStatus]`. Callers (the mcp-coder hub, `watch`) need no change.
-- "An expired response never displaces an open window" needs no special code: `_live` removes it as soon as any other window is open.
+- "An expired response never displaces an open window": a separate expired response is removed by `_live` as soon as any other window is open. One expired response that lands within 5 s of an open window needs a guard in `_merge`: when `old.reset_at > now >= new.reset_at`, the open window is kept and only `observed_at` moves.
 - `_now()` is now also read in `get_rate_limit_status()`, inside the lock. Tests that patch `_now` use up one extra clock value per read.
 - Intended trade-off: callers slow down or pause when one counter is low, even if the other has room.
 
