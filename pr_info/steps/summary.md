@@ -80,5 +80,4 @@ No files are created other than these plan files.
 ## Steps
 
 1. [step_1.md](step_1.md) — `search_blocked_numbers` returns `BlockedSearch(numbers, complete)`; behaviour of the re-reads unchanged.
-2. [step_2.md](step_2.md) — the new re-read rule: age-limit constant, `_expired`, merged `reread_blocked_issues`, `cache.py` step 5b2, docstrings and warning text.
-3. [step_3.md](step_3.md) — release notes.
+2. [step_2.md](step_2.md) — the new re-read rule: age-limit constant, `_expired`, merged `reread_blocked_issues`, `cache.py` step 5b2, docstrings, warning text and release notes.

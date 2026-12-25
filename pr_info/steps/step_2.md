@@ -13,6 +13,7 @@ step 5b2, its comment and the module docstring. One commit for the step.
 - `src/mcp_workspace/constants.py`
 - `src/mcp_workspace/github_operations/issues/cache_dependencies.py`
 - `src/mcp_workspace/github_operations/issues/cache.py`
+- `docs/release-notes.md`
 - Tests: `tests/test_constants.py`,
   `tests/github_operations/issues/test_cache_dependencies.py`,
   `tests/github_operations/issues/test_cache_newly_blocked.py`,
@@ -65,6 +66,22 @@ if not was_full_refresh:
 - `cache_dependencies.py` module docstring: describe the new rule (the table in the
   summary in prose), what "not complete" means, and the accepted staleness trade-off
   (blocker changes on a still-blocked issue show up after the age limit).
+- `docs/release-notes.md`: a new section at the top, in the style of the existing ones
+  (short bullets, outcome first), headed
+  `## Next minor release — issue cache: re-read blocked issues only on change (#522)`:
+  - An incremental refresh runs the `is:blocked` search first and re-reads a cached
+    issue only when the search and the cache disagree (blocked ↔ not blocked), or when
+    a blocked issue's `cached_at` is older than 15 min (`BLOCKED_REREAD_MAX_AGE_MINUTES`).
+    Unchanged blocked issues cost no single-issue read and no parent sub-issue re-list.
+  - A failed, truncated (>100) or incomplete search applies only the age limit to
+    cached blocked issues it doesn't list.
+  - `blocked_by_open` and the blocker list of an issue that stays blocked (a blocker
+    added or closed among several) can be up to 15 min stale; an unblocked issue is
+    noticed at the latest after 15 min plus one poll interval.
+  - Library API: `search_blocked_numbers` returns `BlockedSearch(numbers, complete)`;
+    `reread_blocked_issues` takes `repo_identifier` and replaces
+    `reread_newly_blocked_issues`.
+  - No cache version bump.
 
 ## ALGORITHM
 
@@ -106,6 +123,7 @@ Returns the set of keys whose re-read issue was stored (from `_reread_keys`, unc
     | age-limit | blocked | expired | `([5], True)` | yes |
     | unblocked | blocked | young | `([], True)` | yes |
     | newly-blocked | not blocked | young | `([5], True)` | yes |
+    | newly-blocked-incomplete | not blocked | young | `([5], False)` | yes |
     | not-blocked | not blocked | young | `([], True)` | no |
     | failed-young | blocked | young | `([], False)` | no |
     | failed-expired | blocked | expired | `([], False)` | yes |
@@ -116,17 +134,25 @@ Returns the set of keys whose re-read issue was stored (from `_reread_keys`, unc
     | closed | closed, `blocked_by_open=1` | young | `([], True)` | no |
 
     (Truncated and incomplete differ only inside `search_blocked_numbers`, tested in
-    step 1; both reach this function as `complete=False`.)
+    step 1; both reach this function as `complete=False`.) The
+    `newly-blocked-incomplete` row pins that a number the search does list is
+    trusted whatever `complete` says: a cached unblocked issue on a failed,
+    truncated or incomplete page is still re-read, as today. An implementation
+    that checks `complete` before the newly-blocked branch fails this row.
   - Skip keys: a newly-blocked issue in `skip_keys` is not read.
 - `test_cache_newly_blocked.py`: remove `TestRereadNewlyBlockedIssues` and the
   `reread_newly_blocked_issues` import. In `test_issue_reread_as_blocked_not_read_twice`
   update the docstring: #7 is cached as blocked past the age limit and the search lists
   it → read exactly once.
 - `test_cache_links_sub_issues.py`: new test "two refreshes in a row" (helpers from
-  `_sub_issue_cache_helpers`): seed parent #1 (`_listed_parent(1)`) and children #2, #3
+  `_sub_issue_cache_helpers`): seed parent #1 with counts matching its two children,
+  `_issue(1, sub_total=2, sub_completed=0, **_sub_listed(2, 0, [_ref_data(2),
+  _ref_data(3)]))` (`_listed_parent` fixes `sub_total=1`), and children #2, #3
   with `parent=_parent(1)`, `blocked_open=1, blocked_total=1` and matching
   `blocked_by` / `blocked_by_listed`, stamps `_OLD_STAMP`; search stub
-  `BlockedSearch([2, 3], True)`; `_reads` returns the same children.
+  `BlockedSearch([2, 3], True)`; `_reads` returns the same children;
+  `manager.list_sub_issue_refs.return_value = [_ref(2), _ref(3)]` for the run-1
+  re-list of #1.
   - Run 1 at `_NOW`: `get_issue` called for 2 and 3; `list_sub_issue_refs` called once
     for #1; both children stamped `_NOW_STR`.
   - `reset_mock()`, run 2 with `seed=None` at `_LATER` (5 min later): `get_issue` and

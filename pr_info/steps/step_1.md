@@ -41,6 +41,12 @@ def search_blocked_numbers(
 - `from typing import NamedTuple` (next to the existing `TYPE_CHECKING` import).
 - `reread_newly_blocked_issues` iterates `search_blocked_numbers(...).numbers` instead of
   the list. Nothing else changes in this step (the failure warning text changes in step 2).
+- Update the `search_blocked_numbers` docstring: a failure, including a search rate
+  limit, returns `BlockedSearch([], False)`; a page with more than 100 results or
+  `incomplete_results: true` returns the listed numbers with `complete=False`. The
+  Returns section describes the `BlockedSearch` result: `numbers` (issue numbers in
+  this repository, pull requests excluded) and `complete` (False means a number
+  missing from `numbers` proves nothing).
 
 ## ALGORITHM
 
