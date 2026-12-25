@@ -38,6 +38,7 @@ def _pr_node(number: int, state: str, head: str) -> dict[str, Any]:
             "state": state,
             "isDraft": False,
             "headRefName": head,
+            "repository": {"nameWithOwner": "test-owner/test-repo"},
         },
     }
 
@@ -62,7 +63,7 @@ def _setup(
         return_value=[] if linked is None else linked
     )
     manager._github_client._Github__requester = Mock()  # type: ignore[attr-defined]
-    manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+    manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
         return_value=({}, _timeline() if timeline is None else timeline)
     )
     return mock_repo
@@ -80,7 +81,7 @@ class TestResolveBranchForIssue:
         _setup(mock_manager, linked=["123-linked"])
 
         assert _resolve(mock_manager) == BranchLookup("found", "123-linked")
-        mock_manager._github_client._Github__requester.graphql_query.assert_not_called()  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck.assert_not_called()  # type: ignore[attr-defined]
 
     def test_ambiguous_linked_branches(self, mock_manager: IssueBranchManager) -> None:
         """Several linked branches are ambiguous."""
@@ -203,7 +204,11 @@ class TestResolveBranchForIssue:
             _timeline(
                 {
                     "__typename": "CrossReferencedEvent",
-                    "source": {"state": "OPEN", "headRefName": "123-x"},
+                    "source": {
+                        "state": "OPEN",
+                        "headRefName": "123-x",
+                        "repository": {"nameWithOwner": "test-owner/test-repo"},
+                    },
                 }
             ),
         ],
@@ -222,7 +227,7 @@ class TestResolveBranchForIssue:
     ) -> None:
         """A GithubException from the timeline query propagates."""
         _setup(mock_manager)
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck = Mock(  # type: ignore[attr-defined]
             side_effect=GithubException(502, {"message": "Bad Gateway"}, None)
         )
 
@@ -232,11 +237,8 @@ class TestResolveBranchForIssue:
     def test_timeline_rate_limited_body_raises(
         self, mock_manager: IssueBranchManager
     ) -> None:
-        """A RATE_LIMITED timeline reply propagates and the guard converts it."""
-        _setup(mock_manager)
-        mock_manager._github_client._Github__requester.graphql_query = Mock(  # type: ignore[attr-defined]
-            side_effect=_rate_limited_exception()
-        )
+        """A RATE_LIMITED timeline reply raises GitHubRateLimitError."""
+        _setup(mock_manager, timeline=_RATE_LIMITED_BODY)
 
         with pytest.raises(GitHubRateLimitError):
             with rate_limit_guard():
@@ -275,7 +277,7 @@ class TestLinkedBranchesInCore:
         ):
             with pytest.raises(BranchLookupError):
                 _resolve(mock_manager)
-        mock_manager._github_client._Github__requester.graphql_query.assert_not_called()  # type: ignore[attr-defined]
+        mock_manager._github_client._Github__requester.requestJsonAndCheck.assert_not_called()  # type: ignore[attr-defined]
 
     def test_linked_query_rate_limit_exception_propagates(
         self, mock_manager: IssueBranchManager

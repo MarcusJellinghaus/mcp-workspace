@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — branch lookup: ignore PRs that only mention the issue (#526)
+
+- `resolve_branch_for_issue` / `get_branch_with_pr_fallback`: the open- and closed-PR steps consider only PRs from the issue's own repository whose branch belongs to the issue (`<N>-…`, `prefix/<N>_…`) or, if there are none, PRs that close it. Behaviour change: an epic PR (e.g. `epic/session-restart`) that only mentions a sub-issue is no longer returned as its branch; the lookup falls through to the branch-name search.
+- A closing PR the token can't read no longer fails the lookup; any other error in the timeline response still raises.
+
 ## Next minor release — issue cache: re-read blocked issues only on change (#522)
 
 - An incremental refresh runs the `is:blocked` search first and re-reads a cached issue only when the search and the cache disagree (blocked ↔ not blocked), or when a blocked issue's `cached_at` is older than 15 min (`BLOCKED_REREAD_MAX_AGE_MINUTES`). Unchanged blocked issues cost no single-issue read and no parent sub-issue re-list.
