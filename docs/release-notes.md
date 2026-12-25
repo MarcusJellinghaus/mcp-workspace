@@ -1,5 +1,9 @@
 # Release notes
 
+## Next minor release — rate-limit record: two counters per token (#523)
+
+- `get_rate_limit_status()`: the record keeps every open window of a resource and returns the one with the lowest `remaining / limit`. Expired windows are dropped; if all have expired, the latest is kept. Trade-off: callers slow down or pause when one counter is low, even if the other has room.
+
 ## Next minor release — rate-limit record: reset drift, no traceback (#520)
 
 - `get_rate_limit_status()`: resets at most 5 s apart count as one window, so a drifting `X-RateLimit-Reset` no longer keeps an old, too high budget; within a window the response with the lower `remaining` is kept whole.

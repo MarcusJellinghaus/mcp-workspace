@@ -38,6 +38,8 @@ python tools/traffic_log_report.py --all            # every file
 
 **Budget window.** GitHub resets a budget one hour after its first request (60 s for `search`). New-format lines are grouped by `(resource, reset)`, where `reset` is `X-RateLimit-Reset`; resets up to 5 s apart count as one window. Lines are not grouped by token, because all tokens of one account share one budget. The `tokens` column lists the token IDs seen in a window.
 
+One token can have two open windows of one resource: GitHub runs two `core` and two `graphql` counters, with resets minutes apart, and the endpoint decides which one a request counts against. The report lists them as separate windows. `get_rate_limit_status()` keeps them apart too and reports the open one with the least budget left.
+
 Per window:
 
 - **Spent**: `max(X-RateLimit-Used)` over the window's lines — the budget GitHub reports as used.

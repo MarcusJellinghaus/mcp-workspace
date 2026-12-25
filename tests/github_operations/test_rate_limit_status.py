@@ -1,6 +1,5 @@
 """Tests for the process-wide rate-limit budget record."""
 
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import Mock
@@ -17,6 +16,7 @@ from mcp_workspace.github_operations.rate_limit_status import (
 
 HOST = "api.github.com"
 RESET = 1_800_000_000
+RESET_AT = datetime.fromtimestamp(RESET, UTC)
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
 
@@ -38,13 +38,21 @@ def _headers(
     return {k: v for k, v in raw.items() if v is not None}
 
 
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[datetime]]:
-    """Control ``_now``: each call returns the next value of the list."""
-    times = [T0 + timedelta(seconds=i) for i in range(10)]
+def _set_clock(monkeypatch: pytest.MonkeyPatch, start: datetime) -> list[datetime]:
+    """Patch ``_now`` to return 20 values 1 s apart from ``start``, in order.
+
+    Every write and every read takes one value.
+    """
+    times = [start + timedelta(seconds=i) for i in range(20)]
     it = iter(times)
     monkeypatch.setattr(rate_limit_status, "_now", lambda: next(it))
-    yield times
+    return times
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
+    """Control ``_now`` from ``T0``, before every reset the tests use."""
+    return _set_clock(monkeypatch, T0)
 
 
 def test_empty_before_any_record() -> None:
@@ -169,24 +177,24 @@ def test_same_reset_lower_remaining_replaces(clock: list[datetime]) -> None:
     assert status.observed_at == clock[1]
 
 
-def test_later_reset_wins_even_with_higher_remaining(clock: list[datetime]) -> None:
+def test_lower_open_window_wins_over_later_reset(clock: list[datetime]) -> None:
     record_rate_limit(HOST, _headers(remaining="10", used="4990"))
     record_rate_limit(HOST, _headers(remaining="4999", used="1", reset=RESET + 3600))
 
     status = get_rate_limit_status()["core"]
-    assert status.remaining == 4999
-    assert status.reset_at == datetime.fromtimestamp(RESET + 3600, UTC)
-    assert status.observed_at == clock[1]
-
-
-def test_older_reset_ignored(clock: list[datetime]) -> None:
-    record_rate_limit(HOST, _headers(remaining="4999", used="1", reset=RESET + 3600))
-    record_rate_limit(HOST, _headers(remaining="10", used="4990"))
-
-    status = get_rate_limit_status()["core"]
-    assert status.remaining == 4999
-    assert status.reset_at == datetime.fromtimestamp(RESET + 3600, UTC)
+    assert status.remaining == 10
+    assert status.reset_at == RESET_AT
     assert status.observed_at == clock[0]
+
+
+def test_earlier_reset_wins_while_open(clock: list[datetime]) -> None:
+    record_rate_limit(HOST, _headers(remaining="4999", used="1", reset=RESET + 3600))
+    record_rate_limit(HOST, _headers(remaining="10", used="4990"))
+
+    status = get_rate_limit_status()["core"]
+    assert status.remaining == 10
+    assert status.reset_at == RESET_AT
+    assert status.observed_at == clock[1]
 
 
 def _status(
@@ -202,39 +210,66 @@ def _status(
     )
 
 
+BEFORE = -3600
+
+
 @pytest.mark.parametrize(
-    "resource, limit, first, second, expected",
+    "resource, limit, first, second, start, expected",
     [
-        ("core", 5000, (3988, 1), (0, 0), "second"),
-        ("core", 5000, (0, 0), (3988, 1), "first-moved"),
-        ("core", 5000, (0, 0), (4999, 3600), "second"),
-        ("search", 30, (0, 0), (30, 60), "second"),
-        ("core", 5000, (100, 0), (200, 5), "first-moved"),
-        ("core", 5000, (100, 5), (200, 0), "first-moved"),
-        ("core", 5000, (100, 0), (200, 6), "second"),
-        ("core", 5000, (200, 6), (100, 0), "first"),
-        ("core", 5000, (100, 0), (100, 1), "second"),
+        ("core", 5000, (3988, 1), (0, 0), BEFORE, "second"),
+        ("core", 5000, (0, 0), (3988, 1), BEFORE, "first-moved"),
+        ("core", 5000, (0, 0), (4999, 3600), BEFORE, "first"),
+        ("core", 5000, (0, 0), (4999, 3600), 0, "second"),
+        ("search", 30, (0, 0), (30, 60), 0, "second"),
+        ("core", 5000, (100, 0), (200, 5), BEFORE, "first-moved"),
+        ("core", 5000, (100, 5), (200, 0), BEFORE, "first-moved"),
+        ("core", 5000, (100, 0), (200, 6), BEFORE, "first"),
+        ("core", 5000, (200, 6), (100, 0), BEFORE, "second"),
+        ("core", 5000, (200, 6), (100, 0), 1, "first"),
+        ("core", 5000, (100, 3), (50, 0), -1, "first-moved"),
+        ("core", 5000, (50, 0), (100, 3), -1, "second"),
+        ("core", 5000, (100, 0), (100, 1), BEFORE, "second"),
+        ("core", 5000, (942, 0), (4221, 600), BEFORE, "first"),
+        ("core", 5000, (4221, 600), (942, 0), BEFORE, "second"),
+        ("core", 5000, (942, 0), (4221, 600), -1, "second"),
+        ("core", 5000, (100, 0), (100, 600), BEFORE, "second"),
+        ("core", 5000, (100, 600), (100, 0), BEFORE, "first"),
+        ("core", 5000, (100, 0), (200, 600), 601, "second"),
+        ("core", 5000, (200, 600), (100, 0), 601, "first"),
     ],
     ids=[
         "drift-earlier",
         "drift-later",
         "next-window",
+        "next-window-after-reset",
         "search-rollover",
         "same-window-plus-5",
         "same-window-minus-5",
         "new-window-plus-6",
         "stale-minus-6",
+        "stale-minus-6-expired",
+        "expired-joins-open",
+        "open-joins-expired",
         "tie-drift",
+        "two-counters",
+        "two-counters-reversed",
+        "two-counters-after-reset",
+        "same-ratio",
+        "same-ratio-reversed",
+        "all-expired",
+        "all-expired-reversed",
     ],
 )
 def test_merge_window(
-    clock: list[datetime],
+    monkeypatch: pytest.MonkeyPatch,
     resource: str,
     limit: int,
     first: tuple[int, int],
     second: tuple[int, int],
+    start: int,
     expected: str,
 ) -> None:
+    clock = _set_clock(monkeypatch, RESET_AT + timedelta(seconds=start))
     for remaining, offset in (first, second):
         record_rate_limit(
             HOST,
@@ -253,6 +288,55 @@ def test_merge_window(
         "first": _status(limit, *first, clock[0]),
     }[expected]
     assert get_rate_limit_status()[resource] == expected_status
+
+
+def _record_core(remaining: int, offset: int, limit: int = 5000) -> None:
+    """Record one ``core`` response with reset ``RESET + offset``."""
+    record_rate_limit(
+        HOST,
+        _headers(
+            limit=str(limit),
+            remaining=str(remaining),
+            used=str(limit - remaining),
+            reset=RESET + offset,
+        ),
+    )
+
+
+def test_expiry_on_read_keeps_record_pruned_on_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_clock(monkeypatch, RESET_AT - timedelta(seconds=2))
+    _record_core(100, 0)
+    _record_core(200, 600)
+
+    status = get_rate_limit_status()["core"]
+    assert status.reset_at == RESET_AT + timedelta(seconds=600)
+    assert len(rate_limit_status._records[(HOST, "core")]) == 2
+
+    _record_core(150, 600)
+    assert len(rate_limit_status._records[(HOST, "core")]) == 1
+
+
+def test_zero_limit_ranked_last(clock: list[datetime]) -> None:
+    _record_core(0, 0, limit=0)
+    _record_core(4999, 600)
+
+    status = get_rate_limit_status()["core"]
+    assert status.limit == 5000
+    assert status.remaining == 4999
+
+
+def test_response_joins_closest_window(clock: list[datetime]) -> None:
+    _record_core(100, 0)
+    _record_core(200, 6)
+    _record_core(50, 2)
+
+    windows = rate_limit_status._records[(HOST, "core")]
+    assert {(w.remaining, int(w.reset_at.timestamp()) - RESET) for w in windows} == {
+        (50, 2),
+        (200, 6),
+    }
 
 
 def test_returned_mapping_is_a_copy() -> None:
