@@ -24,6 +24,7 @@ from mcp_workspace.github_operations.issues.cache import (
     get_all_cached_issues,
 )
 from mcp_workspace.github_operations.issues.cache_dependencies import (
+    BlockedSearch,
     blocked_search_query,
     reread_newly_blocked_issues,
 )
@@ -117,14 +118,19 @@ def _item(number: int, repo: str = "owner/repo", is_pr: bool = False) -> Any:
 
 
 class _Results:
-    """Stand-in for PaginatedList: totalCount is known only after iterating."""
+    """Stand-in for PaginatedList: page metadata is known only after iterating."""
 
     def __init__(
-        self, items: list[Any], total: int, error: Exception | None = None
+        self,
+        items: list[Any],
+        total: int,
+        error: Exception | None = None,
+        incomplete: bool = False,
     ) -> None:
         self._items = items
         self._total = total
         self._error = error
+        self._incomplete = incomplete
         self._iterated = False
 
     def __iter__(self) -> Iterator[Any]:
@@ -137,6 +143,11 @@ class _Results:
     def totalCount(self) -> int:  # pylint: disable=invalid-name  # PyGithub name
         assert self._iterated, "totalCount read before iterating"
         return self._total
+
+    @property
+    def incomplete_results(self) -> bool:
+        assert self._iterated, "incomplete_results read before iterating"
+        return self._incomplete
 
 
 def _rate_limit() -> GithubException:
@@ -158,7 +169,7 @@ class TestSearchBlockedNumbers:
         with patch(
             f"{_MODULE}.search_issues_advanced", return_value=_Results([_item(7)], 1)
         ) as search:
-            assert real_search(manager, _REPO) == [7]
+            assert real_search(manager, _REPO) == BlockedSearch([7], True)
 
         search.assert_called_once_with(
             manager._github_client,
@@ -178,9 +189,11 @@ class TestSearchBlockedNumbers:
         with patch(
             f"{_MODULE}.search_issues_advanced", return_value=_Results(items, 4)
         ):
-            assert real_search(Mock(), _REPO) == [1, 4]
+            assert real_search(Mock(), _REPO) == BlockedSearch([1, 4], True)
 
-    def test_more_than_100_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_more_than_100_incomplete_with_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
         items = [_item(n) for n in range(1, 101)]
         with (
             patch(
@@ -191,8 +204,23 @@ class TestSearchBlockedNumbers:
         ):
             result = real_search(Mock(), _REPO)
 
-        assert len(result) == 100
+        assert len(result.numbers) == 100
+        assert result.complete is False
         assert any("150" in r.getMessage() for r in caplog.records)
+
+    def test_incomplete_results_flag_with_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with (
+            patch(
+                f"{_MODULE}.search_issues_advanced",
+                return_value=_Results([_item(7)], 1, incomplete=True),
+            ),
+            caplog.at_level(logging.WARNING, logger=_MODULE),
+        ):
+            assert real_search(Mock(), _REPO) == BlockedSearch([7], False)
+
+        assert any(r.levelno == logging.WARNING for r in caplog.records)
 
     def test_server_error_returns_empty_with_warning(
         self, caplog: pytest.LogCaptureFixture
@@ -205,7 +233,7 @@ class TestSearchBlockedNumbers:
             ),
             caplog.at_level(logging.WARNING, logger=_MODULE),
         ):
-            assert real_search(Mock(), _REPO) == []
+            assert real_search(Mock(), _REPO) == BlockedSearch([], False)
 
         assert any("search failed" in r.getMessage() for r in caplog.records)
 
@@ -221,7 +249,7 @@ class TestSearchBlockedNumbers:
             patch(f"{_MODULE}.search_issues_advanced", side_effect=error),
             caplog.at_level(logging.WARNING, logger=_MODULE),
         ):
-            assert real_search(Mock(), _REPO) == []
+            assert real_search(Mock(), _REPO) == BlockedSearch([], False)
 
         assert any("search rate limit" in r.getMessage() for r in caplog.records)
 
@@ -231,7 +259,7 @@ class TestNewlyBlockedThroughCache:
 
     @pytest.fixture(autouse=True)
     def _search_returns_7(self, monkeypatch: pytest.MonkeyPatch) -> Mock:
-        search = Mock(return_value=[7])
+        search = Mock(return_value=BlockedSearch([7], True))
         monkeypatch.setattr(f"{_MODULE}.search_blocked_numbers", search)
         return search
 
@@ -340,7 +368,8 @@ class TestRereadNewlyBlockedIssues:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            f"{_MODULE}.search_blocked_numbers", lambda *_a, **_k: [7, 8, 7]
+            f"{_MODULE}.search_blocked_numbers",
+            lambda *_a, **_k: BlockedSearch([7, 8, 7], True),
         )
         manager = Mock()
         manager.get_issue.side_effect = lambda n: _issue(n, blocked_by_open=1)
@@ -354,7 +383,10 @@ class TestRereadNewlyBlockedIssues:
         assert cache_data.get("cached_at", {})["8"] == _OLD_STAMP
 
     def test_skip_keys_respected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(f"{_MODULE}.search_blocked_numbers", lambda *_a, **_k: [7])
+        monkeypatch.setattr(
+            f"{_MODULE}.search_blocked_numbers",
+            lambda *_a, **_k: BlockedSearch([7], True),
+        )
         manager = Mock()
         cache_data = _seed({"7": _issue(7)})
 

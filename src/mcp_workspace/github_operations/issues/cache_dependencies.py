@@ -11,7 +11,7 @@ cache holds it as unblocked (``reread_newly_blocked_issues``).
 import logging
 from datetime import datetime
 from itertools import islice
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from mcp_workspace.utils.repo_identifier import RepoIdentifier
 from mcp_workspace.utils.timezone_utils import format_for_cache
@@ -29,6 +29,18 @@ logger = logging.getLogger(__name__)
 
 # One search page; GitHub's maximum page size.
 _SEARCH_LIMIT = 100
+
+
+class BlockedSearch(NamedTuple):
+    """Result of the is:blocked search.
+
+    ``complete`` is False when the search failed, returned more than one page,
+    or GitHub reported ``incomplete_results``: a number missing from
+    ``numbers`` then proves nothing.
+    """
+
+    numbers: list[int]
+    complete: bool
 
 
 def _reread_keys(
@@ -136,19 +148,24 @@ def blocked_search_query(repo_identifier: RepoIdentifier) -> str:
 
 def search_blocked_numbers(
     issue_manager: "IssueManager", repo_identifier: RepoIdentifier
-) -> list[int]:
+) -> BlockedSearch:
     """Return the numbers of open issues in this repo that have an open blocker.
 
     One advanced search, one page of 100. A failure, including a search rate
-    limit, logs a warning and returns ``[]``: raising a rate limit here would
-    stop the caller's whole run for a best-effort step.
+    limit, logs a warning and returns ``BlockedSearch([], False)``: raising a
+    rate limit here would stop the caller's whole run for a best-effort step.
+    A page with more than 100 results, or one GitHub marks
+    ``incomplete_results: true``, logs a warning and returns the listed
+    numbers with ``complete=False``.
 
     Args:
         issue_manager: IssueManager whose client sends the search
         repo_identifier: Repository to search
 
     Returns:
-        Issue numbers in this repository, pull requests excluded.
+        ``BlockedSearch``: ``numbers`` holds the issue numbers in this
+        repository, pull requests excluded; ``complete`` False means a number
+        missing from ``numbers`` proves nothing.
     """
     query = blocked_search_query(repo_identifier)
     client = issue_manager._github_client  # pylint: disable=protected-access
@@ -157,9 +174,11 @@ def search_blocked_numbers(
             client, query, None, None, per_page=_SEARCH_LIMIT
         )
         items = list(islice(results, _SEARCH_LIMIT))
-        # totalCount comes from the page already fetched only after iterating;
-        # read earlier, it sends a request of its own.
+        # totalCount and incomplete_results come from the page already fetched
+        # only after iterating; read earlier, they send a request of their own.
         total = results.totalCount
+        # ``is True``: PyGithub returns None when the key is absent.
+        incomplete = results.incomplete_results is True
     except Exception as e:  # pylint: disable=broad-exception-caught  # best-effort step, never fails the refresh
         reason = (
             "search rate limit"
@@ -170,17 +189,19 @@ def search_blocked_numbers(
             f"Blocked-issue {reason} for {repo_identifier.full_name}: {e}; "
             "skipping the newly-blocked re-read"
         )
-        return []
+        return BlockedSearch([], False)
 
-    if total > _SEARCH_LIMIT:
+    complete = total <= _SEARCH_LIMIT and not incomplete
+    if not complete:
         logger.warning(
-            f"{total} blocked issues in {repo_identifier.full_name}; "
-            f"only the first {_SEARCH_LIMIT} checked"
+            f"Blocked-issue search for {repo_identifier.full_name} not complete "
+            f"({total} results, page limit {_SEARCH_LIMIT}, "
+            f"incomplete_results={incomplete})"
         )
     full_name = repo_identifier.full_name.lower()
     # pull_request is read from _rawData: the attribute is completed lazily and
     # could send a GET per item.
-    return [
+    numbers = [
         item.number
         for item in items
         if repo_full_name_from_api_url(item.repository_url).lower() == full_name
@@ -188,6 +209,7 @@ def search_blocked_numbers(
             "pull_request"
         )
     ]
+    return BlockedSearch(numbers, complete)
 
 
 def reread_newly_blocked_issues(
@@ -214,7 +236,7 @@ def reread_newly_blocked_issues(
     """
     issues = cache_data["issues"]
     keys: list[str] = []
-    for number in search_blocked_numbers(issue_manager, repo_identifier):
+    for number in search_blocked_numbers(issue_manager, repo_identifier).numbers:
         key = str(number)
         if (
             key in issues

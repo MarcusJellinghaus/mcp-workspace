@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from mcp_workspace.github_operations.issues import IssueData
+from mcp_workspace.github_operations.issues.cache_dependencies import BlockedSearch
 from mcp_workspace.github_operations.issues.cache_links import link_action
 from mcp_workspace.github_operations.issues.types import IssueParentData
 
@@ -315,7 +316,7 @@ class TestRereadKeysTrigger:
         monkeypatch.setattr(
             "mcp_workspace.github_operations.issues.cache_dependencies"
             ".search_blocked_numbers",
-            lambda *_a, **_k: [2],
+            lambda *_a, **_k: BlockedSearch([2], True),
         )
         manager = mock_cache_issue_manager
         manager._list_issues_no_error_handling.return_value = []
