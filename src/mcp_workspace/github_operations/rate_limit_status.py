@@ -87,10 +87,10 @@ def _merge(
     to the new one. When the old record is kept, only ``observed_at`` moves
     forward.
 
-    Expiry guard: a response that has already expired never replaces a window
-    that is still open, even with a lower ``remaining``; the open window is
-    kept and only ``observed_at`` moves. Otherwise the low counter would be
-    lost, or the budget would look reset too early.
+    Expiry guard, both ways: when exactly one of the two has expired, the open
+    one is kept, whatever the ``remaining``; if that is the stored window, only
+    ``observed_at`` moves. Otherwise the low counter would be lost, or the
+    budget would look reset too early.
 
     Expired windows are then dropped (see ``_live``).
 
@@ -106,8 +106,12 @@ def _merge(
     if near:
         closest = min(near, key=lambda i: abs(windows[i].reset_at - new.reset_at))
         old = rest.pop(closest)
-        expired_over_open = old.reset_at > now >= new.reset_at
-        if new.remaining > old.remaining or expired_over_open:
+        old_open = old.reset_at > now
+        if old_open != (new.reset_at > now):
+            keep_old = old_open
+        else:
+            keep_old = new.remaining > old.remaining
+        if keep_old:
             new = old._replace(observed_at=new.observed_at)
     return _live([*rest, new], now)
 
