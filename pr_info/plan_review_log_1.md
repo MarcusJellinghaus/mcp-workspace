@@ -22,3 +22,23 @@ applied
 applied
 applied
 applied
+
+## Round 2 — 2026-12-25
+
+**Findings**:
+
+pr_info/steps/step_1.md:89 — medium — Moving the timeline request from `graphql_query` to `requestJsonAndCheck` leaves the existing `graphql_query.assert_not_called()` and call-count guards in `test_branch_manager_resolve.py`, `test_branch_manager_pr_fallback_a.py` and `test_branch_manager_pr_fallback_b.py` checking nothing, so they pass even when the timeline is queried. The step should say to point those guards at `requestJsonAndCheck`. It also says "the rate-limit tests" without saying which ones: limit it to the timeline tests. The linked-branch rate-limit tests (`test_linked_query_rate_limited_body_raises`, `test_get_linked_branches_rate_limited_body_returns_empty`) must stay on `graphql_query`, because the linked-branch query still uses it.
+pr_info/steps/step_1.md:14 — medium — `branch_manager.py` is at 694 of 750 lines. This step adds two query fields, a function-local import, the `requestJsonAndCheck` call, rate-limit handling, the error-path check, the new `_issue_timeline_prs` helper and longer docstrings, which comes to about 740–750 lines and can fail the file-size check. "Keep the addition compact" is not a plan. Put the filter as a module-level function in a module that has room, for example `branch_naming.py` next to `branch_belongs_to_issue`, and say so in WHERE and in the summary's file table.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_1.md (around line 89): the timeline request now goes through `requestJsonAndCheck`, so the old guards on `graphql_query` would pass even when the timeline is queried. Tell the implementer to move the `assert_not_called()` and call-count guards in `test_branch_manager_resolve.py`, `test_branch_manager_pr_fallback_a.py` and `test_branch_manager_pr_fallback_b.py` that check the timeline query onto `requestJsonAndCheck`. Replace the vague 'the rate-limit tests' with the timeline rate-limit tests by name. Say explicitly that `test_linked_query_rate_limited_body_raises` and `test_get_linked_branches_rate_limited_body_returns_empty` stay on `graphql_query`, because the linked-branch query still uses it.
+- In pr_info/steps/step_1.md (around line 14): replace 'keep the addition compact' with a concrete placement that keeps `branch_manager.py` under its 750-line limit. Put the timeline-PR filter (the `_issue_timeline_prs` logic) in a module-level function in `branch_naming.py`, next to `branch_belongs_to_issue`. Update the step's WHERE section and the file table in the summary to match.
+
+**Changes**:
+
+applied
+applied
+applied
