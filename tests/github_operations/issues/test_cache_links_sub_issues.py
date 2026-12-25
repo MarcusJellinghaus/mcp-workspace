@@ -13,6 +13,7 @@ from mcp_workspace.github_operations.issues.types import IssueParentData
 
 from ._sub_issue_cache_helpers import (
     _LATER,
+    _NOW_STR,
     _OLD_STAMP,
     _RECENT,
     _STALE_STAMP,
@@ -332,6 +333,58 @@ class TestRereadKeysTrigger:
 
         manager.get_issue.assert_called_once_with(2)
         manager.list_sub_issue_refs.assert_called_once_with("owner/repo", 1)
+
+    def test_two_refreshes_in_a_row(
+        self,
+        mock_cache_issue_manager: Mock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Expired blocked children are read once; young and listed, not again."""
+        monkeypatch.setattr(
+            "mcp_workspace.github_operations.issues.cache_dependencies"
+            ".search_blocked_numbers",
+            lambda *_a, **_k: BlockedSearch([2, 3], True),
+        )
+        manager = mock_cache_issue_manager
+        cache_file = tmp_path / "cache.json"
+        manager._list_issues_no_error_handling.return_value = []
+        children = [
+            _issue(
+                n,
+                parent=_parent(1),
+                blocked_open=1,
+                blocked_total=1,
+                blocked_by=[_ref_data(5)],
+                blocked_by_listed={"open": 1, "total": 1},
+            )
+            for n in (2, 3)
+        ]
+        _reads(manager, *children)
+        manager.list_sub_issue_refs.return_value = [_ref(2), _ref(3)]
+        parent = _issue(
+            1,
+            sub_total=2,
+            sub_completed=0,
+            **_sub_listed(2, 0, [_ref_data(2), _ref_data(3)]),
+        )
+
+        _, saved = _run(
+            cache_file,
+            manager,
+            _seed({"1": parent, "2": children[0], "3": children[1]}),
+        )
+
+        assert sorted(c.args[0] for c in manager.get_issue.call_args_list) == [2, 3]
+        manager.list_sub_issue_refs.assert_called_once_with("owner/repo", 1)
+        assert saved["cached_at"]["2"] == _NOW_STR
+        assert saved["cached_at"]["3"] == _NOW_STR
+
+        manager.reset_mock()
+        _run(cache_file, manager, None, now=_LATER)
+
+        manager.get_issue.assert_not_called()
+        manager.list_sub_issue_refs.assert_not_called()
 
     def test_put_back_session_issue_triggers_parent(
         self, mock_cache_issue_manager: Mock, tmp_path: Path

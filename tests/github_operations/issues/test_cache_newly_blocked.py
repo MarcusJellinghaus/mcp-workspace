@@ -26,7 +26,6 @@ from mcp_workspace.github_operations.issues.cache import (
 from mcp_workspace.github_operations.issues.cache_dependencies import (
     BlockedSearch,
     blocked_search_query,
-    reread_newly_blocked_issues,
 )
 from mcp_workspace.github_operations.issues.cache_dependencies import (
     search_blocked_numbers as real_search,
@@ -312,7 +311,7 @@ class TestNewlyBlockedThroughCache:
     def test_issue_reread_as_blocked_not_read_twice(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
-        """The blocked re-read finds #7 unblocked; the search still lists it."""
+        """#7 is cached as blocked past the age limit and listed: read once."""
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
         mock_cache_issue_manager.get_issue.return_value = _issue(7, blocked_by_open=0)
 
@@ -359,38 +358,3 @@ class TestNewlyBlockedThroughCache:
 
         _search_returns_7.assert_not_called()
         mock_cache_issue_manager.get_issue.assert_not_called()
-
-
-class TestRereadNewlyBlockedIssues:
-    """Direct tests of reread_newly_blocked_issues."""
-
-    def test_duplicate_numbers_read_once_and_keys_returned(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            f"{_MODULE}.search_blocked_numbers",
-            lambda *_a, **_k: BlockedSearch([7, 8, 7], True),
-        )
-        manager = Mock()
-        manager.get_issue.side_effect = lambda n: _issue(n, blocked_by_open=1)
-        cache_data = _seed({"7": _issue(7), "8": _issue(8, blocked_by_open=2)})
-
-        result = reread_newly_blocked_issues(manager, _REPO, cache_data, set(), _NOW)
-
-        assert result == {"7"}
-        manager.get_issue.assert_called_once_with(7)
-        assert cache_data.get("cached_at", {})["7"] == _NOW_STR
-        assert cache_data.get("cached_at", {})["8"] == _OLD_STAMP
-
-    def test_skip_keys_respected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            f"{_MODULE}.search_blocked_numbers",
-            lambda *_a, **_k: BlockedSearch([7], True),
-        )
-        manager = Mock()
-        cache_data = _seed({"7": _issue(7)})
-
-        result = reread_newly_blocked_issues(manager, _REPO, cache_data, {"7"}, _NOW)
-
-        assert result == set()
-        manager.get_issue.assert_not_called()
