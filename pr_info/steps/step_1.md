@@ -75,7 +75,7 @@ New section at the top of `docs/release-notes.md`, same style as the others:
 ```
 ## Next minor release — IssueManager.find_issue (#530)
 
-- `IssueManager.find_issue(n)`: returns the issue like `get_issue_or_raise`, or `None` when GitHub answers the issue read with 404 or 410, without a log line above DEBUG. Every other failure (invalid number, inaccessible repository, transferred issue, rate limit, 403, 5xx, network) raises and is logged as in `get_issue_or_raise`. Pull request numbers are accepted.
+- `IssueManager.find_issue(n)`: returns the issue like `get_issue_or_raise`, or `None` when GitHub answers the issue read with 404 or 410, with nothing logged at WARNING or above. Every other failure (invalid number, inaccessible repository, transferred issue, rate limit, 403, 5xx, network) raises and is logged as in `get_issue_or_raise`. Pull request numbers are accepted.
 - Limit: if access to the repository is lost after it was cached, the issue read's 404 also returns `None`.
 ```
 
