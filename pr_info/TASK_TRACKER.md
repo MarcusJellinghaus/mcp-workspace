@@ -23,6 +23,13 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ## Tasks
 
-<!-- Tasks populated from pr_info/steps/ by prepare_task_tracker -->
+### Step 1: `IssueManager.find_issue` — returns None for 404/410 ([step_1.md](./steps/step_1.md))
+
+- [ ] Implementation: tests (`TestFindIssue`, 404-logs-ERROR test in `TestGetIssueOrRaise`) + `find_issue`, docstring updates, release-notes entry
+- [ ] Quality checks — fix all issues
+- [ ] Commit message prepared
 
 ## Pull Request
+
+- [ ] PR review: review the full branch diff against the base branch and address findings
+- [ ] PR summary prepared
