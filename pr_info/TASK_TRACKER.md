@@ -25,9 +25,9 @@ This tracks **Feature Implementation** consisting of multiple **Tasks**.
 
 ### Step 1: `IssueManager.find_issue` — returns None for 404/410 ([step_1.md](./steps/step_1.md))
 
-- [ ] Implementation: tests (`TestFindIssue`, 404-logs-ERROR test in `TestGetIssueOrRaise`) + `find_issue`, docstring updates, release-notes entry
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation: tests (`TestFindIssue`, 404-logs-ERROR test in `TestGetIssueOrRaise`) + `find_issue`, docstring updates, release-notes entry
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

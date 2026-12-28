@@ -3,12 +3,15 @@
 This module provides the IssueReadsMixin class containing the raising issue
 reads used by the issue cache, the tools and external callers. None of them is
 wrapped in ``_handle_github_errors``: errors propagate and the caller decides
-how a failure is handled.
+how a failure is handled. Only ``find_issue`` turns one failure into a value:
+it returns None when GitHub answers the issue read with 404 or 410, and raises
+everything else.
 """
 
 import functools
 from typing import TYPE_CHECKING
 
+from github.GithubException import GithubException
 from github.Issue import Issue
 from github.IssueComment import IssueComment
 from github.PaginatedList import PaginatedList
@@ -58,7 +61,11 @@ def _issue_refs(
 
 
 class IssueReadsMixin:
-    """Mixin providing raising issue reads for the cache, tools and callers."""
+    """Mixin providing raising issue reads for the cache, tools and callers.
+
+    ``find_issue`` returns None for a 404/410 on the issue read; every other
+    failure, and every failure of the other reads, raises.
+    """
 
     @log_function_call
     def list_sub_issue_refs(
@@ -90,7 +97,10 @@ class IssueReadsMixin:
     def _read_issue(  # type: ignore[misc]  # mixin self-type; decorated siblings hide the same check
         self: "IssueManager", issue_number: int, reject_pull_request: bool = False
     ) -> IssueData:
-        """Fetch one issue and convert it; shared by both raising issue reads.
+        """Fetch one issue and convert it.
+
+        Shared by ``get_issue_or_raise``, ``_get_issue_no_error_handling`` and
+        ``find_issue``, which turns a 404/410 into None.
 
         Args:
             issue_number: Issue number to read.
@@ -225,6 +235,44 @@ class IssueReadsMixin:
                 exist.
         """  # noqa: DOC502  # raised inside _read_issue
         return self._read_issue(issue_number)
+
+    @log_function_call
+    def find_issue(self: "IssueManager", issue_number: int) -> IssueData | None:
+        """Read one issue, or return None when it does not exist.
+
+        Accepts pull request numbers, as ``get_issue_or_raise`` does. A missing
+        issue logs nothing at WARNING or above; every other failure raises and
+        is logged as in ``get_issue_or_raise``.
+
+        Limit: if access to the repository is lost after it was looked up and
+        cached, GitHub also answers the issue read with 404, so this returns
+        None; no extra request tells the two apart.
+
+        Args:
+            issue_number: Issue number to read.
+
+        Returns:
+            IssueData as from ``get_issue_or_raise``, or None when GitHub
+            answered the issue read with 404 or 410.
+
+        Raises:
+            ValueError: If the number is invalid.
+            RuntimeError: If the repository cannot be accessed; the message
+                carries the reason.
+            IssueIdentityMismatchError: If GitHub returns an issue from another
+                repository (the issue was transferred) or with a different number.
+            GithubException: From PyGithub, for any status other than 404/410
+                (e.g. 403, rate limit, 5xx).
+        """  # noqa: DOC502  # raised inside _read_issue
+        # Not get_issue_or_raise: its decorator logs the 404 at ERROR first.
+        # Not get_issue: it hides 5xx and network errors as well.
+        try:
+            return self._read_issue(issue_number)
+        except GithubException as e:
+            # Checked by status: 410 has no exception class of its own.
+            if e.status in (404, 410):
+                return None
+            raise
 
     def _get_issue_no_error_handling(  # type: ignore[misc]  # mixin self-type; decorated siblings hide the same check
         self: "IssueManager", issue_number: int

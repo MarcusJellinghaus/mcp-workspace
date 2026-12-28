@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — IssueManager.find_issue (#530)
+
+- `IssueManager.find_issue(n)`: returns the issue like `get_issue_or_raise`, or `None` when GitHub answers the issue read with 404 or 410, with nothing logged at WARNING or above. Every other failure (invalid number, inaccessible repository, transferred issue, rate limit, 403, 5xx, network) raises and is logged as in `get_issue_or_raise`. Pull request numbers are accepted.
+- Limit: if access to the repository is lost after it was cached, the issue read's 404 also returns `None`.
+
 ## Next minor release — search: join overlapping context blocks (#526)
 
 - `search_files` / `search_reference_files` with `context_lines > 0`: blocks of one file that overlap or touch are joined into one entry. A joined block adds `lines` with every matching line number (`line` is the first); a single match keeps its shape. `context_lines=0` output is unchanged.
