@@ -102,11 +102,14 @@ def _base_and_rebase(
     branch: str,
     issue_data: IssueData | None,
     default_branch: str | None,
+    pr_base: str | None = None,
 ) -> tuple[str, str | None, int | None, bool | None, str]:
     """Determine the base branch and the rebase state.
 
     Order: a malformed issue section (surfaced, never replaced), the issue's
-    Base Branch section, the open PR's base, the default branch.
+    Base Branch section, ``pr_base`` (the base of a PR target) or else the
+    base of the branch's open PR, the default branch. A given ``pr_base``
+    skips the lookup by head branch, which could return another PR.
 
     Returns:
         Tuple of (base label, detected base or None, malformed issue number
@@ -120,6 +123,7 @@ def _base_and_rebase(
 
     base = (
         (issue_data.get("base_branch") if issue_data else None)
+        or pr_base
         or _pr_base_or_none(pr_manager, branch)
         or default_branch
     )
@@ -186,8 +190,15 @@ def collect_remote_branch_status(  # pylint: disable=too-many-locals
             else (None, None, None, False)
         )
 
+        pull_request = target.pull_request
         base_branch, base_branch_result, base_error_issue, rebase_needed, reason = (
-            _base_and_rebase(pr_manager, branch, issue_data, default_branch)
+            _base_and_rebase(
+                pr_manager,
+                branch,
+                issue_data,
+                default_branch,
+                pr_base=pull_request.base_branch if pull_request else None,
+            )
         )
 
         linked_status, linked_branches, linked_issue, closing_pr = (
@@ -203,7 +214,13 @@ def collect_remote_branch_status(  # pylint: disable=too-many-locals
         )
 
         pr = _collect_pr_section(
-            pr_manager, branch, ci_status, rebase_needed, reason, trusted
+            pr_manager,
+            branch,
+            ci_status,
+            rebase_needed,
+            reason,
+            trusted,
+            pr_number=pull_request.pr.number if pull_request else None,
         )
 
         report_data: dict[str, Any] = {
