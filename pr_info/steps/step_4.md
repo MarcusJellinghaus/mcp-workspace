@@ -11,7 +11,7 @@
 - `tests/toolset/test_replace_in_files.py` (new)
 - `tests/toolset/tool_schemas/replace_in_files.json` (new)
 - `tests/toolset/test_toolset.py`, `tests/test_tool_descriptions.py`,
-  `tests/test_path_separator_invariant.py`
+  `tests/test_path_separator_invariant.py`, `tests/test_file_access_tools.py`
 
 ## WHAT
 
@@ -66,5 +66,13 @@ return run_replace(...)     # synchronous, inside the locks
   default true), `expected_count` (integer or null, default null).
 - `test_path_separator_invariant.py`: add a `_call_replace_in_files` preview to
   `GUARDED_TOOLS`, narrowed to the file-list lines.
+- `test_file_access_tools.py`: dedicated cases through the registered tool (`make_tools`,
+  awaited). Do not add it to `WRITE_TOOLS`: that matrix expects the exact single-path
+  refusal message.
+  - read-only file with matches: the preview lists it as refused; the real run raises
+    `ValueError` and writes nothing
+  - hidden ignored file, named by the glob: `0 matches`, file unchanged
+  - exposed read-write ignored file: written
+  - invalid rules file: the real run is refused, nothing written
 
 Slow or integration tests: none.

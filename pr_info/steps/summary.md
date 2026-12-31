@@ -20,7 +20,7 @@ Reused, not rebuilt:
 | Glob matching | `search._match_glob`, `search._glob_note` |
 | Write check per file | `file_access.require_access` |
 | Main line ending | `line_endings.target_newline` |
-| Writing | `byte_writer.write_bytes_atomically`, then `os.chmod` to the old mode |
+| Writing | `byte_writer.write_bytes_atomically`, extended with an optional `mode` |
 | Tracked files | `checkout_render.open_checkout` + `CheckoutRepo.read_index` |
 | Size limit, skip cap | `search_limits.RESULT_CHAR_LIMIT`, `SKIPPED_LIMIT` |
 
@@ -47,8 +47,8 @@ Choices the issue leaves open:
 - A file without write permission on disk counts as read-only.
 - A read-only file with matches refuses the real run, also if its content would not change.
 - Without a git repository the reply says so once instead of marking every file.
-- Permissions are restored right after the swap, so a mode-600 file has default permissions
-  for a moment.
+- The old mode is set on the temp file before the swap, so a file never has other
+  permissions than before.
 
 ## Files
 
@@ -58,11 +58,14 @@ Choices the issue leaves open:
 | `tests/file_tools/test_replace.py` | new: matching | 1 |
 | `tests/file_tools/test_replace_preview.py` | new: preview | 2 |
 | `tests/file_tools/test_replace_write.py` | new: real run | 3 |
+| `src/mcp_workspace/file_tools/byte_writer.py` | optional `mode` | 3 |
+| `tests/file_tools/test_byte_writer.py` | mode behaviour | 3 |
 | `src/mcp_workspace/git_operations/checkout_render.py` | module docstring only | 3 |
 | `src/mcp_workspace/toolset/write.py` | register the tool | 4 |
 | `tests/toolset/test_replace_in_files.py` | new | 4 |
 | `tests/toolset/tool_schemas/replace_in_files.json` | new | 4 |
 | `tests/toolset/test_toolset.py` | add tool | 4 |
+| `tests/test_file_access_tools.py` | access-rule cases for the tool | 4 |
 | `tests/test_tool_descriptions.py` | add tool | 4 |
 | `tests/test_path_separator_invariant.py` | add tool | 4 |
 | `README.md`, `SECURITY.md`, `.claude/CLAUDE.md` | document | 5 |
