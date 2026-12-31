@@ -2,6 +2,8 @@
 # <level> <gitignore pattern>; levels: read-only, read-write; last match wins
 read-write  /.scratch/
 read-only   /.mcp.json
+read-only   /.mcp.linux.json
+read-only   /.mcp.macos.json
 read-only   /.mcp-file-access
 read-only   /.vscodeclaude_status.txt
 read-only   /.claude/settings.json
