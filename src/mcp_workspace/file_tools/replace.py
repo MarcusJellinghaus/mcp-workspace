@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mcp_workspace.file_tools.access_rules import access_rules_warning
+from mcp_workspace.file_tools.byte_writer import write_bytes_atomically
 from mcp_workspace.file_tools.file_access import (
     FileAccess,
     list_accessible_files,
@@ -16,6 +17,7 @@ from mcp_workspace.file_tools.line_endings import target_newline
 from mcp_workspace.file_tools.path_utils import normalize_path
 from mcp_workspace.file_tools.search import _glob_note, _match_glob
 from mcp_workspace.file_tools.search_limits import RESULT_CHAR_LIMIT, SKIPPED_LIMIT
+from mcp_workspace.utils.git_paths import fold_path
 
 # Only these end a line; str.splitlines() would also split at form feeds and
 # Unicode separators. The group keeps the breaks, so they are put back unchanged.
@@ -310,16 +312,20 @@ def _fit_lines(lines: list[str], budget: int) -> list[str]:
     return [*lines[:kept], f"… {len(lines) - kept} more files"]
 
 
-def _file_lines(changes: list[FileChange]) -> list[str]:
+def _file_lines(
+    changes: list[FileChange], untracked: set[str] | None = None
+) -> list[str]:
     """List the files with their match counts.
 
     Returns:
         One line per file, in the given order.
     """
     width = min(_PATH_WIDTH, max((len(change.path) for change in changes), default=0))
+    hidden = untracked or set()
     return [
         f"{change.path:<{width}}   {change.count}"
         + (" (unchanged)" if change.new == change.old else "")
+        + (" (not shown by git diff)" if change.path in hidden else "")
         for change in changes
     ]
 
@@ -368,11 +374,7 @@ def format_preview(targets: Targets, plan: Plan, expected_count: int | None) -> 
     """
     changes = sorted(plan.changes, key=lambda change: -change.count)
     found = sum(change.count for change in changes)
-    refused = [
-        f"  {change.path}: {change.refusal}"
-        for change in plan.changes
-        if change.refusal is not None
-    ]
+    refused = _refused_lines(plan)
     header = (
         f"Preview, nothing written: {found} matches in {len(changes)} files"
         if found
@@ -380,8 +382,7 @@ def format_preview(targets: Targets, plan: Plan, expected_count: int | None) -> 
     )
 
     rest = _sample_lines(changes)
-    rest += [note[:_NOTE_CHARS] for note in targets.notes]
-    rest += _skipped_lines(plan.skipped)
+    rest += _info_lines(targets, plan)
     if refused:
         rest.append("The real run will be refused, no write access:")
         rest += _fit_lines(refused, _SECTION_CHARS)
@@ -390,6 +391,192 @@ def format_preview(targets: Targets, plan: Plan, expected_count: int | None) -> 
     if found and not refused:
         rest.append(f"To write: dry_run=false, expected_count={found}")
 
+    return _join_reply(header, _file_lines(changes), rest)
+
+
+def _refused_lines(plan: Plan) -> list[str]:
+    """List the files that may not be written.
+
+    Returns:
+        One line per refused file, with the reason.
+    """
+    return [
+        f"  {change.path}: {change.refusal}"
+        for change in plan.changes
+        if change.refusal is not None
+    ]
+
+
+def _info_lines(targets: Targets, plan: Plan) -> list[str]:
+    """Collect what preview and real run both report besides the matches.
+
+    Returns:
+        The notes about the listing and the skipped files.
+    """
+    notes = [note[:_NOTE_CHARS] for note in targets.notes]
+    return notes + _skipped_lines(plan.skipped)
+
+
+def _join_reply(header: str, files: list[str], rest: list[str]) -> str:
+    """Join a reply, cutting the file list to stay within the limit.
+
+    Returns:
+        At most ``RESULT_CHAR_LIMIT`` characters.
+    """
     # The two extra characters join the file list to its neighbours
     budget = RESULT_CHAR_LIMIT - len("\n".join([header, *rest])) - 2
-    return "\n".join([header, *_fit_lines(_file_lines(changes), budget), *rest])
+    return "\n".join([header, *_fit_lines(files, budget), *rest])
+
+
+def _untracked(project_dir: Path, paths: list[str]) -> set[str] | None:
+    """Find the paths whose changes ``git diff`` does not show.
+
+    Returns:
+        The paths that are not in the index, or None without a git repository.
+
+    Raises:
+        ValueError: If git fails to open the repository or read its index.
+    """  # noqa: DOC502 - raised by open_checkout / read_index
+    # Lazy import: keeps GitPython off the server startup import path
+    from mcp_workspace.git_operations.checkout_render import (  # pylint: disable=import-outside-toplevel
+        open_checkout,
+    )
+
+    with open_checkout(project_dir, None) as checkout:
+        if checkout is None:
+            return None
+        index = checkout.read_index()
+    return {path for path in paths if fold_path(path) not in index}
+
+
+def _write_changes(project_dir: Path, changes: list[FileChange]) -> None:
+    """Write every new content, or leave all files as they were.
+
+    Args:
+        project_dir: Project root directory.
+        changes: Files whose content changes.
+
+    Raises:
+        OSError: If a write fails; names that file and any file that could not
+            be restored.
+    """
+    written: list[tuple[Path, FileChange]] = []
+    for change in changes:
+        path, _ = normalize_path(change.path, project_dir)
+        # Listed before writing: a failed write may have removed the file
+        written.append((path, change))
+        try:
+            write_bytes_atomically(path, change.new, executable=False, mode=change.mode)
+        except OSError as exc:
+            message = f"Could not write '{change.path}': {exc}"
+            failed = _restore(written)
+            if failed:
+                message += f". Could not restore: {', '.join(failed)}"
+            else:
+                message += ". All files are as they were before."
+            raise OSError(message) from exc
+
+
+def _restore(written: list[tuple[Path, FileChange]]) -> list[str]:
+    """Write the old content back where a file differs from it or is missing.
+
+    Returns:
+        The paths that could not be restored.
+    """
+    failed: list[str] = []
+    for path, change in written:
+        try:
+            if path.exists() and path.read_bytes() == change.old:
+                continue
+            write_bytes_atomically(path, change.old, executable=False, mode=change.mode)
+        except OSError:
+            failed.append(change.path)
+    return failed
+
+
+def _format_result(targets: Targets, plan: Plan, untracked: set[str] | None) -> str:
+    """Build the reply of a real run.
+
+    Args:
+        targets: Files the glob reaches, with the notes about the listing.
+        plan: What was written.
+        untracked: Changed files that git does not track; None without a
+            git repository.
+
+    Returns:
+        At most ``RESULT_CHAR_LIMIT`` characters; only the file list is cut to
+        make the rest fit.
+    """
+    changes = sorted(plan.changes, key=lambda change: -change.count)
+    found = sum(change.count for change in changes)
+    changed = sum(change.new != change.old for change in changes)
+    header = (
+        f"Replaced {found} matches, {changed} files changed"
+        if found
+        else "0 matches, nothing written"
+    )
+    rest = _info_lines(targets, plan)
+    if untracked is None:
+        rest.append("No git repository: git diff does not show these changes")
+    return _join_reply(header, _file_lines(changes, untracked), rest)
+
+
+def run_replace(
+    project_dir: Path,
+    targets: Targets,
+    regex: re.Pattern[str],
+    replacement: str,
+    *,
+    dry_run: bool,
+    expected_count: int | None,
+) -> str:
+    """Preview the replacement, or write all files that change.
+
+    The caller of a real run holds the locks of all target files.
+
+    Args:
+        project_dir: Project root directory.
+        targets: Files the glob reaches, from ``list_targets``.
+        regex: Pattern from ``compile_replacement``.
+        replacement: The replacement it was checked with.
+        dry_run: Write nothing and describe what would happen.
+        expected_count: Number of matches the caller expects, if given.
+
+    Returns:
+        The reply for the caller.
+
+    Raises:
+        ValueError: If a match is empty, or a real run is refused because the
+            count differs or a file may not be written. Nothing is written.
+        OSError: If a write fails.
+    """  # noqa: DOC502 - raised by plan_replacements and _write_changes
+    plan = plan_replacements(project_dir, targets.files, regex, replacement)
+    if dry_run:
+        return format_preview(targets, plan, expected_count)
+
+    found = sum(change.count for change in plan.changes)
+    if expected_count is not None and expected_count != found:
+        raise ValueError(
+            f"expected_count={expected_count} differs: found {found} matches. "
+            "Nothing was written."
+        )
+    refused = _refused_lines(plan)
+    if refused:
+        raise ValueError(
+            "\n".join(
+                [
+                    "Nothing was written, no write access:",
+                    *_fit_lines(refused, _SECTION_CHARS),
+                ]
+            )
+        )
+
+    changes = [change for change in plan.changes if change.new != change.old]
+    # Before the first write, so that a git error leaves everything untouched
+    untracked = (
+        _untracked(project_dir, [change.path for change in changes])
+        if changes
+        else set()
+    )
+    _write_changes(project_dir, changes)
+    return _format_result(targets, plan, untracked)

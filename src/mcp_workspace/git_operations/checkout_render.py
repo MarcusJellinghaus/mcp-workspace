@@ -6,6 +6,9 @@ and yields a ``CheckoutRepo`` that reads the index and the ``filter``
 attribute, renders and hashes blobs as checkout and add would, and stages a
 file's mode. No GitPython exception type leaves this module; git failures are
 ``ValueError`` naming git's stderr.
+
+``replace_in_files`` uses the same index read to tell which of the files it
+changes are untracked.
 """
 
 import os

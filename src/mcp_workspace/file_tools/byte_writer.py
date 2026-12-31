@@ -27,7 +27,9 @@ def supports_exec_bit() -> bool:
     return os.name != "nt"
 
 
-def write_bytes_atomically(abs_path: Path, data: bytes, executable: bool) -> None:
+def write_bytes_atomically(
+    abs_path: Path, data: bytes, executable: bool, mode: int | None = None
+) -> None:
     """Write data to abs_path via a temp file in the same directory.
 
     Missing parent directories are created. The temp file is created with mode
@@ -38,21 +40,29 @@ def write_bytes_atomically(abs_path: Path, data: bytes, executable: bool) -> Non
         abs_path: Absolute path of the destination file.
         data: Exact bytes to write.
         executable: Create the file with the executable bits (umask applied).
+        mode: Exact permission bits of the file, umask not applied; replaces
+            what ``executable`` would give. They are set before the swap, so
+            the destination never has other permissions.
 
     Raises:
         OSError: If a directory, the temp file or the destination can't be
-            written.
-    """  # noqa: DOC502  # OSError propagates from mkdir, os.open and os.replace
+            written, or the mode can't be set.
+    """  # noqa: DOC502  # OSError propagates from mkdir, os.open, chmod and replace
     parent = abs_path.parent
     parent.mkdir(parents=True, exist_ok=True)
     tmp = parent / f".{abs_path.name}.{secrets.token_hex(4)}.tmp"
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
-    mode = _EXEC_MODE if executable else _PLAIN_MODE
+    create_mode = mode
+    if create_mode is None:
+        create_mode = _EXEC_MODE if executable else _PLAIN_MODE
     # Outside the try: a failed O_EXCL open must not unlink a file it didn't create.
-    fd = os.open(tmp, flags, mode)
+    fd = os.open(tmp, flags, create_mode)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+        if mode is not None:
+            # Gives back the bits the umask removed when the file was created
+            os.chmod(tmp, mode)
         if os.name == "nt" and abs_path.exists():
             abs_path.unlink()
         os.replace(tmp, abs_path)
