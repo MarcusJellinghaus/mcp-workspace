@@ -19,7 +19,7 @@ from mcp_workspace.toolset import tool_specs
 
 _REFERENCE_NAME = "invariant_ref"
 
-# Signature shared by every guarded call: (project, reference_name). The six
+# Signature shared by every guarded call: (project, reference_name). The
 # non-reference tools ignore the second argument.
 ToolCall = Callable[[Path, str], Any]
 
@@ -182,6 +182,19 @@ def _call_edit_file(project: Path, reference_name: str) -> Any:
     ]
 
 
+def _call_replace_in_files(project: Path, reference_name: str) -> Any:
+    """Preview, narrowed to the file-list lines.
+
+    Returns:
+        The lines between the header and the samples.
+    """
+    reply = asyncio.run(
+        _tool(project, "replace_in_files")("before", "after", "edit/**/*.txt")
+    )
+    lines = reply.splitlines()
+    return lines[1 : lines.index("Samples:")]
+
+
 def _call_check_file_size(project: Path, reference_name: str) -> Any:
     """Narrowed to the violation and stale-allowlist lines.
 
@@ -212,6 +225,7 @@ GUARDED_TOOLS: list[tuple[str, ToolCall, tuple[str, ...]]] = [
     ("delete_directory", _call_delete_directory, ()),
     ("move_file", _call_move_file, ("source", "destination")),
     ("edit_file", _call_edit_file, ()),
+    ("replace_in_files", _call_replace_in_files, ()),
     ("check_file_size", _call_check_file_size, ()),
 ]
 

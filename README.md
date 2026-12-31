@@ -51,6 +51,7 @@ read-only   /.mcp.json
 - `delete_this_file`: Delete a single specified file from the filesystem
 - `delete_directory`: Delete a directory (empty by default, whole tree with `recursive=True`)
 - `edit_file`: Edit a file by exact string match; replace_all for multiple matches; keeps the file's line endings.
+- `replace_in_files`: Regex find and replace across the files matching a glob, line by line; preview by default
 - `move_file`: Move or rename files and directories (git-aware: uses git mv for tracked files, else filesystem move)
 - `get_reference_projects`: Discover available reference projects
 - `list_reference_directory`: List files in reference projects, as of their `origin/<default>` branch (auto-fetched)
@@ -147,83 +148,11 @@ An author is trusted if their GitHub association is `OWNER`, `MEMBER` or `COLLAB
 
 With `traffic_log = true`, every GitHub HTTP attempt is appended as one line to `github_requests_YYYY-MM-DD.log` (local date) in `traffic_log_dir`. Several processes and machines may append to the same folder. Each line is written in one call under a file lock, so concurrent appends don't mix or overwrite lines. A line is skipped when the lock can't be taken in time or the write fails (for example, the folder isn't writable by this account); the first skipped line logs a warning once per process. The request itself is never affected.
 
-```
-timestamp | host | pid | token | command | METHOD path | status | resource remaining | used | reset | duration | call chain
-2026-10-27T09:14:03.412+01:00 | DEV-PC | 18244 | 3f9a1c07 | vscodeclaude launch | GET /repos/o/r/actions/runs/123/jobs?page=2 | 200 | core 4211 | 789 | 1793092443 | 182ms | commands_vscodeclaude.execute_coordinator_vscodeclaude > checks.check_pr_health > ci_results_manager.CIResultsManager.get_latest_ci_status
-```
-
-Fields:
-
-- `timestamp`: local ISO time with milliseconds and UTC offset.
-- `host`, `pid`: machine name (`socket.gethostname()`) and process id.
-- `token`: the first 8 hex characters of the token's sha256; `-` without a token. It identifies a token, not an account; all tokens of one account share one budget.
-- `command`: set by the calling application; `mcp-workspace server` for this server; blank when unset.
-- `METHOD path`: HTTP method and path, with query string.
-- `status`: see below.
-- `resource remaining`: `X-RateLimit-Resource` and `X-RateLimit-Remaining`; `-` when missing.
-- `used`, `reset`: `X-RateLimit-Used` and `X-RateLimit-Reset` (epoch seconds, as sent); `-` when missing.
-- `duration`: e.g. `182ms`; `-` on retry lines.
-- `call chain`: `mcp_coder` / `mcp_workspace` frames as `module.function`, outermost first.
-
-Status values:
-
-- HTTP status, e.g. `200`.
-- `retry <status>` or `retry <ExceptionType>`: this attempt failed and another attempt follows (duration `-`).
-- `ERR <ExceptionType> [status]`: the request failed. Hitting the rate-limit wait cap shows as `ERR RateLimitExceededExceedsMaxWait`.
-
-Redirects (301/302) and 202 responses: each hop gets its own line. The line of the request that led to a hop repeats the final hop's status and headers, and its duration is cumulative (for 202 it includes PyGithub's 2 s wait).
-
-Never written: the token, auth headers, request/response bodies, GraphQL query text, and query strings of requests to hosts other than the API host (e.g. the signed blob URL a 302 redirects to). API request lines keep their query. A token ID (8-hex sha256 prefix) is written, never the token itself. How to switch the log on for every account and machine, and how to read the budget report: [docs/github-traffic.md](docs/github-traffic.md).
+The token, auth headers and request/response bodies are never written. Line format, fields and status values, how to switch the log on for every account and machine, and how to read the budget report: [docs/github-traffic.md](docs/github-traffic.md).
 
 ## GitHub caches
 
-`mcp_workspace.github_operations` keeps disk caches so repeated short-lived commands (e.g. mcp_coder's `vscodeclaude status` / `launch`) don't re-query GitHub every run.
-
-Files, one set per repository, in `<app-data>/mcp_coder/coordinator_cache/`:
-
-| File | Contents |
-|---|---|
-| `<owner_repo>.issues.json` | Issue cache |
-| `<owner_repo>.prs.json` | Open-PR snapshot and per-PR results |
-| `<owner_repo>.branches.json` | Issue → branch lookups |
-| `<owner_repo>.labels.json` | Repository labels, used by `github_label_list` and `github_issue_set_status` |
-
-All four are safe to delete; they are rebuilt on the next run. A corrupt or version-mismatched `.prs.json` / `.branches.json` is treated as empty.
-
-### Validity
-
-- An entry is valid while its **fingerprint** (the data it depends on) is unchanged.
-- A maximum age per entry — 6 h, 10 min for problem results (open alerts, unresolved threads or changes requested, `blocked`, `unstable`, `draft`) — is only a safety net; expiry is spread out so entries are rechecked a few at a time.
-- Not-final results are returned but never stored. Errors are never stored, except a 403/404 on code-scanning alerts (alerts could not be checked), which is stored as a skip.
-- On a rate limit, `GitHubRateLimitError` is raised (`message`, `reset_at`) and nothing is saved for that run.
-- The label cache has no fingerprint: it is kept for up to 24 h and reloaded only when missing, invalid or expired, or on `refresh_labels=True`. A rate-limited reload falls back to the existing entry and marks the footer stale.
-
-### What is cached
-
-| Entry | Fingerprint | Not final (re-fetched next run) |
-|---|---|---|
-| Open-PR snapshot + base-branch tip SHAs + run markers (newest workflow-run `updated_at` per head SHA and per branch) | — (re-fetched after 60 s duplicate protection, or when its PRs lack the list fields) | — |
-| `mergeable_state` | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha`, base tip SHA | `unknown` / `None` |
-| CI status | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha`, run marker of `head_sha` | any run not `completed`, no runs |
-| Code-scanning alerts | issue `updated_at` (PR `updated_at` without an issue), PR `head_sha`, run marker of `head_sha` | any CI run not `completed`, no runs (no alerts request is made) |
-| Branch CI (`branch_ci_status`) | run marker of the branch | any run not `completed` |
-| PR feedback | issue `updated_at` (PR `updated_at` without an issue), PR `updated_at` | any section `unavailable` |
-| Label events | issue `updated_at` | — |
-| Branch lookup (found / not found / ambiguous) | issue `updated_at` | — |
-
-`OpenPullRequest` carries `title`, `html_url`, `assignees` and `requested_reviewers` (user logins, pending requests only); the keys are optional, so read them with `.get()` defaults. `PullRequestCache.open_prs()` returns all open PRs of the repo from the snapshot, with no per-PR request.
-
-Run markers come from one repo-wide listing of the newest 100 workflow runs (2 requests per snapshot, only when CI, alerts or branch CI is asked for). A re-run on the same commit is seen once the snapshot is re-fetched (≤ 60 s protection); a head whose runs are not among those listed falls back to the max age.
-
-A relabel bumps the issue's `updated_at` and so invalidates every entry for that issue. Creating a branch with `create_remote_branch_for_issue` deletes its branch-lookup entry. The cached `mergeable_state` is reliable for conflict detection (`dirty`) only. `mergeable_state`, `ci_status`, `alerts` and `feedback` accept `issue=None` for a PR without an issue; such entries are not invalidated by a relabel. One entry per PR slot: calls with and without the issue replace each other's entry. `PullRequestCache.load(manager, bypass_prs=frozenset({N}))` re-fetches every slot of PR N for that run and replaces its stored entries with the new final results; a non-empty `bypass_prs` also re-fetches the open-PR snapshot within the 60 s protection.
-
-### What stays live
-
-`set_status` and label transitions; `create_plan` prerequisites; `fix_conflict` mergeability polling; CI wait loops in `check_branch_status` / `create_pr`; all MCP server tools, except the label lists of `github_label_list` and `github_issue_set_status`.
-
-### Concurrency
-
-`save()` runs reload → merge → write under a lock on a `<cache file>.lock` sidecar (`run_locked`). Entries fetched this run overwrite those on disk; everything else on disk is kept; a PR in `bypass_prs` keeps only this run's entries. Deleted entries are not resurrected. A lock not free within 5 s skips the save with a warning.
+`mcp_workspace.github_operations` keeps disk caches so repeated short-lived commands don't re-query GitHub every run. Files, validity rules, what stays live and concurrency: [docs/github-caches.md](docs/github-caches.md).
 
 ## Structured Logging
 
@@ -353,6 +282,7 @@ The server exposes the following MCP tools:
 | `delete_this_file` | Removes files from the filesystem | "Delete the temporary.txt file" |
 | `delete_directory` | Deletes a directory (empty, or a whole tree with recursive) | "Delete the pr_info directory and its contents" |
 | `edit_file` | Makes selective edits using exact string matching; keeps existing line endings | "Fix the bug in the fetch function" |
+| `replace_in_files` | Regex find and replace across the files matching a glob, line by line; previews unless `dry_run=False` — see [Replace in Files](#replace-in-files) (modifies files) | "Rename `old_name` to `new_name` in all Python files" |
 | `move_file` | Moves or renames files/directories (git-aware: uses git mv for tracked files, else filesystem move) | "Rename config.js to settings.js" |
 | `search_files` | Searches file contents by regex and/or finds files by glob | "Find where retries are configured" |
 | `get_reference_projects` | Lists available reference projects | "What reference projects are available?" |
@@ -486,6 +416,49 @@ edit_file("indented.py", [
 - Use `\n` for line breaks in multi-line replacements
 - If `old_text` appears multiple times, only the first occurrence is replaced
 - Consider using `dry_run=True` to preview changes before applying them
+
+#### Replace in Files
+Regex find and replace across the files matching a glob.
+
+**Parameters:**
+- `pattern` (string): Python regular expression, matched within each line
+- `replacement` (string): Replacement template; may refer to groups (`\1`, `\g<name>`). Double a backslash that is meant literally
+- `glob` (string): Files to work on, with the same semantics as in `search_files`
+- `dry_run` (boolean, optional): Preview without writing (default: `True`)
+- `expected_count` (integer, optional): Number of matched places expected; a real run with another number writes nothing
+
+**Example:**
+```python
+replace_in_files(r"old_(name)", r"new_\1", "src/**/*.py")
+# Preview, nothing written: 3 matches in 2 files
+# src/app.py     2
+# src/utils.py   1
+# Samples:
+#   src/app.py:4
+#   - old_name = load()
+#   + new_name = load()
+#   src/utils.py:9
+#   - return old_name
+#   + return new_name
+# To write: dry_run=false, expected_count=3
+
+replace_in_files(r"old_(name)", r"new_\1", "src/**/*.py", dry_run=False, expected_count=3)
+# Replaced 3 matches, 2 files changed
+# src/app.py     2
+# src/utils.py   1
+```
+
+**Matching:**
+- Line by line: no replacement across lines; a line can be emptied but not removed
+- The line break is not part of the line; a line break in `replacement` is written as the file's main ending
+- An invalid regex is an error, and any empty match refuses the call
+- `expected_count` counts matched places, `search_files` counts matching lines
+
+**Files:**
+- Symlinks, files that are not UTF-8 and files that cannot be read are skipped and listed
+- A real run is refused, writing nothing, when a file with matches may not be written
+- A failed write restores all files; a killed process can leave a partial result
+- A real run marks changed files that `git diff` does not show
 
 #### Move File
 Moves or renames files and directories within the project directory. Automatically preserves git history when applicable.

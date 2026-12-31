@@ -1,6 +1,36 @@
 # GitHub traffic: where the token budget goes
 
-The traffic log writes one line per GitHub HTTP request (format: README, [GitHub traffic log](../README.md#github-traffic-log)). `tools/traffic_log_report.py` ranks those lines and checks, per budget window, how much of the budget GitHub reports as spent the log explains.
+The traffic log writes one line per GitHub HTTP request (see [Line format](#line-format)). `tools/traffic_log_report.py` ranks those lines and checks, per budget window, how much of the budget GitHub reports as spent the log explains.
+
+## Line format
+
+```
+timestamp | host | pid | token | command | METHOD path | status | resource remaining | used | reset | duration | call chain
+2026-10-27T09:14:03.412+01:00 | DEV-PC | 18244 | 3f9a1c07 | vscodeclaude launch | GET /repos/o/r/actions/runs/123/jobs?page=2 | 200 | core 4211 | 789 | 1793092443 | 182ms | commands_vscodeclaude.execute_coordinator_vscodeclaude > checks.check_pr_health > ci_results_manager.CIResultsManager.get_latest_ci_status
+```
+
+Fields:
+
+- `timestamp`: local ISO time with milliseconds and UTC offset.
+- `host`, `pid`: machine name (`socket.gethostname()`) and process id.
+- `token`: the first 8 hex characters of the token's sha256; `-` without a token. It identifies a token, not an account; all tokens of one account share one budget.
+- `command`: set by the calling application; `mcp-workspace server` for this server; blank when unset.
+- `METHOD path`: HTTP method and path, with query string.
+- `status`: see below.
+- `resource remaining`: `X-RateLimit-Resource` and `X-RateLimit-Remaining`; `-` when missing.
+- `used`, `reset`: `X-RateLimit-Used` and `X-RateLimit-Reset` (epoch seconds, as sent); `-` when missing.
+- `duration`: e.g. `182ms`; `-` on retry lines.
+- `call chain`: `mcp_coder` / `mcp_workspace` frames as `module.function`, outermost first.
+
+Status values:
+
+- HTTP status, e.g. `200`.
+- `retry <status>` or `retry <ExceptionType>`: this attempt failed and another attempt follows (duration `-`).
+- `ERR <ExceptionType> [status]`: the request failed. Hitting the rate-limit wait cap shows as `ERR RateLimitExceededExceedsMaxWait`.
+
+Redirects (301/302) and 202 responses: each hop gets its own line. The line of the request that led to a hop repeats the final hop's status and headers, and its duration is cumulative (for 202 it includes PyGithub's 2 s wait).
+
+Never written: the token, auth headers, request/response bodies, GraphQL query text, and query strings of requests to hosts other than the API host (e.g. the signed blob URL a 302 redirects to). API request lines keep their query. A token ID (8-hex sha256 prefix) is written, never the token itself.
 
 ## Switching the log on
 

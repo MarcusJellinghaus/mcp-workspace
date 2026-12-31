@@ -122,6 +122,14 @@ Needs network. Skip the whole test if `get_reference_projects()` returns `count:
 5. Pick a reference project that is a plain folder, not a git repository; skip if none is configured. `list_reference_directory(reference_name=<that name>)` and `read_reference_file` on one listed file — expect a normal listing and content, with no note
 6. Both commands work with `reference_name` (skip if `get_reference_projects()` lists no `mcp-workspace`): `git(command="describe", args=["--tags", "--long", "--always", "HEAD"], reference_name="mcp-workspace")` — expect `<tag>-<n>-g<sha>` or a short SHA; then `git(command="log", args=["-g", "--oneline", "-n", "8"], reference_name="mcp-workspace")` — expect up to 8 lines with `HEAD@{n}` selectors from the reference clone's own reflog
 
+### Test 1.14: replace_in_files
+
+1. `save_file("_replace_a.txt", "foo1 foo2\nkeep\n")` and `save_file("_replace_b.txt", "foo3\n")`
+2. `replace_in_files(pattern="foo(\\d)", replacement="bar\\1", glob="_replace_*.txt")` — expect `Preview, nothing written: 3 matches in 2 files`, `_replace_a.txt` with count 2 before `_replace_b.txt` with count 1, a `Samples:` section and `To write: dry_run=false, expected_count=3`
+3. `replace_in_files(pattern="foo(\\d)", replacement="bar\\1", glob="_replace_*.txt", dry_run=False, expected_count=3)` — expect `Replaced 3 matches, 2 files changed`; in a git repository both files are marked `(not shown by git diff)`, as they are untracked
+4. `read_file("_replace_a.txt")` — expect `"bar1 bar2\nkeep\n"`; `read_file("_replace_b.txt")` — expect `"bar3\n"`
+5. `delete_this_file("_replace_a.txt")` and `delete_this_file("_replace_b.txt")`
+
 ---
 
 ## Section 2: Local git tools

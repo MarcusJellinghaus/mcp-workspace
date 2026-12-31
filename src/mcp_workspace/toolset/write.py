@@ -1,6 +1,7 @@
-"""Tool group workspace.write: save_file, edit_file, append_file."""
+"""Tool group workspace.write: save_file, edit_file, append_file, replace_in_files."""
 
 import asyncio
+import contextlib
 import logging
 from typing import Annotated
 
@@ -11,6 +12,11 @@ from pydantic import Field
 from mcp_workspace.file_tools import append_file as append_file_util
 from mcp_workspace.file_tools import edit_file as edit_file_util
 from mcp_workspace.file_tools import save_file as save_file_util
+from mcp_workspace.file_tools.replace import (
+    compile_replacement,
+    list_targets,
+    run_replace,
+)
 from mcp_workspace.toolset._context import WorkspaceContext, check_writable
 
 logger = logging.getLogger(__name__)
@@ -179,5 +185,101 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 file_path, old_string, new_string, replace_all, ctx.project_dir
             )
 
-    for fn in (save_file, edit_file, append_file):
+    @log_function_call
+    async def replace_in_files(
+        pattern: Annotated[
+            str,
+            Field(description="Python regular expression, matched within each line"),
+        ],
+        replacement: Annotated[
+            str,
+            Field(
+                description=(
+                    "Replacement template; may refer to groups (\\1, \\g<name>). "
+                    "Double a backslash that is meant literally."
+                )
+            ),
+        ],
+        glob: Annotated[
+            str,
+            Field(
+                description=(
+                    "Files to work on, with gitignore/wildmatch semantics as in "
+                    "search_files"
+                )
+            ),
+        ],
+        dry_run: Annotated[
+            bool,
+            Field(description="Preview without writing (default); false writes"),
+        ] = True,
+        expected_count: Annotated[
+            int | None,
+            Field(
+                description=(
+                    "Number of matched places expected; a real run with another "
+                    "number writes nothing"
+                )
+            ),
+        ] = None,
+    ) -> str:
+        r"""Regex find and replace across the files matching a glob, line by line.
+
+        Preview is the default, unlike copy_reference_files and move_symbol:
+        pass dry_run=False to write.
+
+        Matching:
+        - Line by line: no replacement across lines; a line can be emptied
+          but not removed.
+        - The line break is not part of the line, so `foo\s` can match in
+          search_files at a line end but not here.
+        - An invalid regex is an error; inline flags such as (?i) work; any
+          empty match refuses the call.
+        - Backslashes in replacement need doubling; a line break in it is
+          written as the file's main ending.
+        - expected_count counts matched places, search_files counts matching
+          lines.
+
+        A real run is all or nothing on a failed write; a killed process can
+        leave a partial result. Changed files that git diff does not show are
+        marked.
+
+        Returns:
+            Preview: match counts per file, sample lines, skipped files, and
+            why a real run would be refused. Real run: match counts per file.
+
+        Raises:
+            ValueError: If the pattern, replacement or glob is invalid, a match
+                is empty, or a real run finds another count than
+                expected_count. A real run is also refused, writing nothing,
+                when a file with matches has no write permission, is
+                not exposed read-write by .mcp-file-access, or is read-only by
+                it ("No write access to '<path>' (…)").
+            OSError: If a write fails.
+        """  # noqa: DOC502 - raised by file_tools.replace
+        regex = compile_replacement(pattern, replacement)
+        targets = list_targets(ctx.project_dir, glob)
+
+        async with contextlib.AsyncExitStack() as locks:
+            if not dry_run:
+                # A link is skipped by the run, so its target needs no lock
+                paths = {
+                    str((ctx.project_dir / rel).resolve())
+                    for rel in targets.files
+                    if not (ctx.project_dir / rel).is_symlink()
+                }
+                # One fixed order, so two runs never wait for each other
+                for path in sorted(paths):
+                    lock = ctx.file_locks.setdefault(path, asyncio.Lock())
+                    await locks.enter_async_context(lock)
+            return run_replace(
+                ctx.project_dir,
+                targets,
+                regex,
+                replacement,
+                dry_run=dry_run,
+                expected_count=expected_count,
+            )
+
+    for fn in (save_file, edit_file, append_file, replace_in_files):
         sink.add(tool_spec(fn, group="workspace.write", read_only=False))

@@ -23,6 +23,7 @@ If you can't name the gap, use the MCP tool. Exempt: the approved commands under
 |------|----------|
 | Read file | `mcp__mcp-workspace__read_file` |
 | Edit file | `mcp__mcp-workspace__edit_file` |
+| Replace across files | `mcp__mcp-workspace__replace_in_files` |
 | Write file | `mcp__mcp-workspace__save_file` |
 | Append to file | `mcp__mcp-workspace__append_file` |
 | Delete file | `mcp__mcp-workspace__delete_this_file` |

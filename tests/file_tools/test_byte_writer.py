@@ -133,3 +133,35 @@ def test_set_executable_is_noop_without_exec_bit_support(tmp_path: Path) -> None
 
     chmod.assert_not_called()
     assert target.stat().st_mode == mode_before
+
+
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("mode", [0o600, 0o664, 0o755])
+def test_mode_is_set_before_the_swap(tmp_path: Path, mode: int) -> None:
+    target = tmp_path / "file.txt"
+    target.write_bytes(b"old")
+    real_replace = os.replace
+    modes: list[int] = []
+
+    def spy(source: Path, destination: Path) -> None:
+        modes.append(stat.S_IMODE(os.stat(source).st_mode))
+        real_replace(source, destination)
+
+    with patch.object(os, "replace", side_effect=spy):
+        write_bytes_atomically(target, b"new", executable=False, mode=mode)
+
+    assert modes == [mode]
+    assert stat.S_IMODE(target.stat().st_mode) == mode
+
+
+def test_failing_chmod_leaves_destination(tmp_path: Path) -> None:
+    target = tmp_path / "file.txt"
+    target.write_bytes(b"old")
+
+    with patch.object(os, "chmod", side_effect=OSError("boom")):
+        with pytest.raises(OSError, match="boom"):
+            write_bytes_atomically(target, b"new", executable=False, mode=0o600)
+
+    assert target.read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["file.txt"]

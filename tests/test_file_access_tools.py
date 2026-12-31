@@ -191,6 +191,66 @@ class TestRulesFile:
         assert (root / ACCESS_RULES_FILE).read_bytes() == ORIGINAL_BYTES
 
 
+class TestReplaceInFiles:
+    """replace_in_files applies the access rules to every file the glob names."""
+
+    @pytest.mark.asyncio
+    async def test_read_only_file_refuses_the_real_run(
+        self, tmp_path: Path, make_tools: Callable[..., ToolMap]
+    ) -> None:
+        root = _project(tmp_path / "proj", "read-only /plain.txt\n")
+        (root / "other.txt").write_bytes(ORIGINAL_BYTES)
+        replace = make_tools(root)["replace_in_files"]
+        refusal = (
+            f"No write access to 'plain.txt' (rule '/plain.txt' in {ACCESS_RULES_FILE})"
+        )
+
+        preview = await replace("original", "new", "*.txt")
+
+        assert "The real run will be refused, no write access:" in preview
+        assert f"plain.txt: {refusal}" in preview
+        with pytest.raises(ValueError) as excinfo:
+            await replace("original", "new", "*.txt", dry_run=False)
+        assert refusal in str(excinfo.value)
+        assert (root / "plain.txt").read_bytes() == ORIGINAL_BYTES
+        assert (root / "other.txt").read_bytes() == ORIGINAL_BYTES
+
+    @pytest.mark.asyncio
+    async def test_hidden_ignored_file_is_not_matched(
+        self, tmp_path: Path, make_tools: Callable[..., ToolMap]
+    ) -> None:
+        root = _project(tmp_path / "proj")
+        replace = make_tools(root)["replace_in_files"]
+
+        reply = await replace("original", "new", "app.log", dry_run=False)
+
+        assert reply.startswith("0 matches")
+        assert (root / "app.log").read_bytes() == ORIGINAL_BYTES
+
+    @pytest.mark.asyncio
+    async def test_exposed_read_write_ignored_file_is_written(
+        self, tmp_path: Path, make_tools: Callable[..., ToolMap]
+    ) -> None:
+        root = _project(tmp_path / "proj", "read-write /app.log\n")
+        replace = make_tools(root)["replace_in_files"]
+
+        await replace("original", "new", "app.log", dry_run=False)
+
+        assert (root / "app.log").read_bytes() == b"new\n"
+
+    @pytest.mark.asyncio
+    async def test_invalid_rules_file_refuses_the_real_run(
+        self, tmp_path: Path, make_tools: Callable[..., ToolMap]
+    ) -> None:
+        root = _project(tmp_path / "proj", TestInvalidRulesFile.RULES)
+        replace = make_tools(root)["replace_in_files"]
+
+        with pytest.raises(ValueError, match="is invalid"):
+            await replace("original", "new", "plain.txt", dry_run=False)
+
+        assert (root / "plain.txt").read_bytes() == ORIGINAL_BYTES
+
+
 class TestSpellings:
     """Alternative spellings of a read-only path are refused too."""
 

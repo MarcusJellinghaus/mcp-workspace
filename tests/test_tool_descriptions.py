@@ -96,6 +96,7 @@ WRITE_TOOLS = [
     "delete_this_file",
     "move_file",
     "delete_directory",
+    "replace_in_files",
 ]
 
 
