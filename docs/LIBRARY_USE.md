@@ -35,7 +35,7 @@ tools["read_file"].fn("README.md")
 - `group`: one of the groups below
 - `read_only`: `True` for tools that only read. Exception: `github_issue_view` with `body_file` writes one project file (`save_file` path rules).
 
-Library consumers have no client allowlist, so filter on `spec.read_only` to exclude the git-write and GitHub-write tools and `copy_reference_files`, which writes and stages workspace files.
+Library consumers have no client allowlist, so filter on `spec.read_only` to exclude the git-write and GitHub-write tools, `replace_in_files`, which can rewrite many workspace files in one call, and `copy_reference_files`, which writes and stages workspace files.
 
 ## Threads and the GitHub write lock
 
@@ -50,7 +50,7 @@ Library consumers have no client allowlist, so filter on `spec.read_only` to exc
 | Group | Tools | `read_only` |
 |---|---|---|
 | `workspace.read` | `read_file`, `list_directory`, `search_files` | yes |
-| `workspace.write` | `save_file`, `edit_file`, `append_file` | no |
+| `workspace.write` | `save_file`, `edit_file`, `append_file`, `replace_in_files` | no |
 | `workspace.delete` | `delete_this_file`, `delete_directory` | no |
 | `workspace.move` | `move_file` | no |
 | `workspace.git` | `git` | yes |

@@ -51,6 +51,7 @@ read-only   /.mcp.json
 - `delete_this_file`: Delete a single specified file from the filesystem
 - `delete_directory`: Delete a directory (empty by default, whole tree with `recursive=True`)
 - `edit_file`: Edit a file by exact string match; replace_all for multiple matches; keeps the file's line endings.
+- `replace_in_files`: Regex find and replace across the files matching a glob, line by line; preview by default
 - `move_file`: Move or rename files and directories (git-aware: uses git mv for tracked files, else filesystem move)
 - `get_reference_projects`: Discover available reference projects
 - `list_reference_directory`: List files in reference projects, as of their `origin/<default>` branch (auto-fetched)
@@ -353,6 +354,7 @@ The server exposes the following MCP tools:
 | `delete_this_file` | Removes files from the filesystem | "Delete the temporary.txt file" |
 | `delete_directory` | Deletes a directory (empty, or a whole tree with recursive) | "Delete the pr_info directory and its contents" |
 | `edit_file` | Makes selective edits using exact string matching; keeps existing line endings | "Fix the bug in the fetch function" |
+| `replace_in_files` | Regex find and replace across the files matching a glob, line by line; previews unless `dry_run=False` — see [Replace in Files](#replace-in-files) (modifies files) | "Rename `old_name` to `new_name` in all Python files" |
 | `move_file` | Moves or renames files/directories (git-aware: uses git mv for tracked files, else filesystem move) | "Rename config.js to settings.js" |
 | `search_files` | Searches file contents by regex and/or finds files by glob | "Find where retries are configured" |
 | `get_reference_projects` | Lists available reference projects | "What reference projects are available?" |
@@ -486,6 +488,49 @@ edit_file("indented.py", [
 - Use `\n` for line breaks in multi-line replacements
 - If `old_text` appears multiple times, only the first occurrence is replaced
 - Consider using `dry_run=True` to preview changes before applying them
+
+#### Replace in Files
+Regex find and replace across the files matching a glob.
+
+**Parameters:**
+- `pattern` (string): Python regular expression, matched within each line
+- `replacement` (string): Replacement template; may refer to groups (`\1`, `\g<name>`). Double a backslash that is meant literally
+- `glob` (string): Files to work on, with the same semantics as in `search_files`
+- `dry_run` (boolean, optional): Preview without writing (default: `True`)
+- `expected_count` (integer, optional): Number of matched places expected; a real run with another number writes nothing
+
+**Example:**
+```python
+replace_in_files(r"old_(name)", r"new_\1", "src/**/*.py")
+# Preview, nothing written: 3 matches in 2 files
+# src/app.py     2
+# src/utils.py   1
+# Samples:
+#   src/app.py:4
+#   - old_name = load()
+#   + new_name = load()
+#   src/utils.py:9
+#   - return old_name
+#   + return new_name
+# To write: dry_run=false, expected_count=3
+
+replace_in_files(r"old_(name)", r"new_\1", "src/**/*.py", dry_run=False, expected_count=3)
+# Replaced 3 matches, 2 files changed
+# src/app.py     2
+# src/utils.py   1
+```
+
+**Matching:**
+- Line by line: no replacement across lines; a line can be emptied but not removed
+- The line break is not part of the line; a line break in `replacement` is written as the file's main ending
+- An invalid regex is an error, and any empty match refuses the call
+- `expected_count` counts matched places, `search_files` counts matching lines
+
+**Files:**
+- Symlinks, files that are not UTF-8 and files that cannot be read are skipped and listed
+- A real run is refused, writing nothing, when a file with matches may not be written
+- A failed write restores all files; a killed process can leave a partial result
+- A real run marks changed files that `git diff` does not show
 
 #### Move File
 Moves or renames files and directories within the project directory. Automatically preserves git history when applicable.

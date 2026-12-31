@@ -61,9 +61,9 @@ Details: [step_4.md](./steps/step_4.md)
 
 Details: [step_5.md](./steps/step_5.md)
 
-- [ ] Implementation (documentation only, no new tests)
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (documentation only, no new tests)
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

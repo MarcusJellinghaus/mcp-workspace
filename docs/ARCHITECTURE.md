@@ -387,6 +387,36 @@ permission errors do not set it. `github_issue_view`, `github_subissue_list`
 and `get_base_branch` (one stop shared by its two clients) enable it, so a
 weak connection costs one timeout per call.
 
+### 11. Replace in Files
+
+`replace_in_files` (group `workspace.write`) is a regex find and replace across
+the files matching a glob. `file_tools/replace.py` holds matching, writing and
+the reply text; `toolset/write.py` registers the tool and takes the file locks.
+
+```
+toolset/write.replace_in_files
+  compile_replacement          invalid pattern or replacement: no file is read
+  list_targets                 accessible files matching the glob
+  real run only: lock every target (deduped, sorted)
+  run_replace
+    plan_replacements          all new bytes in memory
+    preview  → format_preview
+    real run → check expected_count and require_access
+             → read the git index
+             → _write_changes → _format_result
+```
+
+- A real run locks every target before reading, then reads each once.
+- The work inside the async tool is synchronous, as in `edit_file`, so no other
+  file tool runs in between.
+- A file with matches that may not be written refuses the whole real run, also
+  if its content would not change.
+- The git index is read before the first write, so a git error leaves everything
+  untouched. The `git_operations` import is lazy.
+- A failed write restores the old content of the files already written. The old
+  permission bits are set on the temporary file before the swap
+  (`byte_writer.write_bytes_atomically`).
+
 ## Architecture Enforcement Tools
 
 We use three tools to enforce architectural boundaries, and deptry for dependency declarations:

@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — new tool replace_in_files (#534)
+
+- New tool `replace_in_files(pattern, replacement, glob, dry_run=True, expected_count=None)` (group `workspace.write`, `read_only=False`): regex find and replace across the files matching a glob, line by line.
+- Preview is the default: match counts per file, sample lines, skipped files and why a real run would be refused.
+- A real run writes all files or none on a failed write; a killed process can leave a partial result. It is refused when `expected_count` differs or a file with matches may not be written.
+
 ## Next minor release — check_branch_status: pull request numbers (#537)
 
 - `check_branch_status(issue=N)` also accepts a pull request number: it checks the head branch of that open PR and reports exactly that PR. Closed and merged PRs, and PRs whose head is in a fork or was deleted, are errors.
