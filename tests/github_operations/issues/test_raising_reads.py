@@ -1,5 +1,6 @@
 """Unit tests for IssueManager reads that raise on failure."""
 
+import logging
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -7,7 +8,10 @@ import pytest
 from github.GithubException import GithubException
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
-from mcp_workspace.github_operations.base_manager import clear_repository_cache
+from mcp_workspace.github_operations.base_manager import (
+    IssueIdentityMismatchError,
+    clear_repository_cache,
+)
 from mcp_workspace.github_operations.issues import IssueManager
 
 from .._issue_test_helpers import make_mock_issue
@@ -56,6 +60,13 @@ def _unreachable(manager: IssueManager) -> Any:
 
 def _rate_limit() -> GithubException:
     return GithubException(429, {"message": "Too Many Requests"}, None)
+
+
+def _has_error_with_traceback(caplog: pytest.LogCaptureFixture) -> bool:
+    """Whether an ERROR record carrying exc_info was captured."""
+    return any(
+        record.levelno == logging.ERROR and record.exc_info for record in caplog.records
+    )
 
 
 def test_list_no_error_handling_raises_with_reason(
@@ -146,6 +157,120 @@ class TestGetIssueOrRaise:
             manager.get_issue_or_raise(5)
 
         assert "GitHub API error 404" in str(info.value)
+
+    def test_404_logs_error_with_traceback(
+        self, mock_issue_manager: IssueManager, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A missing issue is logged at ERROR with a traceback before it raises."""
+        mock_issue_manager._repository.get_issue.side_effect = GithubException(
+            404, {"message": "Not Found"}, None
+        )
+
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(GithubException):
+                mock_issue_manager.get_issue_or_raise(5)
+
+        assert _has_error_with_traceback(caplog)
+
+
+class TestFindIssue:
+    """``find_issue`` returns None for a missing issue and raises the rest."""
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            {},
+            {"pull_request": {"url": "https://api.github.com/repos/test/repo/pulls/5"}},
+        ],
+        ids=["issue", "pull_request"],
+    )
+    def test_returns_same_data_as_get_issue_or_raise(
+        self, mock_issue_manager: IssueManager, raw: dict[str, Any]
+    ) -> None:
+        """An existing issue or pull request yields the get_issue_or_raise data."""
+        mock_issue_manager._repository.get_issue.return_value = _issue(5, **raw)
+
+        found = mock_issue_manager.find_issue(5)
+
+        assert found == mock_issue_manager.get_issue_or_raise(5)
+        assert found is not None
+        assert found["number"] == 5
+
+    @pytest.mark.parametrize("status", [404, 410])
+    def test_missing_issue_returns_none_without_warning(
+        self,
+        mock_issue_manager: IssueManager,
+        caplog: pytest.LogCaptureFixture,
+        status: int,
+    ) -> None:
+        """A 404 or 410 on the issue read is None, with nothing at WARNING+."""
+        mock_issue_manager._repository.get_issue.side_effect = GithubException(
+            status, {"message": "Not Found"}, None
+        )
+
+        with caplog.at_level(logging.DEBUG):
+            assert mock_issue_manager.find_issue(5) is None
+
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            GithubException(403, {"message": "Forbidden"}, None),
+            GithubException(500, {"message": "Server Error"}, None),
+            _rate_limit(),
+            RequestsConnectionError("network down"),
+        ],
+        ids=["403", "500", "rate_limit", "connection"],
+    )
+    def test_other_errors_raise_and_log_error(
+        self,
+        mock_issue_manager: IssueManager,
+        caplog: pytest.LogCaptureFixture,
+        error: Exception,
+    ) -> None:
+        """Any other failure reaches the caller and is logged at ERROR."""
+        mock_issue_manager._repository.get_issue.side_effect = error
+
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(type(error)) as info:
+                mock_issue_manager.find_issue(5)
+
+        assert info.value is error
+        assert _has_error_with_traceback(caplog)
+
+    def test_invalid_number_raises(self, mock_issue_manager: IssueManager) -> None:
+        """An invalid issue number is a ValueError, not None."""
+        with pytest.raises(ValueError):
+            mock_issue_manager.find_issue(0)
+
+    def test_transferred_issue_raises(self, mock_issue_manager: IssueManager) -> None:
+        """An issue answered from another repository raises."""
+        mock_issue_manager._repository.get_issue.return_value = make_mock_issue(
+            5, "other/repo"
+        )
+
+        with pytest.raises(IssueIdentityMismatchError):
+            mock_issue_manager.find_issue(5)
+
+    def test_inaccessible_repository_raises(
+        self, mock_issue_manager: IssueManager, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A 404 on the repository lookup raises instead of returning None."""
+        manager = mock_issue_manager
+        manager._repository = None
+        clear_repository_cache()
+        client = MagicMock()
+        client.get_repo.side_effect = GithubException(
+            404, {"message": "Not Found"}, None
+        )
+        manager._cached_github_client = client
+
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(RuntimeError):
+                manager.find_issue(5)
+
+        assert _has_error_with_traceback(caplog)
 
 
 class TestGetIssueNoErrorHandlingViaReadIssue:
