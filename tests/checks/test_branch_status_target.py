@@ -21,6 +21,7 @@ from mcp_workspace.github_operations.issues.issue_branch_candidates import (
     LinkedBranchNode,
     PullRequestCandidate,
     parse_issue_branch_candidates,
+    parse_issue_or_pull_request,
     parse_pull_request_candidate,
 )
 
@@ -269,7 +270,7 @@ class TestResolveBranchStatusTarget:
         with patch(_PATCH, return_value=manager):
             with pytest.raises(TargetResolutionError) as exc_info:
                 resolve_branch_status_target(tmp_path, 7, current_branch=None)
-        assert str(exc_info.value).startswith("could not resolve issue #7")
+        assert str(exc_info.value).startswith("could not resolve #7")
         assert "Issue #7 not found" in str(exc_info.value)
 
     def test_manager_construction_error_becomes_resolution_error(
@@ -278,7 +279,7 @@ class TestResolveBranchStatusTarget:
         with patch(_PATCH, side_effect=ValueError("no token")):
             with pytest.raises(TargetResolutionError) as exc_info:
                 resolve_branch_status_target(tmp_path, 7, current_branch=None)
-        assert str(exc_info.value) == "could not resolve issue #7: no token"
+        assert str(exc_info.value) == "could not resolve #7: no token"
 
     def test_rate_limit_error_propagates(self, tmp_path: Path) -> None:
         manager = _manager(_candidates())
@@ -411,3 +412,128 @@ class TestParsePullRequestCandidate:
         node = _pr_node()
         del node[field]
         assert parse_pull_request_candidate(REPO_ID, node) is None
+
+
+def _pull_request(
+    pr: ClosingPRNode, closing_issue: int | None = None
+) -> PullRequestCandidate:
+    return PullRequestCandidate(
+        repository_id=REPO_ID,
+        pr=pr,
+        base_branch="develop",
+        closing_issue=closing_issue,
+    )
+
+
+def _resolve_pr(
+    tmp_path: Path,
+    candidate: PullRequestCandidate,
+    *,
+    current_branch: str | None = "main",
+    repo_url: str | None = None,
+) -> BranchStatusTarget:
+    """Resolve PR #12 against a manager that returns ``candidate``."""
+    manager = MagicMock()
+    manager.get_issue_branch_candidates.return_value = candidate
+    manager.repo_identifier.full_name = "owner/repo"
+    with patch(_PATCH, return_value=manager):
+        return resolve_branch_status_target(
+            tmp_path, 12, current_branch=current_branch, repo_url=repo_url
+        )
+
+
+class TestResolvePullRequestTarget:
+    """A requested PR resolves to its head branch."""
+
+    def test_open_pr(self, tmp_path: Path) -> None:
+        candidate = _pull_request(_pr(12, "7-a"), closing_issue=9)
+
+        target = _resolve_pr(tmp_path, candidate)
+
+        assert target == BranchStatusTarget(
+            branch="7-a",
+            issue_number=9,
+            repo_url=None,
+            remote=True,
+            label="owner/repo#12",
+            closing_pr=ClosingPRRef(12, "7-a"),
+            pull_request=candidate,
+        )
+        assert target.manager_kwargs(tmp_path) == {"project_dir": tmp_path}
+
+    def test_checked_out_head_is_local(self, tmp_path: Path) -> None:
+        candidate = _pull_request(_pr(12, "7-a"))
+        target = _resolve_pr(tmp_path, candidate, current_branch="7-a")
+        assert target.remote is False
+
+    def test_repo_url_is_always_remote(self, tmp_path: Path) -> None:
+        url = "https://github.com/owner/repo"
+        candidate = _pull_request(_pr(12, "7-a"))
+
+        target = _resolve_pr(tmp_path, candidate, current_branch="7-a", repo_url=url)
+
+        assert target.remote is True
+        assert target.manager_kwargs(tmp_path) == {"repo_url": url}
+
+    @pytest.mark.parametrize(("head", "issue_number"), [("7-a", 7), ("feature", None)])
+    def test_without_closing_issue(
+        self, tmp_path: Path, head: str, issue_number: int | None
+    ) -> None:
+        target = _resolve_pr(tmp_path, _pull_request(_pr(12, head)))
+        assert target.issue_number == issue_number
+        assert target.closing_pr is None
+
+    @pytest.mark.parametrize("state", ["CLOSED", "MERGED"])
+    @pytest.mark.parametrize("head_repository_id", [REPO_ID, OTHER_ID])
+    def test_not_open(
+        self, tmp_path: Path, state: str, head_repository_id: str
+    ) -> None:
+        pr = _pr(12, "7-a", state=state, head_repository_id=head_repository_id)
+        with pytest.raises(TargetResolutionError) as exc_info:
+            _resolve_pr(tmp_path, _pull_request(pr))
+        assert str(exc_info.value) == f"PR #12 is {state.lower()}"
+
+    @pytest.mark.parametrize(
+        ("pr", "reason"),
+        [
+            (_pr(12, "main", head_repository_id=OTHER_ID), "other repository"),
+            (_pr(12, "main", head_repository_id=None), "deleted fork"),
+            (_pr(12, "main", head_exists=False), "branch deleted"),
+        ],
+    )
+    def test_head_cannot_be_checked(
+        self, tmp_path: Path, pr: ClosingPRNode, reason: str
+    ) -> None:
+        with pytest.raises(TargetResolutionError) as exc_info:
+            _resolve_pr(tmp_path, _pull_request(pr))
+        assert str(exc_info.value) == f"PR #12 'main' cannot be checked ({reason})"
+
+    def test_unknown_number(self, tmp_path: Path) -> None:
+        manager = MagicMock()
+        manager.get_issue_branch_candidates.side_effect = BranchLookupError(
+            "no issue or pull request #7"
+        )
+        with patch(_PATCH, return_value=manager):
+            with pytest.raises(TargetResolutionError) as exc_info:
+                resolve_branch_status_target(tmp_path, 7, current_branch=None)
+        assert str(exc_info.value) == (
+            "could not resolve #7: no issue or pull request #7"
+        )
+
+
+class TestParseIssueOrPullRequest:
+    """``__typename`` selects the parser."""
+
+    def test_pull_request(self) -> None:
+        node = _pr_node(__typename="PullRequest")
+        assert parse_issue_or_pull_request(
+            REPO_ID, node
+        ) == parse_pull_request_candidate(REPO_ID, node)
+
+    def test_issue(self) -> None:
+        node: dict[str, object] = {
+            "__typename": "Issue",
+            "linkedBranches": {"nodes": []},
+            "closedByPullRequestsReferences": {"nodes": []},
+        }
+        assert parse_issue_or_pull_request(REPO_ID, node) == _candidates()

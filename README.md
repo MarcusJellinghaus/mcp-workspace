@@ -56,7 +56,7 @@ read-only   /.mcp.json
 - `list_reference_directory`: List files in reference projects, as of their `origin/<default>` branch (auto-fetched)
 - `read_reference_file`: Read a reference-project file at `origin/<default>`, or a line slice via start_line/end_line. Full reads are cut at the same limit as `read_file`, with the same continuation note; explicit ranges are returned in full.
 - `copy_reference_files`: Copy reference-project files into the workspace as `git checkout` would write them, with the executable bit applied and staged; `dry_run` reports a diff instead of writing
-- Cross-repo GitHub access: the GitHub issue, pull request, search and label read tools and `check_branch_status` (with `issue`) accept `reference_name`; issues can also be created, edited, commented on and have their workflow status changed
+- Cross-repo GitHub access: the GitHub issue, pull request, search and label read tools and `check_branch_status` (with `issue`, an issue or PR number) accept `reference_name`; issues can also be created, edited, commented on and have their workflow status changed
 - `Structured Logging`: Comprehensive logging system with both human-readable and JSON formats
 
 ## Installation
@@ -382,7 +382,7 @@ The server exposes the following MCP tools:
 | `git_push` | Pushes the current branch to `origin` with `-u`; refused on the default branch (modifies the remote) | "Push this branch" |
 | `git_push_force` | Force-pushes the current branch with `--force-with-lease --force-if-includes` after a rebase; refused on the default branch (modifies the remote) | "Force-push the rebased branch" |
 | `check_file_size` | Reports files whose line count exceeds a threshold; `show_allowlisted=True` lists allowlisted files with their sizes | "Which files in this project are too long?" |
-| `check_branch_status` | Reports CI, PR, rebase, task tracker and issue status of the current branch; with `issue` (and `reference_name`) checks that issue's branch from GitHub, also when not checked out | "Is issue 42's branch ready to merge?" |
+| `check_branch_status` | Reports CI, PR, rebase, task tracker and issue status of the current branch; with `issue`, an issue or PR number (and `reference_name`), checks its branch from GitHub, also when not checked out | "Is issue 42's branch ready to merge?" |
 
 `github_issue_view` lists PRs linked by `Closes #N` (into the default branch) or by hand, and this repository's PRs whose branch is named after the issue (`<N>-…`, `…/<N>-…`). Older GitHub Enterprise Server versions whose GraphQL schema lacks these fields get `PR: unknown (lookup failed)`. Where the schema lacks `blockedBy` or `subIssues`, the combined GraphQL query fails: `github_issue_view` then shows PR, linked branches and blockers as `unknown (lookup failed)`, and `github_subissue_list` returns an error. The GitHub tools and `get_base_branch` run in threads, so a slow GitHub call does not block the other tools; writes run in the order sent, and a view sent with a write may show the state before it — see [Architecture](docs/ARCHITECTURE.md).
 

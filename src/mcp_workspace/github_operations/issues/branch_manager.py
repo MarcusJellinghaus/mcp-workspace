@@ -19,7 +19,8 @@ from .branch_naming import (
 from .issue_branch_candidates import (
     ISSUE_BRANCH_CANDIDATES_QUERY,
     IssueBranchCandidates,
-    parse_issue_branch_candidates,
+    PullRequestCandidate,
+    parse_issue_or_pull_request,
 )
 from .linked_branches_mixin import LinkedBranchesMixin, _query_linked_branches
 from .types import BranchLookup
@@ -467,24 +468,27 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
             return None
 
     @log_function_call
-    def get_issue_branch_candidates(self, issue_number: int) -> IssueBranchCandidates:
-        """Fetch the issue's linked branches and open closing PRs, repository-aware.
+    def get_issue_branch_candidates(
+        self, issue_number: int
+    ) -> IssueBranchCandidates | PullRequestCandidate:
+        """Fetch the branch candidates of an issue or PR number, repository-aware.
 
         The request goes through ``requestJsonAndCheck`` rather than
         ``graphql_query``, because the latter raises on any ``errors`` key and
         a partial response must still yield its readable parts.
 
         Args:
-            issue_number: Issue to look up.
+            issue_number: Issue or pull request to look up.
 
         Returns:
-            The candidates with the target repository's node id; unreadable
-            nodes are listed in ``unreadable``.
+            For an issue, its linked branches and open closing PRs, with
+            unreadable nodes listed in ``unreadable``; for a pull request, the
+            PR. Both carry the target repository's node id.
 
         Raises:
-            ValueError: If the issue number is invalid.
-            BranchLookupError: If the repository is unavailable or the issue
-                is not found.
+            ValueError: If the number is invalid.
+            BranchLookupError: If the repository is unavailable, no issue or
+                pull request has the number, or the pull request is unreadable.
             GitHubRateLimitError: If the GraphQL body reports RATE_LIMITED.
             GithubException: On any GitHub API error from the request.
         """  # noqa: DOC502  # GithubException propagates from PyGithub calls
@@ -519,13 +523,21 @@ class IssueBranchManager(LinkedBranchesMixin, BaseGitHubManager):
 
         data = result.get("data") if isinstance(result, dict) else None
         repository = data.get("repository") if isinstance(data, dict) else None
-        issue = repository.get("issue") if isinstance(repository, dict) else None
-        if not isinstance(issue, dict) or not isinstance(repository, dict):
-            raise BranchLookupError(f"Issue #{issue_number} not found")
+        not_found = f"no issue or pull request #{issue_number}"
+        if not isinstance(repository, dict):
+            raise BranchLookupError(not_found)
+        node = repository.get("issueOrPullRequest")
         repository_id = repository.get("id")
-        if not isinstance(repository_id, str) or not repository_id:
-            raise BranchLookupError(f"Issue #{issue_number} not found")
-        return parse_issue_branch_candidates(repository_id, issue)
+        if (
+            not isinstance(node, dict)
+            or not isinstance(repository_id, str)
+            or not repository_id
+        ):
+            raise BranchLookupError(not_found)
+        candidates = parse_issue_or_pull_request(repository_id, node)
+        if candidates is None:
+            raise BranchLookupError(f"could not read PR #{issue_number}")
+        return candidates
 
     def _fetch_linked_branches(self, issue_number: int) -> list[str]:
         """Query the issue's linked branches, raising when they cannot be determined.

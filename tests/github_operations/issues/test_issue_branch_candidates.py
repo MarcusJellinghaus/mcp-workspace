@@ -1,11 +1,16 @@
 """Tests for the repository-aware issue branch candidates lookup."""
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
 from github import GithubException
 
+from mcp_workspace.checks.branch_status_target import (
+    TargetResolutionError,
+    resolve_branch_status_target,
+)
 from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
 from mcp_workspace.github_operations.issues import IssueBranchManager
 from mcp_workspace.github_operations.issues.branch_manager import BranchLookupError
@@ -157,7 +162,8 @@ def _setup(manager: IssueBranchManager, response: Any) -> Mock:
 
 
 def _response(issue: Any, repo_id: str | None = REPO_ID) -> dict[str, Any]:
-    return {"data": {"repository": {"id": repo_id, "issue": issue}}}
+    node = None if issue is None else {"__typename": "Issue", **issue}
+    return {"data": {"repository": {"id": repo_id, "issueOrPullRequest": node}}}
 
 
 class TestGetIssueBranchCandidates:
@@ -170,6 +176,7 @@ class TestGetIssueBranchCandidates:
 
         result = mock_manager.get_issue_branch_candidates(456)
 
+        assert isinstance(result, IssueBranchCandidates)
         assert result.linked == (LinkedBranchNode("456-x", REPO_ID),)
         assert result.repository_id == REPO_ID
         requester.requestJsonAndCheck.assert_called_once_with(
@@ -192,6 +199,7 @@ class TestGetIssueBranchCandidates:
 
         result = mock_manager.get_issue_branch_candidates(456)
 
+        assert isinstance(result, IssueBranchCandidates)
         assert result.linked == (LinkedBranchNode("456-x", REPO_ID),)
         assert result.unreadable == ("closing PR 1",)
 
@@ -207,15 +215,34 @@ class TestGetIssueBranchCandidates:
         self, mock_manager: IssueBranchManager
     ) -> None:
         _setup(mock_manager, _response(None))
-        with pytest.raises(BranchLookupError, match="Issue #456 not found"):
+        with pytest.raises(BranchLookupError, match="no issue or pull request #456"):
             mock_manager.get_issue_branch_candidates(456)
 
     def test_null_repository_raises_branch_lookup_error(
         self, mock_manager: IssueBranchManager
     ) -> None:
         _setup(mock_manager, {"data": {"repository": None}})
-        with pytest.raises(BranchLookupError, match="Issue #456 not found"):
+        with pytest.raises(BranchLookupError, match="no issue or pull request #456"):
             mock_manager.get_issue_branch_candidates(456)
+
+    def test_unreadable_pull_request_raises_branch_lookup_error(
+        self, mock_manager: IssueBranchManager, tmp_path: Path
+    ) -> None:
+        node = {"__typename": "PullRequest", **_pr(456, "456-x")}
+        _setup(
+            mock_manager,
+            {"data": {"repository": {"id": REPO_ID, "issueOrPullRequest": node}}},
+        )
+        with pytest.raises(BranchLookupError, match="could not read PR #456"):
+            mock_manager.get_issue_branch_candidates(456)
+
+        with patch(
+            "mcp_workspace.checks.branch_status_target.IssueBranchManager",
+            return_value=mock_manager,
+        ):
+            with pytest.raises(TargetResolutionError) as exc_info:
+                resolve_branch_status_target(tmp_path, 456, current_branch=None)
+        assert str(exc_info.value) == ("could not resolve #456: could not read PR #456")
 
     def test_no_repository_raises_branch_lookup_error(
         self, mock_manager: IssueBranchManager

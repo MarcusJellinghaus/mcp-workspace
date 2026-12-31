@@ -31,9 +31,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ISSUE_DESCRIPTION = (
-    "Issue whose branch to check. The branch is taken from GitHub (its single "
-    "linked branch, else the single open PR that closes it), never from a "
-    "branch name. A branch other than the checked-out one is checked from "
+    "Issue or pull request whose branch to check. For an issue the branch is "
+    "taken from GitHub (its single linked branch, else the single open PR that "
+    "closes it), never from a branch name; for an open pull request it is its "
+    "head branch. A branch other than the checked-out one is checked from "
     "GitHub only (task tracker not checked)."
 )
 
@@ -41,11 +42,11 @@ _ISSUE_DESCRIPTION = (
 async def _resolve_target(
     ctx: WorkspaceContext, issue: int, reference_name: str | None
 ) -> "BranchStatusTarget | str":
-    """Resolve the issue's branch for check_branch_status.
+    """Resolve the branch of an issue or PR for check_branch_status.
 
     Args:
         ctx: Context holding the project directory and reference projects.
-        issue: Issue whose branch to check.
+        issue: Issue or pull request whose branch to check.
         reference_name: Reference project name, or None for the workspace.
 
     Returns:
@@ -179,8 +180,9 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
     ) -> str:
         """Check comprehensive branch status: git state, CI, PR, tasks.
 
-        With ``issue``, checks that issue's branch as resolved on GitHub; a
-        branch other than the checked-out one is checked from GitHub only.
+        With ``issue`` (an issue or pull request number), checks its branch as
+        resolved on GitHub; a branch other than the checked-out one is checked
+        from GitHub only.
 
         Returns:
             Formatted branch status report for LLM consumption.
