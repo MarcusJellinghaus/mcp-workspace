@@ -138,6 +138,26 @@ class TestRefusedRuns:
         assert (tmp_path / "a.txt").read_bytes() == b"x\n"
         assert (tmp_path / "b.txt").read_bytes() == b"x\n"
 
+    @posix_only
+    def test_file_in_read_only_folder(self, tmp_path: Path) -> None:
+        _write(tmp_path, "a.txt", b"x\n")
+        _write(tmp_path, "locked/b.txt", b"x\n")
+        folder = tmp_path / "locked"
+        os.chmod(folder, 0o500)
+        try:
+            if os.access(folder, os.W_OK):
+                pytest.skip("this user can write into a read-only folder")
+
+            preview = _run(tmp_path, dry_run=True)
+            with pytest.raises(ValueError, match="locked/b.txt: no write permission"):
+                _run(tmp_path)
+        finally:
+            os.chmod(folder, 0o700)
+
+        assert "The real run will be refused" in preview
+        assert "  locked/b.txt: no write permission" in preview.splitlines()
+        assert (tmp_path / "a.txt").read_bytes() == b"x\n"
+
     def test_zero_matches(self, tmp_path: Path) -> None:
         _write(tmp_path, "a.txt", b"x\n")
 
@@ -295,4 +315,19 @@ class TestUntracked:
                 f"new.txt{marked}",
                 "tracked.txt   1",
             )
+        )
+
+    def test_workspace_below_repository_root(self, tmp_path: Path) -> None:
+        workspace = tmp_path / "sub" / "workspace"
+        for name in ("tracked.txt", "new.txt"):
+            _write(workspace, name, b"x\n")
+        with Repo.init(tmp_path) as repo:
+            repo.index.add(["sub/workspace/tracked.txt"])
+
+        lines = _run(workspace).splitlines()
+
+        assert lines[0] == "Replaced 2 matches, 2 files changed"
+        assert sorted(line.split() for line in lines[1:]) == sorted(
+            line.split()
+            for line in ("new.txt   1 (not shown by git diff)", "tracked.txt   1")
         )

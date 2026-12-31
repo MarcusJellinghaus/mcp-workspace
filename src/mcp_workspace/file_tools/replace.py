@@ -195,7 +195,9 @@ def _refusal(project_dir: Path, rel: str, path: Path) -> str | None:
         require_access(rel, project_dir, FileAccess.READ_WRITE)
     except ValueError as exc:
         return str(exc)
-    return None if os.access(path, os.W_OK) else "no write permission"
+    # The atomic write creates a file beside the target and renames it over it
+    writable = os.access(path, os.W_OK) and os.access(path.parent, os.W_OK)
+    return None if writable else "no write permission"
 
 
 def _plan_file(
@@ -431,6 +433,9 @@ def _join_reply(header: str, files: list[str], rest: list[str]) -> str:
 def _untracked(project_dir: Path, paths: list[str]) -> set[str] | None:
     """Find the paths whose changes ``git diff`` does not show.
 
+    The repository may start above project_dir: ``git diff`` works in a
+    subfolder too.
+
     Returns:
         The paths that are not in the index, or None without a git repository.
 
@@ -442,11 +447,18 @@ def _untracked(project_dir: Path, paths: list[str]) -> set[str] | None:
         open_checkout,
     )
 
-    with open_checkout(project_dir, None) as checkout:
-        if checkout is None:
-            return None
-        index = checkout.read_index()
-    return {path for path in paths if fold_path(path) not in index}
+    workspace = project_dir.resolve()
+    for root in (workspace, *workspace.parents):
+        with open_checkout(root, None) as checkout:
+            if checkout is None:
+                continue
+            index = checkout.read_index()
+        # Index paths start at the repository root
+        prefix = workspace.relative_to(root)
+        return {
+            path for path in paths if fold_path((prefix / path).as_posix()) not in index
+        }
+    return None
 
 
 def _write_changes(project_dir: Path, changes: list[FileChange]) -> None:
