@@ -218,7 +218,7 @@ class TestCarryOverThroughCache:
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = _issue(
+        mock_cache_issue_manager.find_issue.return_value = _issue(
             2, blocked_by_open=1, updated_at=_NEW_UPDATED_AT
         )
 
@@ -228,7 +228,7 @@ class TestCarryOverThroughCache:
             _seed({"2": _issue(2, blocked_by_open=1, links=True)}),
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(2)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(2)
         assert saved["cached_at"]["2"] == _NOW_STR
         assert saved["issues"]["2"]["updated_at"] == _NEW_UPDATED_AT
         _assert_links(saved["issues"]["2"])

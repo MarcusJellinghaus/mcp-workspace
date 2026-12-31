@@ -68,9 +68,9 @@ def _reread_keys(
     """Re-read the given cached issues; updates cache_data in place.
 
     Each re-read issue is stored and stamped in ``cached_at`` with ``now``.
-    A transferred issue (``IssueIdentityMismatchError``) is dropped; a deleted
-    one (``number == 0``) or any other failure keeps the cached entry and its
-    old stamp; a rate limit is re-raised as ``GitHubRateLimitError``.
+    A transferred (``IssueIdentityMismatchError``) or missing (``None``) issue
+    is dropped; any other failure keeps the cached entry and its old stamp; a
+    rate limit is re-raised as ``GitHubRateLimitError``.
     ``updates_covered_through`` is never touched: the data cursor comes only
     from the incremental list.
 
@@ -92,7 +92,7 @@ def _reread_keys(
     cached_at = cache_data.setdefault("cached_at", {})
     for key in keys:
         try:
-            issue = issue_manager.get_issue(int(key))
+            issue = issue_manager.find_issue(int(key))
         except IssueIdentityMismatchError as e:
             logger.info(f"Issue #{key} dropped from cache: {e}")
             issues.pop(key, None)
@@ -104,10 +104,10 @@ def _reread_keys(
             logger.warning(f"Failed to re-read issue #{key}: {e}, using cached version")
             continue
 
-        if issue["number"] == 0:
-            logger.warning(
-                f"Re-read of issue #{key} returned no issue, using cached version"
-            )
+        if issue is None:
+            logger.info(f"Issue #{key} dropped from cache: not found")
+            issues.pop(key, None)
+            cached_at.pop(key, None)
             continue
         issues[key] = carry_over_links(issue, issues.get(key))
         cached_at[key] = now_str

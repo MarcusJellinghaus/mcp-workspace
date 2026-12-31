@@ -1,6 +1,7 @@
 """Tests for the cache re-read of issues cached as blocked."""
 
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from github.GithubException import GithubException
 
 from mcp_workspace.github_operations import GitHubRateLimitError
 from mcp_workspace.github_operations.base_manager import IssueIdentityMismatchError
-from mcp_workspace.github_operations.issues import CacheData, IssueData
+from mcp_workspace.github_operations.issues import CacheData, IssueData, IssueManager
 from mcp_workspace.github_operations.issues._cache_io import _save_cache_file
 from mcp_workspace.github_operations.issues.cache import (
     CACHE_SCHEMA_VERSION,
@@ -116,7 +117,7 @@ class TestRereadThroughCache:
         """Same updated_at, blocked_by_open 1 -> 0: the cache shows 0."""
         cache_file = tmp_path / "cache.json"
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = _issue(5, blocked_by_open=0)
+        mock_cache_issue_manager.find_issue.return_value = _issue(5, blocked_by_open=0)
 
         result, saved = _run(
             cache_file,
@@ -124,7 +125,7 @@ class TestRereadThroughCache:
             _seed({"5": _issue(5, blocked_by_open=1)}),
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(5)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(5)
         assert _by_number(result)[5].get("blocked_by_open") == 0
         assert saved["issues"]["5"]["blocked_by_open"] == 0
         assert saved["cached_at"]["5"] == _NOW_STR
@@ -135,7 +136,7 @@ class TestRereadThroughCache:
     ) -> None:
         cache_file = tmp_path / "cache.json"
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = _issue(
+        mock_cache_issue_manager.find_issue.return_value = _issue(
             5, state="closed", blocked_by_open=1
         )
 
@@ -156,7 +157,7 @@ class TestRereadThroughCache:
         original = GithubException(
             403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0"}
         )
-        mock_cache_issue_manager.get_issue.side_effect = original
+        mock_cache_issue_manager.find_issue.side_effect = original
 
         with pytest.raises(GitHubRateLimitError) as info:
             _run(
@@ -185,7 +186,7 @@ class TestRereadThroughCache:
             ),
         )
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
 
     def test_skips_issue_in_fresh_list(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
@@ -201,7 +202,7 @@ class TestRereadThroughCache:
             _seed({"5": _issue(5, blocked_by_open=1)}),
         )
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
 
     def test_skips_additional_issue_fetched_this_call(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
@@ -219,7 +220,6 @@ class TestRereadThroughCache:
         )
 
         mock_cache_issue_manager.find_issue.assert_called_once_with(7)
-        mock_cache_issue_manager.get_issue.assert_not_called()
 
     def test_no_reread_on_full_refresh(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
@@ -238,7 +238,7 @@ class TestRereadThroughCache:
             force_refresh=True,
         )
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
 
 
 class TestRereadBlockedIssues:
@@ -255,7 +255,7 @@ class TestRereadBlockedIssues:
 
     def test_identity_mismatch_drops_entry(self) -> None:
         manager = Mock()
-        manager.get_issue.side_effect = IssueIdentityMismatchError("transferred")
+        manager.find_issue.side_effect = IssueIdentityMismatchError("transferred")
         cache_data = self._cache(_issue(5, blocked_by_open=1))
 
         assert reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW) == set()
@@ -263,20 +263,62 @@ class TestRereadBlockedIssues:
         assert "5" not in cache_data["issues"]
         assert "5" not in cache_data.get("cached_at", {})
 
-    def test_number_zero_keeps_entry(self) -> None:
+    def test_missing_issue_drops_entry(self, caplog: pytest.LogCaptureFixture) -> None:
+        caplog.set_level(logging.INFO)
         manager = Mock()
-        manager.get_issue.return_value = _issue(0)
-        cached = _issue(5, blocked_by_open=1)
-        cache_data = self._cache(cached)
+        manager.find_issue.return_value = None
+        cache_data = self._cache(_issue(5, blocked_by_open=1))
 
         assert reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW) == set()
 
-        assert cache_data["issues"]["5"] is cached
-        assert cache_data.get("cached_at", {})["5"] == _OLD_STAMP
+        assert "5" not in cache_data["issues"]
+        assert "5" not in cache_data.get("cached_at", {})
+        assert (logging.INFO, "Issue #5 dropped from cache: not found") in [
+            (r.levelno, r.getMessage()) for r in caplog.records
+        ]
+
+    @pytest.mark.parametrize(
+        "status, kept, errors, warns",
+        [(404, False, 0, False), (500, True, 1, True)],
+        ids=["missing", "failed"],
+    )
+    def test_missing_or_failed_read_with_real_manager(
+        self,
+        mock_issue_manager: IssueManager,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        status: int,
+        kept: bool,
+        errors: int,
+        warns: bool,
+    ) -> None:
+        """A 404 drops the entry quietly; a 5xx keeps it and its old stamp."""
+        monkeypatch.setattr(
+            f"{_MODULE}.search_blocked_numbers",
+            lambda *_a, **_k: BlockedSearch([5], True),
+        )
+        mock_issue_manager._repository.get_issue.side_effect = GithubException(
+            status, {"message": "error"}, {}
+        )
+        cache_data = self._cache(_issue(5, blocked_by_open=1))
+
+        assert (
+            reread_blocked_issues(mock_issue_manager, _REPO, cache_data, set(), _NOW)
+            == set()
+        )
+
+        assert ("5" in cache_data["issues"]) is kept
+        assert cache_data.get("cached_at", {}).get("5") == (
+            _OLD_STAMP if kept else None
+        )
+        levels = [r.levelno for r in caplog.records]
+        assert levels.count(logging.ERROR) == errors
+        assert (logging.WARNING in levels) is warns
+        assert not [level for level in levels if level > logging.ERROR]
 
     def test_other_exception_keeps_entry(self) -> None:
         manager = Mock()
-        manager.get_issue.side_effect = RuntimeError("boom")
+        manager.find_issue.side_effect = RuntimeError("boom")
         cached = _issue(5, blocked_by_open=1)
         cache_data = self._cache(cached)
 
@@ -291,12 +333,12 @@ class TestRereadBlockedIssues:
 
         assert reread_blocked_issues(manager, _REPO, cache_data, {"5"}, _NOW) == set()
 
-        manager.get_issue.assert_not_called()
+        manager.find_issue.assert_not_called()
 
     def test_success_stores_and_stamps(self) -> None:
         manager = Mock()
         fresh = _issue(5, blocked_by_open=0)
-        manager.get_issue.return_value = fresh
+        manager.find_issue.return_value = fresh
         cache_data = self._cache(_issue(5, blocked_by_open=1))
 
         assert reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW) == {"5"}
@@ -356,7 +398,7 @@ class TestRereadRule:
             f"{_MODULE}.search_blocked_numbers", lambda *_a, **_k: search
         )
         manager = Mock()
-        manager.get_issue.return_value = _issue(5, blocked_by_open=blocked_by_open)
+        manager.find_issue.return_value = _issue(5, blocked_by_open=blocked_by_open)
         cache_data: CacheData = {
             "last_checked": None,
             "issues": {"5": _issue(5, state=state, blocked_by_open=blocked_by_open)},
@@ -366,10 +408,10 @@ class TestRereadRule:
         result = reread_blocked_issues(manager, _REPO, cache_data, set(), _NOW)
 
         if read:
-            manager.get_issue.assert_called_once_with(5)
+            manager.find_issue.assert_called_once_with(5)
             assert result == {"5"}
         else:
-            manager.get_issue.assert_not_called()
+            manager.find_issue.assert_not_called()
             assert result == set()
 
     def test_skip_keys_respected_for_newly_blocked(
@@ -388,4 +430,4 @@ class TestRereadRule:
 
         assert reread_blocked_issues(manager, _REPO, cache_data, {"5"}, _NOW) == set()
 
-        manager.get_issue.assert_not_called()
+        manager.find_issue.assert_not_called()

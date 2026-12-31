@@ -611,7 +611,6 @@ class TestFailedParentRelistRetried:
 
         manager._get_issue_no_error_handling.assert_called_once_with(2)
         manager.find_issue.assert_not_called()
-        manager.get_issue.assert_not_called()
         manager.list_sub_issue_refs.assert_called_once_with("owner/repo", 1)
         entry = _saved(cache_file)["issues"]["1"]
         assert entry["sub_issues"] == []

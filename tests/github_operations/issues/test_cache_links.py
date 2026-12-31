@@ -128,10 +128,9 @@ def _run(
 
 
 def _reads(manager: Mock, *issues: IssueData) -> None:
-    """Make both issue reads return the given issues by number."""
+    """Make ``find_issue`` return the given issues by number."""
     by_number = {issue["number"]: issue for issue in issues}
     manager.find_issue.side_effect = lambda n: by_number[n]
-    manager.get_issue.side_effect = lambda n: by_number[n]
 
 
 _SUB_AFTER_TRIGGER: dict[str, Any] = {
@@ -399,7 +398,7 @@ class TestLinksThroughCache:
             ),
         )
 
-        manager.get_issue.assert_called_once_with(7)
+        manager.find_issue.assert_called_once_with(7)
         manager.list_dependencies.assert_not_called()
         assert saved["issues"]["7"]["blocked_by"] == _OLD_LIST
         assert saved["issues"]["8"]["blocked_by"] == closed_ref

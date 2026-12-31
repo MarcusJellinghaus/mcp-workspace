@@ -92,7 +92,6 @@ def _seed(last_checked: datetime) -> Path:
 def _manager(get_issue: Callable[[int], IssueData]) -> Mock:
     manager = Mock()
     manager.find_issue.side_effect = get_issue
-    manager.get_issue.side_effect = get_issue
     manager._list_issues_no_error_handling.side_effect = RuntimeError("API down")
     return manager
 
@@ -289,11 +288,11 @@ class TestRefreshMerge:
             {"1": _entry(1), "3": _entry(3, blocked_by_open=1, blocked_by_total=1)}
         )
         manager = _poll_manager([])
-        manager.get_issue.side_effect = IssueIdentityMismatchError("transferred")
+        manager.find_issue.side_effect = IssueIdentityMismatchError("transferred")
 
         _poll(manager)
 
-        manager.get_issue.assert_called_once_with(3)
+        manager.find_issue.assert_called_once_with(3)
         data = _disk()
         assert set(data["issues"]) == {"1"}
         assert set(data["cached_at"]) == {"1"}

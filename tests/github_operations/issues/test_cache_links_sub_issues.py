@@ -304,7 +304,7 @@ class TestRereadKeysTrigger:
             _seed({"1": _listed_parent(1), "2": child}),
         )
 
-        manager.get_issue.assert_called_once_with(2)
+        manager.find_issue.assert_called_once_with(2)
         manager.list_dependencies.assert_not_called()
         manager.list_sub_issue_refs.assert_called_once_with("owner/repo", 1)
 
@@ -331,7 +331,7 @@ class TestRereadKeysTrigger:
             _seed({"1": _listed_parent(1), "2": _issue(2, parent=_parent(1))}),
         )
 
-        manager.get_issue.assert_called_once_with(2)
+        manager.find_issue.assert_called_once_with(2)
         manager.list_sub_issue_refs.assert_called_once_with("owner/repo", 1)
 
     def test_two_refreshes_in_a_row(
@@ -376,7 +376,7 @@ class TestRereadKeysTrigger:
             _seed({"1": parent, "2": children[0], "3": children[1]}),
         )
 
-        assert sorted(c.args[0] for c in manager.get_issue.call_args_list) == [2, 3]
+        assert sorted(c.args[0] for c in manager.find_issue.call_args_list) == [2, 3]
         manager.list_sub_issue_refs.assert_called_once_with("owner/repo", 1)
         assert saved["cached_at"]["2"] == _NOW_STR
         assert saved["cached_at"]["3"] == _NOW_STR
@@ -386,7 +386,7 @@ class TestRereadKeysTrigger:
         _run(cache_file, manager, None, now=_LATER)
 
         search.assert_called_once()
-        manager.get_issue.assert_not_called()
+        manager.find_issue.assert_not_called()
         manager.list_sub_issue_refs.assert_not_called()
 
     def test_put_back_session_issue_triggers_parent(

@@ -270,7 +270,7 @@ class TestNewlyBlockedThroughCache:
         tmp_path: Path,
     ) -> None:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = _issue(7, blocked_by_open=1)
+        mock_cache_issue_manager.find_issue.return_value = _issue(7, blocked_by_open=1)
 
         saved = _run(
             tmp_path / "cache.json",
@@ -278,7 +278,7 @@ class TestNewlyBlockedThroughCache:
             _seed({"7": _issue(7, blocked_by_open=blocked_by_open)}),
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(7)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(7)
         assert saved["issues"]["7"]["blocked_by_open"] == 1
         assert saved["cached_at"]["7"] == _NOW_STR
         assert saved["updates_covered_through"] == _COVERED_THROUGH
@@ -290,7 +290,7 @@ class TestNewlyBlockedThroughCache:
 
         saved = _run(tmp_path / "cache.json", mock_cache_issue_manager, _seed({}))
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
         assert "7" not in saved["issues"]
 
     def test_issue_in_incremental_list_not_read(
@@ -306,14 +306,14 @@ class TestNewlyBlockedThroughCache:
             _seed({"7": _issue(7, blocked_by_open=0)}),
         )
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
 
     def test_issue_reread_as_blocked_not_read_twice(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         """#7 is cached as blocked past the age limit and listed: read once."""
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = _issue(7, blocked_by_open=0)
+        mock_cache_issue_manager.find_issue.return_value = _issue(7, blocked_by_open=0)
 
         _run(
             tmp_path / "cache.json",
@@ -321,14 +321,14 @@ class TestNewlyBlockedThroughCache:
             _seed({"7": _issue(7, blocked_by_open=1)}),
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(7)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(7)
 
     def test_core_rate_limit_propagates(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
         original = _rate_limit()
-        mock_cache_issue_manager.get_issue.side_effect = original
+        mock_cache_issue_manager.find_issue.side_effect = original
 
         with pytest.raises(GitHubRateLimitError) as info:
             _run(
@@ -357,4 +357,4 @@ class TestNewlyBlockedThroughCache:
         )
 
         _search_returns_7.assert_not_called()
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
