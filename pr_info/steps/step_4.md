@@ -129,6 +129,12 @@ _select_pull_request:
 `issueOrPullRequest` with `__typename: "Issue"`, and the expected not-found messages. The
 existing single-request assertion covers "one lookup per issue number".
 
+Add there the unreadable-PR case: `get_issue_branch_candidates(456)` gets a node with
+`__typename: "PullRequest"` and no `baseRefName`, and raises `BranchLookupError` with
+`could not read PR #456`. In the same test, call `resolve_branch_status_target` with
+`IssueBranchManager` patched to that manager; it fails with
+`could not resolve #456: could not read PR #456`.
+
 Update the two `could not resolve issue #7` assertions in the target tests.
 
 Slow or integration tests: none.
