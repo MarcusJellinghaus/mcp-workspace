@@ -26,6 +26,7 @@ EXPECTED: dict[str, tuple[str, bool]] = {
     "save_file": ("workspace.write", False),
     "edit_file": ("workspace.write", False),
     "append_file": ("workspace.write", False),
+    "replace_in_files": ("workspace.write", False),
     "delete_this_file": ("workspace.delete", False),
     "delete_directory": ("workspace.delete", False),
     "move_file": ("workspace.move", False),
@@ -64,6 +65,7 @@ EXPECTED: dict[str, tuple[str, bool]] = {
 
 ASYNC_TOOLS = {
     "edit_file",
+    "replace_in_files",
     "git",
     "git_branch",
     "git_branch_delete",

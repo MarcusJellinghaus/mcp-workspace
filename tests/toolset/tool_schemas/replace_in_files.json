@@ -1,0 +1,34 @@
+{
+  "properties": {
+    "dry_run": {
+      "default": true,
+      "type": "boolean"
+    },
+    "expected_count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "glob": {
+      "type": "string"
+    },
+    "pattern": {
+      "type": "string"
+    },
+    "replacement": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "pattern",
+    "replacement",
+    "glob"
+  ],
+  "type": "object"
+}
