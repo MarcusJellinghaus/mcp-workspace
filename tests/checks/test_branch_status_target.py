@@ -19,7 +19,9 @@ from mcp_workspace.github_operations.issues.issue_branch_candidates import (
     ClosingPRNode,
     IssueBranchCandidates,
     LinkedBranchNode,
+    PullRequestCandidate,
     parse_issue_branch_candidates,
+    parse_pull_request_candidate,
 )
 
 REPO_ID = "R_target"
@@ -304,3 +306,68 @@ class TestResolveBranchStatusTarget:
         assert str(exc_info.value) == (
             "Issue #7 has no linked branch and no open PR that closes it"
         )
+
+
+def _closes(number: int, repository_id: str = REPO_ID) -> dict[str, object]:
+    return {"number": number, "repository": {"id": repository_id}}
+
+
+def _pr_node(**overrides: object) -> dict[str, object]:
+    node: dict[str, object] = {
+        "number": 12,
+        "state": "OPEN",
+        "headRefName": "7-a",
+        "headRef": {"name": "7-a"},
+        "headRepository": {"id": REPO_ID},
+        "baseRefName": "main",
+        "closingIssuesReferences": {"nodes": [_closes(7)]},
+    }
+    node.update(overrides)
+    return node
+
+
+class TestParsePullRequestCandidate:
+    """Parsing of a requested pull request node."""
+
+    def test_all_fields_parsed(self) -> None:
+        assert parse_pull_request_candidate(
+            REPO_ID, _pr_node()
+        ) == PullRequestCandidate(
+            repository_id=REPO_ID,
+            pr=_pr(12, "7-a"),
+            base_branch="main",
+            closing_issue=7,
+        )
+
+    @pytest.mark.parametrize(
+        ("refs", "expected"),
+        [
+            ([_closes(7)], 7),
+            ([_closes(7), _closes(8)], None),
+            ([], None),
+            ([_closes(7, OTHER_ID)], None),
+            ([_closes(7, OTHER_ID), _closes(8)], 8),
+            ([_closes(7), None], None),
+            ([_closes(7), {"number": 8, "repository": None}], None),
+            ([_closes(7), {"number": True, "repository": {"id": REPO_ID}}], None),
+            ([_closes(7), {"repository": {"id": REPO_ID}}], None),
+        ],
+    )
+    def test_closing_issue(self, refs: list[object], expected: int | None) -> None:
+        node = _pr_node(closingIssuesReferences={"nodes": refs})
+        candidate = parse_pull_request_candidate(REPO_ID, node)
+        assert candidate is not None
+        assert candidate.closing_issue == expected
+
+    @pytest.mark.parametrize("connection", [None, {}, {"nodes": None}])
+    def test_unreadable_closing_issue_list(self, connection: object) -> None:
+        node = _pr_node(closingIssuesReferences=connection)
+        candidate = parse_pull_request_candidate(REPO_ID, node)
+        assert candidate is not None
+        assert candidate.closing_issue is None
+
+    @pytest.mark.parametrize("field", ["number", "state", "headRefName", "baseRefName"])
+    def test_missing_required_field(self, field: str) -> None:
+        node = _pr_node()
+        del node[field]
+        assert parse_pull_request_candidate(REPO_ID, node) is None

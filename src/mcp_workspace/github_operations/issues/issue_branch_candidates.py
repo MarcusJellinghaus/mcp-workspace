@@ -16,7 +16,9 @@ __all__ = [
     "ClosingPRNode",
     "IssueBranchCandidates",
     "LinkedBranchNode",
+    "PullRequestCandidate",
     "parse_issue_branch_candidates",
+    "parse_pull_request_candidate",
 ]
 
 
@@ -28,7 +30,11 @@ class LinkedBranchNode(NamedTuple):
 
 
 class ClosingPRNode(NamedTuple):
-    """One open pull request that would close the issue."""
+    """A pull request and its head branch.
+
+    Either an open PR that would close an issue, or a requested PR in any
+    state.
+    """
 
     number: int
     state: str  # "OPEN" | "MERGED" | "CLOSED"
@@ -47,6 +53,15 @@ class IssueBranchCandidates(NamedTuple):
     # The linkedBranches connection itself was unreadable: a closing PR must
     # not stand in for a linked branch that may exist.
     linked_unreadable: bool = False
+
+
+class PullRequestCandidate(NamedTuple):
+    """A requested pull request, with the target repository's node id."""
+
+    repository_id: str  # target repository node id
+    pr: ClosingPRNode  # number, state, head name/exists/repository
+    base_branch: str
+    closing_issue: int | None  # the one closed issue in this repository
 
 
 ISSUE_BRANCH_CANDIDATES_QUERY = """
@@ -178,4 +193,61 @@ def parse_issue_branch_candidates(
         closing_prs=tuple(closing_prs),
         unreadable=tuple(unreadable),
         linked_unreadable=linked_nodes is None,
+    )
+
+
+def _single_closing_issue(node: dict[str, Any], repository_id: str) -> int | None:
+    """Return the one issue of this repository that the PR closes.
+
+    Args:
+        node: The pull request node.
+        repository_id: Node id of the queried repository.
+
+    Returns:
+        The issue number, or None when the PR closes none or several issues
+        here, or when the list or any reference in it is unreadable: a gap
+        may hide a second issue.
+    """
+    refs = _nodes(node, "closingIssuesReferences")
+    if refs is None:
+        return None
+    numbers: list[int] = []
+    for ref in refs:
+        if not isinstance(ref, dict):
+            return None
+        number = ref.get("number")
+        ref_repository_id = _object_id(ref.get("repository"))
+        if (
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or ref_repository_id is None
+        ):
+            return None
+        if ref_repository_id == repository_id:
+            numbers.append(number)
+    return numbers[0] if len(numbers) == 1 else None
+
+
+def parse_pull_request_candidate(
+    repository_id: str, node: dict[str, Any]
+) -> PullRequestCandidate | None:
+    """Build PullRequestCandidate from a pull request node.
+
+    Args:
+        repository_id: Node id of the queried repository.
+        node: The pull request node.
+
+    Returns:
+        The PR, or None when its number, state, head name or base branch is
+        unreadable.
+    """
+    pr = _closing_pr(node)
+    base_branch = node.get("baseRefName")
+    if pr is None or not isinstance(base_branch, str):
+        return None
+    return PullRequestCandidate(
+        repository_id=repository_id,
+        pr=pr,
+        base_branch=base_branch,
+        closing_issue=_single_closing_issue(node, repository_id),
     )
