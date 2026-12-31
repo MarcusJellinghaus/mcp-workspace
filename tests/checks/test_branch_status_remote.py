@@ -70,7 +70,7 @@ def _patched(
 ) -> Iterator[_Mocks]:
     """Patch managers and forbid every local git read."""
     issue = MagicMock()
-    issue.get_issue.return_value = issue_data or {"number": 77, "labels": []}
+    issue.find_issue.return_value = issue_data or {"number": 77, "labels": []}
     issue.get_comments.return_value = comments or []
     pr = MagicMock()
     pr.get_branch_head.return_value = BranchHead(_SHA, _HEAD_DATE)
@@ -162,7 +162,7 @@ class TestIssueRead:
     def test_no_issue_number_reads_no_issue(self) -> None:
         report, mocks = _collect(target=replace(_target(), issue_number=None))
 
-        mocks.issue.get_issue.assert_not_called()
+        mocks.issue.find_issue.assert_not_called()
         mocks.issue.get_comments.assert_not_called()
         assert report.current_github_label == "unknown"
         assert report.ci_status == CIStatus.PASSED
@@ -302,7 +302,7 @@ class TestPullRequestTarget:
     def test_no_issue_number(self) -> None:
         report, mocks = _collect_pr_target(target=_pr_target(issue_number=None))
 
-        mocks.issue.get_issue.assert_not_called()
+        mocks.issue.find_issue.assert_not_called()
         assert report.base_branch == _PR_BASE
         assert report.current_github_label == "unknown"
         assert report.linked_branch_status == LinkedBranchStatus.NOT_CHECKED

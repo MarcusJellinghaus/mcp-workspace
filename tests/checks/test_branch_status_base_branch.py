@@ -92,7 +92,7 @@ class TestRebaseRecommendationTarget:
         mock_default: MagicMock,
     ) -> None:
         mock_branch.return_value = "123-feature"
-        mock_issue_mgr_cls.return_value.get_issue.return_value = {"number": 123}
+        mock_issue_mgr_cls.return_value.find_issue.return_value = {"number": 123}
         mock_issue_mgr_cls.return_value.get_comments.return_value = []
         mock_pr_mgr_cls.return_value = MagicMock()
         mock_detect.return_value = None
@@ -185,7 +185,7 @@ def _status_mocks() -> Iterator[dict[str, MagicMock]]:
 
 
 def _set_issue(mocks: dict[str, MagicMock], issue: dict[str, Any]) -> None:
-    mocks["issue_mgr_cls"].return_value.get_issue.return_value = issue
+    mocks["issue_mgr_cls"].return_value.find_issue.return_value = issue
 
 
 class TestMalformedBaseBranch:

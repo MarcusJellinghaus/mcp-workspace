@@ -4,14 +4,16 @@ import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from github.GithubException import GithubException
 
 from mcp_workspace.checks import branch_status
 from mcp_workspace.checks.branch_status_rendering import CIStatus
 from mcp_workspace.github_operations import IssueIdentityMismatchError
 from mcp_workspace.github_operations.issues import CommentData, IssueData
+from tests.github_operations._issue_test_helpers import make_issue_manager
 
 _PREFIX = "mcp_workspace.checks.branch_status"
 _TRUSTED: frozenset[str] = frozenset()
@@ -64,19 +66,19 @@ class TestCollectIssueContext:
             author_association="NONE",
         )
         manager = MagicMock()
-        manager.get_issue.return_value = issue
+        manager.find_issue.return_value = issue
         manager.get_comments.return_value = [marked, untrusted]
 
         result = branch_status._collect_issue_context(manager, 7, _TRUSTED)
 
         assert result == (issue, marked)
-        manager.get_issue.assert_called_once_with(7)
+        manager.find_issue.assert_called_once_with(7)
         manager.get_comments.assert_called_once_with(7)
 
-    def test_get_issue_exception_keeps_comment(self) -> None:
+    def test_find_issue_exception_keeps_comment(self) -> None:
         marked = _comment("❌ broke")
         manager = MagicMock()
-        manager.get_issue.side_effect = RuntimeError("boom")
+        manager.find_issue.side_effect = RuntimeError("boom")
         manager.get_comments.return_value = [marked]
 
         assert branch_status._collect_issue_context(manager, 7, _TRUSTED) == (
@@ -88,7 +90,7 @@ class TestCollectIssueContext:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         manager = MagicMock()
-        manager.get_issue.side_effect = IssueIdentityMismatchError("moved issue")
+        manager.find_issue.side_effect = IssueIdentityMismatchError("moved issue")
         manager.get_comments.return_value = []
 
         with caplog.at_level(logging.WARNING, logger=_PREFIX):
@@ -100,10 +102,22 @@ class TestCollectIssueContext:
             for r in caplog.records
         )
 
-    def test_placeholder_issue_is_dropped(self) -> None:
+    def test_missing_issue_is_dropped(self) -> None:
         manager = MagicMock()
-        manager.get_issue.return_value = _issue(number=0)
+        manager.find_issue.return_value = None
         manager.get_comments.return_value = []
+
+        assert branch_status._collect_issue_context(manager, 7, _TRUSTED) == (
+            None,
+            None,
+        )
+
+    @pytest.mark.parametrize("status", [404, 500])
+    def test_real_manager_unreadable_issue(self, status: int) -> None:
+        manager = make_issue_manager()
+        cast(Mock, manager._repository).get_issue.side_effect = GithubException(
+            status, {"message": "x"}, {}
+        )
 
         assert branch_status._collect_issue_context(manager, 7, _TRUSTED) == (
             None,

@@ -628,7 +628,7 @@ class TestCollectBranchStatus:
         mock_branch.return_value = "123-feature"
         mock_extract.return_value = 123
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {
+        mock_issue_mgr.find_issue.return_value = {
             "number": 123,
             "labels": ["status-04:in-progress"],
         }
@@ -707,7 +707,7 @@ class TestCollectBranchStatus:
         mock_branch.return_value = "123-feature"
         mock_extract.return_value = 123
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {
+        mock_issue_mgr.find_issue.return_value = {
             "number": 123,
             "labels": ["status-04:in-progress"],
         }
@@ -762,7 +762,7 @@ class TestCollectBranchStatus:
         mock_branch.return_value = "123-feature"
         mock_extract.return_value = 123
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {
+        mock_issue_mgr.find_issue.return_value = {
             "number": 123,
             "labels": ["status-04:in-progress"],
         }
@@ -791,7 +791,7 @@ class TestCollectBranchStatus:
         """Run collect_branch_status with mocked managers; return the report."""
         mod = "mcp_workspace.checks.branch_status"
         issue_mgr = MagicMock()
-        issue_mgr.get_issue.return_value = {"number": 123, "labels": []}
+        issue_mgr.find_issue.return_value = {"number": 123, "labels": []}
         issue_mgr.get_comments.return_value = comments
         with (
             patch(f"{mod}.get_current_branch_name", return_value="123-feature"),
@@ -1009,7 +1009,7 @@ class TestCollectBranchStatus:
         mock_branch.return_value = "123-feature"
         mock_extract.return_value = 123
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {"number": 123, "labels": []}
+        mock_issue_mgr.find_issue.return_value = {"number": 123, "labels": []}
         mock_issue_mgr_cls.return_value = mock_issue_mgr
         mock_pr_mgr_cls.return_value = MagicMock()
         mock_detect.return_value = "main"
@@ -1062,7 +1062,7 @@ class TestCollectBranchStatus:
         mock_branch.return_value = "72-feature"
         mock_extract.return_value = 72
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.side_effect = IssueIdentityMismatchError(
+        mock_issue_mgr.find_issue.side_effect = IssueIdentityMismatchError(
             "Issue #72 was transferred to test/other-repo#220 — https://example/220"
         )
         mock_issue_mgr_cls.return_value = mock_issue_mgr
@@ -1136,7 +1136,7 @@ class TestCollectBranchStatusRegressions:
         mock_branch.return_value = "7-ms-sql-server-backend-pyodbc"
         mock_extract.return_value = 7
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {"number": 7, "labels": []}
+        mock_issue_mgr.find_issue.return_value = {"number": 7, "labels": []}
         mock_issue_mgr_cls.return_value = mock_issue_mgr
         mock_pr_mgr_cls.return_value = MagicMock()
         mock_detect.return_value = "main"
@@ -1204,7 +1204,7 @@ class TestCollectBranchStatusRegressions:
         mock_branch.return_value = "123-feature"
         mock_extract.return_value = 123
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {"number": 123, "labels": []}
+        mock_issue_mgr.find_issue.return_value = {"number": 123, "labels": []}
         mock_issue_mgr_cls.return_value = mock_issue_mgr
         mock_pr_mgr_cls.return_value = MagicMock()
         mock_detect.return_value = "main"
@@ -1263,7 +1263,7 @@ class TestCollectBranchStatusRegressions:
         mock_branch.return_value = "123-feature"
         mock_extract.return_value = 123
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {"number": 123, "labels": []}
+        mock_issue_mgr.find_issue.return_value = {"number": 123, "labels": []}
         mock_issue_mgr_cls.return_value = mock_issue_mgr
         mock_pr_mgr_cls.return_value = MagicMock()
         mock_detect.return_value = "main"

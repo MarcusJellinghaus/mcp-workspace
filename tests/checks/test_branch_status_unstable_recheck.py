@@ -27,7 +27,7 @@ def fixture_env() -> Iterator[dict[str, MagicMock]]:
     """Patch every collaborator of collect_branch_status except CI and PR info."""
     pr_mgr = MagicMock()
     issue_mgr = MagicMock()
-    issue_mgr.get_issue.return_value = {"number": 338, "labels": []}
+    issue_mgr.find_issue.return_value = {"number": 338, "labels": []}
     with (
         patch(f"{_MODULE}.get_current_branch_name", return_value="338-x"),
         patch(f"{_MODULE}.IssueManager", return_value=issue_mgr),
