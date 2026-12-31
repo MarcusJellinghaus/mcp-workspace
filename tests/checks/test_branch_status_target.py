@@ -308,6 +308,46 @@ class TestResolveBranchStatusTarget:
         )
 
 
+class TestLinkedBranchFields:
+    """The report's linked-branch fields follow from how the target resolved."""
+
+    @pytest.mark.parametrize(
+        ("closing_pr", "is_pr", "expected"),
+        [
+            (
+                ClosingPRRef(12, "7-a"),
+                True,
+                (LinkedBranchStatus.LINKED_VIA_PR, (), 7, ClosingPRRef(12, "7-a")),
+            ),
+            (None, True, (LinkedBranchStatus.NOT_CHECKED, (), None, None)),
+            (None, False, (LinkedBranchStatus.OK, ("7-a",), 7, None)),
+        ],
+    )
+    def test_fields(
+        self,
+        closing_pr: ClosingPRRef | None,
+        is_pr: bool,
+        expected: tuple[object, ...],
+    ) -> None:
+        pull_request = PullRequestCandidate(
+            repository_id=REPO_ID,
+            pr=_pr(12, "7-a"),
+            base_branch="main",
+            closing_issue=None,
+        )
+        target = BranchStatusTarget(
+            branch="7-a",
+            issue_number=7,
+            repo_url=None,
+            remote=False,
+            label="owner/repo#12",
+            closing_pr=closing_pr,
+            pull_request=pull_request if is_pr else None,
+        )
+
+        assert target.linked_branch_fields() == expected
+
+
 def _closes(number: int, repository_id: str = REPO_ID) -> dict[str, object]:
     return {"number": number, "repository": {"id": repository_id}}
 

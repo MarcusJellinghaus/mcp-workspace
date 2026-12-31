@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -149,6 +150,18 @@ class TestManagers:
         manager.get_branch_head.side_effect = RuntimeError("boom")
 
         assert branch_head_or_none(manager, _BRANCH) is None
+
+
+class TestIssueRead:
+    """A target without an issue number reads no issue."""
+
+    def test_no_issue_number_reads_no_issue(self) -> None:
+        report, mocks = _collect(target=replace(_target(), issue_number=None))
+
+        mocks.issue.get_issue.assert_not_called()
+        mocks.issue.get_comments.assert_not_called()
+        assert report.current_github_label == "unknown"
+        assert report.ci_status == CIStatus.PASSED
 
 
 class TestBaseBranch:

@@ -22,6 +22,7 @@ from mcp_workspace.github_operations.issues import ClosingPRRef, IssueBranchMana
 from mcp_workspace.github_operations.issues.issue_branch_candidates import (
     ClosingPRNode,
     IssueBranchCandidates,
+    PullRequestCandidate,
 )
 
 __all__ = [
@@ -48,11 +49,12 @@ class BranchStatusTarget:
     """The resolved branch of an issue, and where to check it."""
 
     branch: str
-    issue_number: int
+    issue_number: int | None  # None: no issue to read
     repo_url: str | None  # None: workspace repository (managers from project_dir)
     remote: bool
     label: str  # "owner/repo#N"
     closing_pr: ClosingPRRef | None = None  # set when resolved via a closing PR
+    pull_request: PullRequestCandidate | None = None  # None: not a PR target
 
     def manager_kwargs(self, project_dir: Path) -> dict[str, Any]:
         """Return ``{"repo_url": …}`` for a reference project, else ``{"project_dir": …}``."""
@@ -65,7 +67,8 @@ class BranchStatusTarget:
 
         Returns:
             ``(LINKED_VIA_PR, (), N, closing_pr)`` when resolved via a closing
-            PR, else ``(OK, (branch,), N, None)``.
+            PR; else ``(NOT_CHECKED, (), None, None)`` for a PR target, even
+            with an issue number, and ``(OK, (branch,), N, None)`` otherwise.
         """
         if self.closing_pr is not None:
             return (
@@ -74,6 +77,8 @@ class BranchStatusTarget:
                 self.issue_number,
                 self.closing_pr,
             )
+        if self.pull_request is not None:
+            return LinkedBranchStatus.NOT_CHECKED, (), None, None
         return LinkedBranchStatus.OK, (self.branch,), self.issue_number, None
 
 

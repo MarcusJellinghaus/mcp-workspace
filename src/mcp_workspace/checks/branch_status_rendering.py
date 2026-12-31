@@ -61,7 +61,9 @@ class LinkedBranchStatus(StrEnum):
     AMBIGUOUS = "AMBIGUOUS"  # more than one linked branch
     NOT_LINKED = "NOT_LINKED"  # queried fine, no linked branch
     UNKNOWN = "UNKNOWN"  # lookup could not be completed
-    NOT_CHECKED = "NOT_CHECKED"  # branch name yields no issue number
+    # branch name yields no issue number, or a PR target without exactly one
+    # closing issue
+    NOT_CHECKED = "NOT_CHECKED"
 
 
 def linked_branch_blocks(status: LinkedBranchStatus) -> bool:

@@ -165,8 +165,10 @@ def collect_remote_branch_status(  # pylint: disable=too-many-locals
         trusted = config.get_trusted_commenters()
 
         head = branch_head_or_none(pr_manager, branch)
-        issue_data, last_marked_comment = _collect_issue_context(
-            issue_manager, target.issue_number, trusted
+        issue_data, last_marked_comment = (
+            _collect_issue_context(issue_manager, target.issue_number, trusted)
+            if target.issue_number is not None
+            else (None, None)
         )
         default_branch = _default_branch_or_none(pr_manager)
 
