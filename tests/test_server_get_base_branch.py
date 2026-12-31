@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from github import GithubException
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from mcp_workspace.github_operations import IssueIdentityMismatchError
@@ -93,14 +94,14 @@ class TestResolveBaseBranch:
             patch(ISSUE_MANAGER) as mock_im_cls,
             patch(DETECT) as mock_detect,
         ):
-            mock_im_cls.return_value.get_issue.return_value = _issue(
+            mock_im_cls.return_value.find_issue.return_value = _issue(
                 base_branch_error=SENTENCE
             )
             result = resolve_base_branch(tmp_path, BRANCH, pr_manager)
 
         assert result == (None, f"Error: issue #42: {SENTENCE}")
         mock_detect.assert_not_called()
-        mock_im_cls.return_value.get_issue.assert_called_once_with(42)
+        mock_im_cls.return_value.find_issue.assert_called_once_with(42)
 
     def test_valid_issue_passes_issue_data_to_detection(self, tmp_path: Path) -> None:
         """A valid issue is handed to detect_base_branch once."""
@@ -110,14 +111,14 @@ class TestResolveBaseBranch:
             patch(ISSUE_MANAGER) as mock_im_cls,
             patch(DETECT, return_value="develop") as mock_detect,
         ):
-            mock_im_cls.return_value.get_issue.return_value = fetched
+            mock_im_cls.return_value.find_issue.return_value = fetched
             result = resolve_base_branch(tmp_path, BRANCH, pr_manager)
 
         assert result == ("develop", None)
         mock_detect.assert_called_once_with(
             tmp_path, current_branch=BRANCH, issue_data=fetched, pr_manager=pr_manager
         )
-        mock_im_cls.return_value.get_issue.assert_called_once_with(42)
+        mock_im_cls.return_value.find_issue.assert_called_once_with(42)
 
     def test_branch_without_issue_number_skips_issue_fetch(
         self, tmp_path: Path
@@ -161,44 +162,67 @@ class TestResolveBaseBranch:
                 logging.WARNING, logger="mcp_workspace.toolset._github_common"
             ),
         ):
-            mock_im_cls.return_value.get_issue.side_effect = IssueIdentityMismatchError(
-                "issue #42 was transferred"
+            mock_im_cls.return_value.find_issue.side_effect = (
+                IssueIdentityMismatchError("issue #42 was transferred")
             )
             result = resolve_base_branch(tmp_path, BRANCH, None)
 
         assert result == ("main", None)
         assert mock_detect.call_args.kwargs["issue_data"] is None
-        mock_im_cls.return_value.get_issue.assert_called_once_with(42)
+        mock_im_cls.return_value.find_issue.assert_called_once_with(42)
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert any("issue #42 was transferred" in r.getMessage() for r in warnings)
 
     def test_generic_fetch_failure_falls_through(self, tmp_path: Path) -> None:
-        """Any other get_issue failure → detection with issue_data=None."""
+        """Any other find_issue failure → detection with issue_data=None."""
         with (
             patch(ISSUE_MANAGER) as mock_im_cls,
             patch(DETECT, return_value="main") as mock_detect,
         ):
-            mock_im_cls.return_value.get_issue.side_effect = RuntimeError("boom")
+            mock_im_cls.return_value.find_issue.side_effect = RuntimeError("boom")
             result = resolve_base_branch(tmp_path, BRANCH, None)
 
         assert result == ("main", None)
         assert mock_detect.call_args.kwargs["issue_data"] is None
-        mock_im_cls.return_value.get_issue.assert_called_once_with(42)
+        mock_im_cls.return_value.find_issue.assert_called_once_with(42)
 
-    def test_empty_issue_sentinel_falls_through(self, tmp_path: Path) -> None:
-        """get_issue returning number == 0 is treated as no issue."""
+    def test_missing_issue_falls_through(self, tmp_path: Path) -> None:
+        """find_issue returning None → detection with issue_data=None."""
         with (
             patch(ISSUE_MANAGER) as mock_im_cls,
             patch(DETECT, return_value="main") as mock_detect,
         ):
-            mock_im_cls.return_value.get_issue.return_value = _issue(
-                number=0, base_branch_error=SENTENCE
-            )
+            mock_im_cls.return_value.find_issue.return_value = None
             result = resolve_base_branch(tmp_path, BRANCH, None)
 
         assert result == ("main", None)
         assert mock_detect.call_args.kwargs["issue_data"] is None
-        mock_im_cls.return_value.get_issue.assert_called_once_with(42)
+        mock_im_cls.return_value.find_issue.assert_called_once_with(42)
+
+    @pytest.mark.parametrize(("status", "read_failed"), [(404, False), (500, True)])
+    def test_unreadable_issue_falls_through(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        status: int,
+        read_failed: bool,
+    ) -> None:
+        """Through a real IssueManager, only a failed read counts as a failure."""
+        manager = make_issue_manager()
+        manager._repository.get_issue.side_effect = GithubException(status, {})
+        with (
+            patch(ISSUE_MANAGER, return_value=manager),
+            patch(DETECT, return_value="main") as mock_detect,
+            caplog.at_level(
+                logging.DEBUG, logger="mcp_workspace.toolset._github_common"
+            ),
+        ):
+            result = resolve_base_branch(tmp_path, BRANCH, None)
+
+        assert result == ("main", None)
+        assert mock_detect.call_args.kwargs["issue_data"] is None
+        manager._repository.get_issue.assert_called_once_with(42)
+        assert ("Issue fetch for base branch failed" in caplog.messages) is read_failed
 
 
 class TestGetBaseBranch:
@@ -212,7 +236,7 @@ class TestGetBaseBranch:
             patch(ISSUE_MANAGER) as mock_im_cls,
             patch(DETECT) as mock_detect,
         ):
-            mock_im_cls.return_value.get_issue.return_value = _issue(
+            mock_im_cls.return_value.find_issue.return_value = _issue(
                 base_branch_error=SENTENCE
             )
             result = tools["get_base_branch"]()
@@ -228,7 +252,7 @@ class TestGetBaseBranch:
             patch(ISSUE_MANAGER) as mock_im_cls,
             patch(DETECT, return_value="develop"),
         ):
-            mock_im_cls.return_value.get_issue.return_value = _issue(
+            mock_im_cls.return_value.find_issue.return_value = _issue(
                 base_branch="develop"
             )
             result = tools["get_base_branch"]()

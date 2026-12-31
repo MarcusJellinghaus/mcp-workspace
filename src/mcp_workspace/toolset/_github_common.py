@@ -174,8 +174,7 @@ def resolve_base_branch(
             if stop is not None:
                 # pylint: disable-next=protected-access
                 enable_connection_stop(manager._github_client, stop)
-            fetched = manager.get_issue(number)
-            issue_data = fetched if fetched.get("number", 0) > 0 else None
+            issue_data = manager.find_issue(number)
         except IssueIdentityMismatchError as e:
             # Must precede the broad catch: this is a ValueError subclass.
             logger.warning("%s", e)
