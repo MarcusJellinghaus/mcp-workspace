@@ -269,17 +269,16 @@ class LabelsMixin:
         Raises:
             IssueIdentityMismatchError: If GitHub returns an issue from another
                 repository (the issue was transferred) or with a different
-                number. Propagates from :meth:`get_issue` / :meth:`set_labels`,
-                so the ``bool`` contract does not hold on that path.
+                number. Propagates from :meth:`get_issue_or_raise` /
+                :meth:`set_labels`, so the ``bool`` contract does not hold on
+                that path.
         """  # noqa: DOC502  # IssueIdentityMismatchError comes from _get_issue_checked
         # Validate issue number (decorator re-raises ValueError).
         validate_issue_number(issue_number)
 
-        # Fetch current labels. get_issue has its own default_return that
-        # yields an empty IssueData (number=0) on swallowed failure.
-        issue = self.get_issue(issue_number)  # type: ignore[attr-defined]
-        if issue["number"] == 0:
-            return False
+        # Fetch current labels. A failed read raises, and the decorator turns
+        # it into False, so labels are never computed from a missing issue.
+        issue = self.get_issue_or_raise(issue_number)  # type: ignore[attr-defined]
 
         current = set(issue["labels"])
         to_clear = set(labels_to_clear)
