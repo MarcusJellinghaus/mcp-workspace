@@ -68,7 +68,7 @@ def _mocks() -> Iterator[dict[str, MagicMock]]:
     ):
         current.return_value = "123-feature"
         pr_cls.return_value.find_pull_request_by_head.return_value = []
-        issue_cls.return_value.get_issue.return_value = _issue()
+        issue_cls.return_value.find_issue.return_value = _issue()
         merge_base.return_value = None
         default.return_value = None
         remote_exists.return_value = False
@@ -107,7 +107,7 @@ def test_detection_order(
     expected: tuple[str, BaseBranchSource] | None,
 ) -> None:
     """Issue → PR → merge-base → default, with the branch auto-detected."""
-    mocks["issue_cls"].return_value.get_issue.return_value = _issue(
+    mocks["issue_cls"].return_value.find_issue.return_value = _issue(
         base_branch=issue_base
     )
     mocks["pr_cls"].return_value.find_pull_request_by_head.return_value = _prs(pr_base)
@@ -119,7 +119,7 @@ def test_detection_order(
     mocks["current"].assert_called_once_with(PROJECT_DIR)
     mocks["pr_cls"].assert_called_once_with(PROJECT_DIR)
     mocks["issue_cls"].assert_called_once_with(project_dir=PROJECT_DIR)
-    mocks["issue_cls"].return_value.get_issue.assert_called_once_with(123)
+    mocks["issue_cls"].return_value.find_issue.assert_called_once_with(123)
 
 
 @pytest.mark.parametrize(
@@ -140,7 +140,7 @@ def test_manager_failure_does_not_cancel_other(
     expected: tuple[str, BaseBranchSource],
 ) -> None:
     """A manager that can't be built is skipped; the other one still runs."""
-    mocks["issue_cls"].return_value.get_issue.return_value = _issue(
+    mocks["issue_cls"].return_value.find_issue.return_value = _issue(
         base_branch="feature/v2"
     )
     mocks["pr_cls"].return_value.find_pull_request_by_head.return_value = _prs(
@@ -214,7 +214,7 @@ def test_malformed_base_branch_falls_back(
 ) -> None:
     """A malformed Base Branch section is skipped; the PR base answers."""
     if fetched is not None:
-        mocks["issue_cls"].return_value.get_issue.return_value = fetched
+        mocks["issue_cls"].return_value.find_issue.return_value = fetched
     mocks["pr_cls"].return_value.find_pull_request_by_head.return_value = _prs(
         "from-pr"
     )

@@ -1,10 +1,13 @@
 """Tests for detect_base_branch_with_source and BaseBranchSource."""
 
+import logging
 from collections.abc import Iterator
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from typing import cast
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from github.GithubException import GithubException
 
 from mcp_workspace.git_operations.base_branch import (
     BaseBranchSource,
@@ -13,6 +16,7 @@ from mcp_workspace.git_operations.base_branch import (
     detect_base_branch_with_source,
 )
 from mcp_workspace.github_operations.issues.types import IssueData
+from tests.github_operations._issue_test_helpers import make_issue_manager
 
 _MODULE = "mcp_workspace.git_operations.base_branch"
 
@@ -130,21 +134,21 @@ class TestIssueManager:
     def test_fetches_issue_from_branch_number(
         self, git_mocks: dict[str, MagicMock]
     ) -> None:
-        """Branch 123-x → get_issue(123) → ISSUE."""
+        """Branch 123-x → find_issue(123) → ISSUE."""
         manager = MagicMock()
-        manager.get_issue.return_value = _issue(base_branch="develop")
+        manager.find_issue.return_value = _issue(base_branch="develop")
         result = detect_base_branch_with_source(
             Path("/repo"), current_branch="123-x", issue_manager=manager
         )
         assert result == ("develop", BaseBranchSource.ISSUE)
-        manager.get_issue.assert_called_once_with(123)
+        manager.find_issue.assert_called_once_with(123)
 
     def test_base_branch_error_falls_through(
         self, git_mocks: dict[str, MagicMock]
     ) -> None:
         """Issue with base_branch_error is not trusted → next source."""
         manager = MagicMock()
-        manager.get_issue.return_value = _issue(
+        manager.find_issue.return_value = _issue(
             base_branch="develop", base_branch_error="malformed"
         )
         result = detect_base_branch_with_source(
@@ -158,7 +162,7 @@ class TestIssueManager:
     def test_branch_without_number_skips_fetch(
         self, git_mocks: dict[str, MagicMock]
     ) -> None:
-        """No issue number in branch → get_issue not called."""
+        """No issue number in branch → find_issue not called."""
         manager = MagicMock()
         result = detect_base_branch_with_source(
             Path("/repo"),
@@ -167,14 +171,24 @@ class TestIssueManager:
             issue_manager=manager,
         )
         assert result == ("from-pr", BaseBranchSource.PR)
-        manager.get_issue.assert_not_called()
+        manager.find_issue.assert_not_called()
 
-    def test_get_issue_raises_falls_through(
-        self, git_mocks: dict[str, MagicMock]
+    @pytest.mark.parametrize(
+        ("status", "expected_levels"),
+        [(404, []), (500, [logging.ERROR, logging.WARNING])],
+        ids=["missing", "server-error"],
+    )
+    def test_failed_read_falls_through(
+        self,
+        git_mocks: dict[str, MagicMock],
+        caplog: pytest.LogCaptureFixture,
+        status: int,
+        expected_levels: list[int],
     ) -> None:
-        """get_issue raising → next source."""
-        manager = MagicMock()
-        manager.get_issue.side_effect = RuntimeError("boom")
+        """Missing issue → silent; server error → logged. Both → next source."""
+        manager = make_issue_manager()
+        repo = cast(Mock, manager._repository)
+        repo.get_issue.side_effect = GithubException(status, {"message": "x"})
         result = detect_base_branch_with_source(
             Path("/repo"),
             current_branch="123-x",
@@ -182,11 +196,14 @@ class TestIssueManager:
             issue_manager=manager,
         )
         assert result == ("from-pr", BaseBranchSource.PR)
+        repo.get_issue.assert_called_once_with(123)
+        levels = [r.levelno for r in caplog.records if r.levelno >= logging.WARNING]
+        assert levels == expected_levels
 
-    def test_empty_issue_falls_through(self, git_mocks: dict[str, MagicMock]) -> None:
-        """get_issue returning number=0 (manager's empty value) → next source."""
+    def test_missing_issue_falls_through(self, git_mocks: dict[str, MagicMock]) -> None:
+        """find_issue returning None → next source."""
         manager = MagicMock()
-        manager.get_issue.return_value = _issue(number=0, base_branch="develop")
+        manager.find_issue.return_value = None
         result = detect_base_branch_with_source(
             Path("/repo"),
             current_branch="123-x",
@@ -208,13 +225,13 @@ class TestIssueManager:
             issue_manager=manager,
         )
         assert result == ("from-pr", BaseBranchSource.PR)
-        manager.get_issue.assert_not_called()
+        manager.find_issue.assert_not_called()
 
     def test_fetch_issue_data_returns_issue(self) -> None:
         """_fetch_issue_data returns the trusted issue."""
         manager = MagicMock()
         issue = _issue(base_branch="develop")
-        manager.get_issue.return_value = issue
+        manager.find_issue.return_value = issue
         assert _fetch_issue_data(manager, "123-x") is issue
 
 
@@ -233,7 +250,7 @@ class TestDetectBaseBranchWrapper:
     def test_wrapper_uses_issue_manager(self, git_mocks: dict[str, MagicMock]) -> None:
         """Wrapper forwards issue_manager."""
         manager = MagicMock()
-        manager.get_issue.return_value = _issue(base_branch="develop")
+        manager.find_issue.return_value = _issue(base_branch="develop")
         assert (
             detect_base_branch(
                 Path("/repo"), current_branch="123-x", issue_manager=manager

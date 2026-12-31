@@ -9,7 +9,7 @@ Detection order: the issue's ``### Base Branch`` section → open PR base →
 merge-base (with the origin probe) → default branch.
 
 A malformed Base Branch section is skipped and detection falls back to the
-next source. The issue is fetched via ``IssueManager.get_issue``, so the Base
+next source. The issue is fetched via ``IssueManager.find_issue``, so the Base
 Branch trust rules apply. For caller-supplied ``issue_data`` the fallback
 relies on every ``IssueData`` producer setting ``base_branch=None`` when
 ``base_branch_error`` is set.
@@ -83,7 +83,7 @@ def detect_base_branch_with_source(
     Detection order: issue ``### Base Branch`` → PR base → merge-base
     (origin probe) → default branch. A malformed Base Branch section is
     skipped and detection falls back. The issue is fetched via
-    ``IssueManager.get_issue``, so Base Branch trust rules apply.
+    ``IssueManager.find_issue``, so Base Branch trust rules apply.
 
     Args:
         project_dir: Path to git repository
@@ -130,7 +130,7 @@ def detect_base_branch(
     skipped and detection falls back; for caller-supplied ``issue_data``
     this relies on its producer setting ``base_branch=None`` when
     ``base_branch_error`` is set. The issue is fetched via
-    ``IssueManager.get_issue``, so Base Branch trust rules apply.
+    ``IssueManager.find_issue``, so Base Branch trust rules apply.
 
     Args:
         project_dir: Path to git repository
