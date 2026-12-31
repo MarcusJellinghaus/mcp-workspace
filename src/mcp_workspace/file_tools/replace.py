@@ -15,6 +15,7 @@ from mcp_workspace.file_tools.file_access import (
 from mcp_workspace.file_tools.line_endings import target_newline
 from mcp_workspace.file_tools.path_utils import normalize_path
 from mcp_workspace.file_tools.search import _glob_note, _match_glob
+from mcp_workspace.file_tools.search_limits import RESULT_CHAR_LIMIT, SKIPPED_LIMIT
 
 # Only these end a line; str.splitlines() would also split at form feeds and
 # Unicode separators. The group keeps the breaks, so they are put back unchanged.
@@ -22,6 +23,12 @@ _LINE_BREAK = re.compile(r"(\r\n|\r|\n)")
 
 _SAMPLE_CHARS = 200
 _SAMPLE_LEAD = 40
+_SAMPLE_FILES = 5
+# Shares of RESULT_CHAR_LIMIT that leave room for the file list
+_SECTION_CHARS = 8_000
+_NOTE_CHARS = 4_000
+# Counts are aligned after paths up to this length
+_PATH_WIDTH = 80
 
 
 @dataclass(frozen=True)
@@ -282,3 +289,107 @@ def plan_replacements(
         if change is not None:
             changes.append(change)
     return Plan(changes, skipped)
+
+
+def _fit_lines(lines: list[str], budget: int) -> list[str]:
+    """Keep the leading lines that fit into budget characters once joined.
+
+    Returns:
+        All lines, or the first ones followed by ``… N more files``.
+    """
+    if len("\n".join(lines)) <= budget:
+        return lines
+    # Room for the longest possible last line
+    size = len(f"… {len(lines)} more files")
+    kept = 0
+    for line in lines:
+        size += len(line) + 1
+        if size > budget:
+            break
+        kept += 1
+    return [*lines[:kept], f"… {len(lines) - kept} more files"]
+
+
+def _file_lines(changes: list[FileChange]) -> list[str]:
+    """List the files with their match counts.
+
+    Returns:
+        One line per file, in the given order.
+    """
+    width = min(_PATH_WIDTH, max((len(change.path) for change in changes), default=0))
+    return [
+        f"{change.path:<{width}}   {change.count}"
+        + (" (unchanged)" if change.new == change.old else "")
+        for change in changes
+    ]
+
+
+def _sample_lines(changes: list[FileChange]) -> list[str]:
+    """Show one changed line of each of the first files that change.
+
+    Returns:
+        The section, or nothing when no file changes.
+    """
+    samples = [(change.path, change.sample) for change in changes if change.sample]
+    lines: list[str] = []
+    for path, sample in samples[:_SAMPLE_FILES]:
+        lines += [f"  {path}:{sample.line}", f"  - {sample.old}", f"  + {sample.new}"]
+    return ["Samples:", *lines] if lines else []
+
+
+def _skipped_lines(skipped: list[tuple[str, str]]) -> list[str]:
+    """List the first skipped files with their reasons.
+
+    Returns:
+        The section, or nothing when no file was skipped.
+    """
+    if not skipped:
+        return []
+    lines = [f"  {path}: {reason}" for path, reason in skipped[:SKIPPED_LIMIT]]
+    total = (
+        [f"… {len(skipped)} files skipped in total"]
+        if len(skipped) > SKIPPED_LIMIT
+        else []
+    )
+    return ["Skipped:", *_fit_lines(lines, _SECTION_CHARS), *total]
+
+
+def format_preview(targets: Targets, plan: Plan, expected_count: int | None) -> str:
+    """Build the reply of a preview.
+
+    Args:
+        targets: Files the glob reaches, with the notes about the listing.
+        plan: What the replacement would do.
+        expected_count: Number of matches the caller expects, if given.
+
+    Returns:
+        At most ``RESULT_CHAR_LIMIT`` characters; only the file list is cut to
+        make the rest fit.
+    """
+    changes = sorted(plan.changes, key=lambda change: -change.count)
+    found = sum(change.count for change in changes)
+    refused = [
+        f"  {change.path}: {change.refusal}"
+        for change in plan.changes
+        if change.refusal is not None
+    ]
+    header = (
+        f"Preview, nothing written: {found} matches in {len(changes)} files"
+        if found
+        else "0 matches, nothing written"
+    )
+
+    rest = _sample_lines(changes)
+    rest += [note[:_NOTE_CHARS] for note in targets.notes]
+    rest += _skipped_lines(plan.skipped)
+    if refused:
+        rest.append("The real run will be refused, no write access:")
+        rest += _fit_lines(refused, _SECTION_CHARS)
+    if expected_count is not None and expected_count != found:
+        rest.append(f"expected_count={expected_count} differs: found {found} matches")
+    if found and not refused:
+        rest.append(f"To write: dry_run=false, expected_count={found}")
+
+    # The two extra characters join the file list to its neighbours
+    budget = RESULT_CHAR_LIMIT - len("\n".join([header, *rest])) - 2
+    return "\n".join([header, *_fit_lines(_file_lines(changes), budget), *rest])
