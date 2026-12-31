@@ -6,6 +6,7 @@ end on the warn-and-report path rather than as a bare ``Error:`` after a write
 that partially landed.
 """
 
+import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ from tests.github_operations._issue_edit_tool_helpers import (
     make_label,
     make_manager,
 )
+from tests.github_operations._issue_test_helpers import make_issue_manager
 from tests.github_operations.conftest import make_retry_error
 
 
@@ -153,7 +155,7 @@ def test_github_issue_edit_sentinel_channel_warns_and_reports(
     """A swallowed API error still reports the resulting state behind a warning."""
     mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars"])
-    mock_mgr.get_issue.return_value = make_issue(title="New title")
+    mock_mgr.find_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -163,7 +165,7 @@ def test_github_issue_edit_sentinel_channel_warns_and_reports(
         "Updated issue #42 — https://github.com/test/repo/issues/42 (state: open)"
         in result
     )
-    mock_mgr.get_issue.assert_called_once_with(42)
+    mock_mgr.find_issue.assert_called_once_with(42)
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")
@@ -180,7 +182,7 @@ def test_github_issue_edit_exception_channel_warns_and_reports(
         ),
     )
     # The title landed before the label add was rejected
-    mock_mgr.get_issue.return_value = make_issue(title="New title", labels=[])
+    mock_mgr.find_issue.return_value = make_issue(title="New title", labels=[])
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](
@@ -211,7 +213,7 @@ def test_github_issue_edit_value_error_channel_warns_and_reports(
             "Issue #42 belongs to other/repo, not test/repo"
         ),
     )
-    mock_mgr.get_issue.return_value = make_issue(title="New title")
+    mock_mgr.find_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -264,7 +266,7 @@ def test_github_issue_edit_retry_error_mid_sequence_warns_and_reports(
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(
         ["scalars"], error=make_retry_error(403)
     )
-    mock_mgr.get_issue.return_value = make_issue(title="New title")
+    mock_mgr.find_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -281,7 +283,7 @@ def test_github_issue_edit_reports_only_requested_arguments(
     """Arguments the caller never passed appear in neither Applied nor Not applied."""
     mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars"])
-    mock_mgr.get_issue.return_value = make_issue(title="New title")
+    mock_mgr.find_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -310,7 +312,7 @@ def test_github_issue_edit_case_differing_label_counts_as_applied(
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(
         ["add_labels", "remove_labels"]
     )
-    mock_mgr.get_issue.return_value = make_issue(labels=["bug"])
+    mock_mgr.find_issue.return_value = make_issue(labels=["bug"])
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](
@@ -334,7 +336,7 @@ def test_github_issue_edit_case_differing_assignee_counts_as_applied(
     """
     mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["add_assignees"])
-    mock_mgr.get_issue.return_value = make_issue(assignees=["MarcusJellinghaus"])
+    mock_mgr.find_issue.return_value = make_issue(assignees=["MarcusJellinghaus"])
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, add_assignees=["marcusjellinghaus"])
@@ -361,7 +363,7 @@ def test_github_issue_edit_reports_assignee_removal(
     """A removal is applied only when no requested login is still assigned."""
     mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["remove_assignees"])
-    mock_mgr.get_issue.return_value = make_issue(assignees=refetched_assignees)
+    mock_mgr.find_issue.return_value = make_issue(assignees=refetched_assignees)
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, remove_assignees=["alice"])
@@ -378,7 +380,7 @@ def test_github_issue_edit_body_differing_only_in_line_endings_is_applied(
     """A body GitHub stored with normalised newlines still counts as Applied."""
     mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars"])
-    mock_mgr.get_issue.return_value = make_issue(body="line one\nline two\n")
+    mock_mgr.find_issue.return_value = make_issue(body="line one\nline two\n")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, body="line one\r\nline two\r\n")
@@ -400,7 +402,7 @@ def test_github_issue_edit_title_differing_only_in_whitespace_is_applied(
     """
     mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars"])
-    mock_mgr.get_issue.return_value = make_issue(title="New title")
+    mock_mgr.find_issue.return_value = make_issue(title="New title")
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="  New title  ")
@@ -421,7 +423,7 @@ def test_github_issue_edit_failure_before_any_write_does_not_claim_an_update(
     """
     mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue([])
-    mock_mgr.get_issue.return_value = make_issue(title="Old title", labels=["bug"])
+    mock_mgr.find_issue.return_value = make_issue(title="Old title", labels=["bug"])
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -448,7 +450,7 @@ def test_github_issue_edit_unreadable_issue_reports_not_found(
     """
     mock_mgr = make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit_issue([])
-    mock_mgr.get_issue.return_value = create_empty_issue_data()
+    mock_mgr.find_issue.return_value = None
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -456,6 +458,49 @@ def test_github_issue_edit_unreadable_issue_reports_not_found(
     assert result.startswith("Error: issue #42 not found or not accessible")
     assert result.endswith("no changes were made")
     assert "Warning" not in result
+
+
+@pytest.mark.parametrize(
+    ("status", "expected", "read_errors"),
+    [
+        (
+            404,
+            "Error: issue #42 not found or not accessible "
+            "(swallowed API error) - no changes were made",
+            0,
+        ),
+        (
+            500,
+            "Error: issue #42 could not be read (swallowed API error): 500 {} "
+            "- no changes were made",
+            1,
+        ),
+    ],
+)
+def test_github_issue_edit_missing_issue_differs_from_failed_read(
+    status: int,
+    expected: str,
+    read_errors: int,
+    tools: ToolMap,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Through a real IssueManager, only a 404 is reported as "not found"."""
+    manager = make_issue_manager()
+    manager._repository.get_issue.side_effect = GithubException(status, {})
+
+    with patch(
+        "mcp_workspace.toolset.github_write.issue_manager", return_value=manager
+    ):
+        result = tools["github_issue_edit"](number=42, title="New title")
+
+    assert result == expected
+    logged = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.ERROR
+        and record.getMessage().startswith("find_issue FAILED")
+    ]
+    assert len(logged) == read_errors
 
 
 @patch("mcp_workspace.github_operations.issues.IssueManager")
@@ -473,7 +518,7 @@ def test_github_issue_edit_swallowed_mid_sequence_failure_is_indeterminate(
     mock_mgr.edit_issue.side_effect = _recording_edit_issue(["scalars", "add_labels"])
     mock_mgr.get_available_labels.return_value = [make_label("bug")]
     # The refetch is swallowed too, so the resulting state cannot be read
-    mock_mgr.get_issue.return_value = create_empty_issue_data()
+    mock_mgr.find_issue.return_value = None
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](
@@ -498,7 +543,7 @@ def test_github_issue_edit_raised_failure_keeps_partial_write_wording(
             403, {"message": "Resource not accessible by integration"}, None
         ),
     )
-    mock_mgr.get_issue.return_value = create_empty_issue_data()
+    mock_mgr.find_issue.return_value = None
     mock_manager_cls.return_value = mock_mgr
 
     result = tools["github_issue_edit"](number=42, title="New title")
@@ -522,7 +567,7 @@ def test_github_issue_edit_failed_refetch_names_both_failures(
             403, {"message": "Resource not accessible by integration"}, None
         ),
     )
-    mock_mgr.get_issue.side_effect = GithubException(
+    mock_mgr.find_issue.side_effect = GithubException(
         500, {"message": "Internal Server Error"}, None
     )
     mock_manager_cls.return_value = mock_mgr

@@ -291,14 +291,19 @@ def register(sink: ToolSink, ctx: WorkspaceContext) -> None:
                 # read the issue back so the caller learns what actually landed.
                 reread_error = ""
                 try:
-                    issue = manager.get_issue(number)
+                    issue = manager.find_issue(number) or create_empty_issue_data()
                 except Exception as exc:
                     issue = create_empty_issue_data()
                     reread_error = f": {format_rate_limit_error(exc) or exc}"
                 if not issue["number"]:
                     if not attempted:
+                        problem = (
+                            "could not be read"
+                            if reread_error
+                            else "not found or not accessible"
+                        )
                         return (
-                            f"Error: issue #{number} not found or not accessible"
+                            f"Error: issue #{number} {problem}"
                             f"{ref_suffix(reference_name)} "
                             f"({reason}){reread_error} - no changes were made"
                         )

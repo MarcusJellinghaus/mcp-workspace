@@ -90,7 +90,7 @@ def _make_manager() -> MagicMock:
     mock_mgr.add_comment.return_value = _make_comment()
     mock_mgr.create_issue.return_value = _make_issue()
     mock_mgr.edit_issue.return_value = _make_issue()
-    mock_mgr.get_issue.return_value = _make_issue()
+    mock_mgr.find_issue.return_value = _make_issue()
     mock_mgr.github_token = "test-token"
     # pylint: disable-next=protected-access
     mock_mgr._github_client.get_user.return_value.login = "octocat"
@@ -420,7 +420,7 @@ def test_edit_not_found_names_reference_project(
     """
     mock_mgr = _make_manager()
     mock_mgr.edit_issue.return_value = create_empty_issue_data()
-    mock_mgr.get_issue.return_value = create_empty_issue_data()
+    mock_mgr.find_issue.return_value = None
     mock_manager_cls.return_value = mock_mgr
 
     result = ref_tools["github_issue_edit"](
@@ -451,7 +451,7 @@ def test_edit_indeterminate_names_reference_project(
     """
     mock_mgr = _make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit
-    mock_mgr.get_issue.return_value = create_empty_issue_data()
+    mock_mgr.find_issue.return_value = None
     mock_manager_cls.return_value = mock_mgr
 
     result = ref_tools["github_issue_edit"](
@@ -473,7 +473,7 @@ def test_edit_indeterminate_without_reference_is_unchanged(
     """The workspace variant of that sentinel stays byte-identical to today's."""
     mock_mgr = _make_manager()
     mock_mgr.edit_issue.side_effect = _recording_edit
-    mock_mgr.get_issue.return_value = create_empty_issue_data()
+    mock_mgr.find_issue.return_value = None
     mock_manager_cls.return_value = mock_mgr
 
     result = ref_tools["github_issue_edit"](number=42, title="T")
@@ -493,7 +493,7 @@ def test_edit_not_found_without_reference_is_unchanged(
     """The workspace sentinel stays byte-identical to today's."""
     mock_mgr = _make_manager()
     mock_mgr.edit_issue.return_value = create_empty_issue_data()
-    mock_mgr.get_issue.return_value = create_empty_issue_data()
+    mock_mgr.find_issue.return_value = None
     mock_manager_cls.return_value = mock_mgr
 
     result = ref_tools["github_issue_edit"](number=42, title="T")

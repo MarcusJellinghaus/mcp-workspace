@@ -233,7 +233,7 @@ def test_edit_body_file_partial_failure_reports_body(
     mgr.edit_issue.side_effect = fail_after_body
     refetched = _make_issue()
     refetched["body"] = text
-    mgr.get_issue.return_value = refetched
+    mgr.find_issue.return_value = refetched
 
     result = tools["github_issue_edit"](number=42, body_file="body.md")
 
