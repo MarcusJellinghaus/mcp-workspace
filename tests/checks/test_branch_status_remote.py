@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -18,6 +19,10 @@ from mcp_workspace.checks.branch_status_rendering import CIStatus, LinkedBranchS
 from mcp_workspace.checks.branch_status_target import BranchStatusTarget
 from mcp_workspace.github_operations.base_manager import BranchHead
 from mcp_workspace.github_operations.issues import ClosingPRRef
+from mcp_workspace.github_operations.issues.issue_branch_candidates import (
+    ClosingPRNode,
+    PullRequestCandidate,
+)
 from mcp_workspace.workflows.task_tracker import TaskTrackerStatus
 
 _MOD = "mcp_workspace.checks.branch_status_remote"
@@ -151,6 +156,18 @@ class TestManagers:
         assert branch_head_or_none(manager, _BRANCH) is None
 
 
+class TestIssueRead:
+    """A target without an issue number reads no issue."""
+
+    def test_no_issue_number_reads_no_issue(self) -> None:
+        report, mocks = _collect(target=replace(_target(), issue_number=None))
+
+        mocks.issue.get_issue.assert_not_called()
+        mocks.issue.get_comments.assert_not_called()
+        assert report.current_github_label == "unknown"
+        assert report.ci_status == CIStatus.PASSED
+
+
 class TestBaseBranch:
     """Base: issue section → PR base → default branch → unknown."""
 
@@ -207,6 +224,89 @@ class TestBaseBranch:
         assert report.rebase_reason == "base branch malformed in issue #77"
         mocks.pr.get_behind_by.assert_not_called()
         assert "Fix the ### Base Branch section in issue #77" in report.recommendations
+
+
+_PR_BASE = "develop"
+
+
+def _pr_target(issue_number: int | None = 77) -> BranchStatusTarget:
+    return replace(
+        _target(),
+        issue_number=issue_number,
+        label="o/ref#9",
+        pull_request=PullRequestCandidate(
+            repository_id="R_target",
+            pr=ClosingPRNode(9, "OPEN", _BRANCH, True, "R_target"),
+            base_branch=_PR_BASE,
+            closing_issue=None,
+        ),
+    )
+
+
+def _collect_pr_target(
+    target: BranchStatusTarget | None = None,
+    pr_data: dict[str, Any] | None = None,
+    issue_data: dict[str, Any] | None = None,
+) -> tuple[BranchStatusReport, _Mocks]:
+    """Collect a PR target; the lookup by head would return another PR."""
+
+    def setup(m: _Mocks) -> None:
+        m.pr.get_pull_request.return_value = (
+            _open_pr(number=9, state="open", base_branch=_PR_BASE)
+            if pr_data is None
+            else pr_data
+        )
+        m.pr.find_pull_request_by_head.return_value = [_open_pr()]
+
+    return _collect(setup, target=target or _pr_target(), issue_data=issue_data)
+
+
+class TestPullRequestTarget:
+    """A PR target reports exactly the asked-for PR and compares its base."""
+
+    def test_asked_for_pr_and_its_base(self) -> None:
+        report, mocks = _collect_pr_target()
+
+        assert report.pr_number == 9
+        assert report.pr_found is True
+        assert report.base_branch == _PR_BASE
+        mocks.pr.get_pull_request.assert_called_once_with(9)
+        mocks.pr.find_pull_request_by_head.assert_not_called()
+        mocks.pr.get_behind_by.assert_called_once_with(_PR_BASE, _BRANCH)
+        text = report.format_for_llm()
+        assert text.splitlines()[0].startswith(f"Target: o/ref#9 → {_BRANCH}")
+
+    def test_issue_base_section_wins(self) -> None:
+        issue_data = {"number": 77, "labels": [], "base_branch": "dev"}
+
+        report, mocks = _collect_pr_target(issue_data=issue_data)
+
+        assert report.base_branch == "dev"
+        mocks.pr.get_behind_by.assert_called_once_with("dev", _BRANCH)
+
+    def test_merged_during_wait_is_not_found(self) -> None:
+        pr_data = _open_pr(number=9, state="closed")
+
+        report, _ = _collect_pr_target(pr_data=pr_data)
+
+        assert report.pr_found is False
+        assert report.pr_number is None
+        assert "PR=NOT_FOUND" in report.format_for_llm()
+
+    def test_failed_lookup_is_undeterminable(self) -> None:
+        report, _ = _collect_pr_target(pr_data={})
+
+        assert report.pr_found is None
+        assert "Review Gate: UNKNOWN" in report.format_for_llm(fail_on_reviews=True)
+
+    def test_no_issue_number(self) -> None:
+        report, mocks = _collect_pr_target(target=_pr_target(issue_number=None))
+
+        mocks.issue.get_issue.assert_not_called()
+        assert report.base_branch == _PR_BASE
+        assert report.current_github_label == "unknown"
+        assert report.linked_branch_status == LinkedBranchStatus.NOT_CHECKED
+        assert "Linked Branch:" not in report.format_for_llm()
 
 
 class TestRebase:

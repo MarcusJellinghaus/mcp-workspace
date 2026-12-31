@@ -1,10 +1,12 @@
-"""Strict issue → branch resolution for check_branch_status targets.
+"""Strict issue or PR → branch resolution for check_branch_status targets.
 
-The branch of an issue comes from GitHub, never from a branch name: its one
-linked branch in the target repository, else its one open closing PR whose
-head lives in the target repository. Repositories are compared by GraphQL
+The branch comes from GitHub. For an issue it is never taken from a branch
+name: its one linked branch in the target repository, else its one open closing
+PR whose head lives in the target repository; anything else is an error that
+lists the candidates. For a pull request number it is the head of that open PR,
+which must live in the target repository. Repositories are compared by GraphQL
 node id, so a fork PR whose head is ``main`` never resolves to the target's
-``main``. Anything else is an error that lists the candidates.
+``main``.
 """
 
 from __future__ import annotations
@@ -14,6 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from mcp_workspace.checks.branch_status_rendering import LinkedBranchStatus
+from mcp_workspace.git_operations.branch_queries import (
+    extract_issue_number_from_branch,
+)
 from mcp_workspace.github_operations.caching.errors import (
     GitHubRateLimitError,
     to_rate_limit_error,
@@ -22,6 +27,7 @@ from mcp_workspace.github_operations.issues import ClosingPRRef, IssueBranchMana
 from mcp_workspace.github_operations.issues.issue_branch_candidates import (
     ClosingPRNode,
     IssueBranchCandidates,
+    PullRequestCandidate,
 )
 
 __all__ = [
@@ -33,7 +39,7 @@ __all__ = [
 
 
 class TargetResolutionError(Exception):
-    """The issue's branch cannot be resolved; the message lists the candidates."""
+    """No branch can be resolved; the message says why, or lists the candidates."""
 
 
 def _manager_kwargs(project_dir: Path, repo_url: str | None) -> dict[str, Any]:
@@ -45,14 +51,15 @@ def _manager_kwargs(project_dir: Path, repo_url: str | None) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class BranchStatusTarget:
-    """The resolved branch of an issue, and where to check it."""
+    """The resolved branch of an issue or PR, and where to check it."""
 
     branch: str
-    issue_number: int
+    issue_number: int | None  # None: no issue to read
     repo_url: str | None  # None: workspace repository (managers from project_dir)
     remote: bool
     label: str  # "owner/repo#N"
     closing_pr: ClosingPRRef | None = None  # set when resolved via a closing PR
+    pull_request: PullRequestCandidate | None = None  # None: not a PR target
 
     def manager_kwargs(self, project_dir: Path) -> dict[str, Any]:
         """Return ``{"repo_url": …}`` for a reference project, else ``{"project_dir": …}``."""
@@ -65,7 +72,8 @@ class BranchStatusTarget:
 
         Returns:
             ``(LINKED_VIA_PR, (), N, closing_pr)`` when resolved via a closing
-            PR, else ``(OK, (branch,), N, None)``.
+            PR; else ``(NOT_CHECKED, (), None, None)`` for a PR target, even
+            with an issue number, and ``(OK, (branch,), N, None)`` otherwise.
         """
         if self.closing_pr is not None:
             return (
@@ -74,6 +82,8 @@ class BranchStatusTarget:
                 self.issue_number,
                 self.closing_pr,
             )
+        if self.pull_request is not None:
+            return LinkedBranchStatus.NOT_CHECKED, (), None, None
         return LinkedBranchStatus.OK, (self.branch,), self.issue_number, None
 
 
@@ -161,6 +171,37 @@ def select_branch(
     raise TargetResolutionError(message)
 
 
+def _select_pull_request(
+    number: int, candidate: PullRequestCandidate
+) -> tuple[int | None, ClosingPRRef | None]:
+    """Pick the issue that goes with a requested pull request.
+
+    Args:
+        number: The requested PR number, for the error messages.
+        candidate: The pull request.
+
+    Returns:
+        ``(issue, ClosingPRRef)`` for the one issue the PR closes; else the
+        number in the head branch name, or None, and no closing PR.
+
+    Raises:
+        TargetResolutionError: If the PR is not open, or its head is not a
+            branch of the target repository.
+    """
+    pr = candidate.pr
+    reason = _closing_pr_ignore_reason(pr, candidate.repository_id)
+    # The state comes first: a merged PR is reported as merged, not by its head.
+    if pr.state != "OPEN":
+        raise TargetResolutionError(f"PR #{number} is {reason}")
+    if reason is not None:
+        raise TargetResolutionError(
+            f"PR #{number} '{pr.head_ref_name}' cannot be checked ({reason})"
+        )
+    if candidate.closing_issue is not None:
+        return candidate.closing_issue, ClosingPRRef(number, pr.head_ref_name)
+    return extract_issue_number_from_branch(pr.head_ref_name), None
+
+
 def resolve_branch_status_target(
     project_dir: Path,
     issue_number: int,
@@ -168,12 +209,12 @@ def resolve_branch_status_target(
     current_branch: str | None,
     repo_url: str | None = None,
 ) -> BranchStatusTarget:
-    """Resolve the issue's branch on GitHub.
+    """Resolve the branch of an issue or pull request on GitHub.
 
     Args:
         project_dir: Workspace directory; builds the managers when
             ``repo_url`` is None.
-        issue_number: The issue whose branch to check.
+        issue_number: The issue or pull request whose branch to check.
         current_branch: The workspace's checked-out branch, None if unknown.
         repo_url: Reference-project repository URL, None for the workspace.
 
@@ -183,8 +224,8 @@ def resolve_branch_status_target(
 
     Raises:
         GitHubRateLimitError: If GitHub reports a rate limit.
-        TargetResolutionError: If the lookup fails or no single branch
-            qualifies.
+        TargetResolutionError: If the lookup fails, no single branch of the
+            issue qualifies, or the pull request cannot be checked.
     """
     try:
         manager = IssueBranchManager(**_manager_kwargs(project_dir, repo_url))
@@ -196,15 +237,23 @@ def resolve_branch_status_target(
         if (rate_limit := to_rate_limit_error(exc)) is not None:
             raise rate_limit from exc
         raise TargetResolutionError(
-            f"could not resolve issue #{issue_number}: {exc}"
+            f"could not resolve #{issue_number}: {exc}"
         ) from exc
 
-    branch, closing_pr = select_branch(issue_number, candidates)
+    pull_request: PullRequestCandidate | None = None
+    target_issue: int | None = issue_number
+    if isinstance(candidates, PullRequestCandidate):
+        pull_request = candidates
+        branch = candidates.pr.head_ref_name
+        target_issue, closing_pr = _select_pull_request(issue_number, candidates)
+    else:
+        branch, closing_pr = select_branch(issue_number, candidates)
     return BranchStatusTarget(
         branch=branch,
-        issue_number=issue_number,
+        issue_number=target_issue,
         repo_url=repo_url,
         remote=repo_url is not None or branch != current_branch,
         label=label,
         closing_pr=closing_pr,
+        pull_request=pull_request,
     )

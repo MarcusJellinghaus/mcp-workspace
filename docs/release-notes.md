@@ -1,5 +1,12 @@
 # Release notes
 
+## Next minor release — check_branch_status: pull request numbers (#537)
+
+- `check_branch_status(issue=N)` also accepts a pull request number: it checks the head branch of that open PR and reports exactly that PR. Closed and merged PRs, and PRs whose head is in a fork or was deleted, are errors.
+- Issue used for the status label, Base Branch section and last failure comment: the one issue of this repository that the PR closes, else the number in the head branch name, else none.
+- A PR that closes no issue or several shows no linked-branch line (`NOT_CHECKED`). `NOT_CHECKED` never blocks for a PR target, even where the call without `issue` would report `NOT_LINKED`, `MISMATCH` or `AMBIGUOUS`.
+- The lookup error prefix is now `could not resolve #N:` (was `could not resolve issue #N:`), also for issue numbers.
+
 ## Next minor release — IssueManager.find_issue (#530)
 
 - `IssueManager.find_issue(n)`: returns the issue like `get_issue_or_raise`, or `None` when GitHub answers the issue read with 404 or 410, with nothing logged at WARNING or above. Every other failure (invalid number, inaccessible repository, transferred issue, rate limit, 403, 5xx, network) raises and is logged as in `get_issue_or_raise`. Pull request numbers are accepted.

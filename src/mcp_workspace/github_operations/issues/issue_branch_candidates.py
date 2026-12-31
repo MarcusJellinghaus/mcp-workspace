@@ -1,10 +1,12 @@
-"""Repository-aware branch candidates of an issue.
+"""Repository-aware branch candidates of an issue or pull request number.
 
-One GraphQL request returns the target repository's node id, the issue's
-linked branches with the repository each ref lives in, and the open closing
-PRs with their head branch and head repository. The parser keeps whatever is
-readable: an unreadable node is named in ``unreadable`` instead of failing
-the whole lookup, so the caller decides whether a gap matters.
+One GraphQL request returns the target repository's node id and the issue or
+pull request with that number. For an issue: its linked branches with the
+repository each ref lives in, and the open closing PRs with their head branch
+and head repository. The parser keeps whatever is readable: an unreadable node
+is named in ``unreadable`` instead of failing the whole lookup, so the caller
+decides whether a gap matters. For a pull request: its head, base and the one
+issue it closes; without a readable head or base there is nothing to check.
 """
 
 from __future__ import annotations
@@ -16,7 +18,10 @@ __all__ = [
     "ClosingPRNode",
     "IssueBranchCandidates",
     "LinkedBranchNode",
+    "PullRequestCandidate",
     "parse_issue_branch_candidates",
+    "parse_issue_or_pull_request",
+    "parse_pull_request_candidate",
 ]
 
 
@@ -28,7 +33,11 @@ class LinkedBranchNode(NamedTuple):
 
 
 class ClosingPRNode(NamedTuple):
-    """One open pull request that would close the issue."""
+    """A pull request and its head branch.
+
+    Either an open PR that would close an issue, or a requested PR in any
+    state.
+    """
 
     number: int
     state: str  # "OPEN" | "MERGED" | "CLOSED"
@@ -49,14 +58,30 @@ class IssueBranchCandidates(NamedTuple):
     linked_unreadable: bool = False
 
 
+class PullRequestCandidate(NamedTuple):
+    """A requested pull request, with the target repository's node id."""
+
+    repository_id: str  # target repository node id
+    pr: ClosingPRNode  # number, state, head name/exists/repository
+    base_branch: str
+    closing_issue: int | None  # the one closed issue in this repository
+
+
 ISSUE_BRANCH_CANDIDATES_QUERY = """
 query($owner: String!, $repo: String!, $issueNumber: Int!) {
   repository(owner: $owner, name: $repo) {
     id
-    issue(number: $issueNumber) {
-      linkedBranches(first: 100) { nodes { ref { name repository { id } } } }
-      closedByPullRequestsReferences(first: 100, includeClosedPrs: false) {
-        nodes { number state headRefName headRef { name } headRepository { id } }
+    issueOrPullRequest(number: $issueNumber) {
+      __typename
+      ... on Issue {
+        linkedBranches(first: 100) { nodes { ref { name repository { id } } } }
+        closedByPullRequestsReferences(first: 100, includeClosedPrs: false) {
+          nodes { number state headRefName headRef { name } headRepository { id } }
+        }
+      }
+      ... on PullRequest {
+        number state baseRefName headRefName headRef { name } headRepository { id }
+        closingIssuesReferences(first: 100) { nodes { number repository { id } } }
       }
     }
   }
@@ -135,11 +160,12 @@ def _closing_pr(node: Any) -> ClosingPRNode | None:
 def parse_issue_branch_candidates(
     repository_id: str, issue: dict[str, Any]
 ) -> IssueBranchCandidates:
-    """Build IssueBranchCandidates from the ``repository.issue`` node.
+    """Build IssueBranchCandidates from an issue node.
 
     Args:
         repository_id: Node id of the queried repository.
-        issue: The ``repository.issue`` node of ``ISSUE_BRANCH_CANDIDATES_QUERY``.
+        issue: The ``repository.issueOrPullRequest`` node of
+            ``ISSUE_BRANCH_CANDIDATES_QUERY``, when it is an issue.
 
     Returns:
         The readable linked branches and closing PRs; every unreadable node
@@ -179,3 +205,78 @@ def parse_issue_branch_candidates(
         unreadable=tuple(unreadable),
         linked_unreadable=linked_nodes is None,
     )
+
+
+def _single_closing_issue(node: dict[str, Any], repository_id: str) -> int | None:
+    """Return the one issue of this repository that the PR closes.
+
+    Args:
+        node: The pull request node.
+        repository_id: Node id of the queried repository.
+
+    Returns:
+        The issue number, or None when the PR closes none or several issues
+        here, or when the list or any reference in it is unreadable: a gap
+        may hide a second issue.
+    """
+    refs = _nodes(node, "closingIssuesReferences")
+    if refs is None:
+        return None
+    numbers: list[int] = []
+    for ref in refs:
+        if not isinstance(ref, dict):
+            return None
+        number = ref.get("number")
+        ref_repository_id = _object_id(ref.get("repository"))
+        if (
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or ref_repository_id is None
+        ):
+            return None
+        if ref_repository_id == repository_id:
+            numbers.append(number)
+    return numbers[0] if len(numbers) == 1 else None
+
+
+def parse_pull_request_candidate(
+    repository_id: str, node: dict[str, Any]
+) -> PullRequestCandidate | None:
+    """Build PullRequestCandidate from a pull request node.
+
+    Args:
+        repository_id: Node id of the queried repository.
+        node: The pull request node.
+
+    Returns:
+        The PR, or None when its number, state, head name or base branch is
+        unreadable.
+    """
+    pr = _closing_pr(node)
+    base_branch = node.get("baseRefName")
+    if pr is None or not isinstance(base_branch, str):
+        return None
+    return PullRequestCandidate(
+        repository_id=repository_id,
+        pr=pr,
+        base_branch=base_branch,
+        closing_issue=_single_closing_issue(node, repository_id),
+    )
+
+
+def parse_issue_or_pull_request(
+    repository_id: str, node: dict[str, Any]
+) -> IssueBranchCandidates | PullRequestCandidate | None:
+    """Parse the ``repository.issueOrPullRequest`` node by its ``__typename``.
+
+    Args:
+        repository_id: Node id of the queried repository.
+        node: The node of ``ISSUE_BRANCH_CANDIDATES_QUERY``.
+
+    Returns:
+        The pull request, None when it is unreadable; for any other node the
+        issue's branch candidates.
+    """
+    if node.get("__typename") == "PullRequest":
+        return parse_pull_request_candidate(repository_id, node)
+    return parse_issue_branch_candidates(repository_id, node)

@@ -286,15 +286,25 @@ def _collect_github_label(issue_data: IssueData | None) -> str:
 
 
 def _collect_pr_info(
-    pr_manager: PullRequestManager, branch_name: str
+    pr_manager: PullRequestManager, branch_name: str, pr_number: int | None = None
 ) -> tuple[int | None, str | None, bool | None, bool | None, str | None]:
-    """Collect PR info for the branch.
+    """Collect PR info for the branch, or for the PR ``pr_number``.
+
+    A given ``pr_number`` is never replaced by another PR with the same head;
+    it counts as found only while open.
 
     Returns:
         Tuple of (pr_number, pr_url, pr_found, pr_mergeable, pr_mergeable_state).
     """
     try:
-        prs = pr_manager.find_pull_request_by_head(branch_name)
+        if pr_number is None:
+            prs = pr_manager.find_pull_request_by_head(branch_name)
+        else:
+            asked = pr_manager.get_pull_request(pr_number)
+            # A failed lookup returns {}: undeterminable, never "no PR"
+            if not asked.get("number"):
+                return (None, None, None, None, None)
+            prs = [asked] if asked["state"] == "open" else []
         if prs:
             pr = prs[0]
             return (
@@ -455,14 +465,17 @@ def _collect_pr_section(
     rebase_needed: bool | None,
     rebase_reason: str,
     trusted: frozenset[str],
+    pr_number: int | None = None,
 ) -> _PRSection:
     """Collect PR info, re-check ``unstable``, apply the merge override, read feedback.
+
+    ``pr_number`` asks for that PR instead of the open PR of ``branch_name``.
 
     Returns:
         The PR fields of the report and the rebase state after the override.
     """
     pr_number, pr_url, pr_found, pr_mergeable, pr_mergeable_state = (
-        _collect_pr_info(pr_manager, branch_name)
+        _collect_pr_info(pr_manager, branch_name, pr_number)
         if pr_manager
         else (None, None, None, None, None)
     )
@@ -521,7 +534,9 @@ def collect_branch_status(
         max_log_lines: Maximum CI log lines to include.
         target: A resolved local target (its branch is the checked-out
             branch); supplies the issue number and the linked-branch state.
-            None derives both from the branch name.
+            A PR target also supplies the PR to report and the base used when
+            the issue names none. None derives issue number and linked-branch
+            state from the branch name.
 
     Returns:
         A BranchStatusReport dataclass (not a dict).
@@ -567,8 +582,15 @@ def collect_branch_status(
         base_branch_error_issue: int | None = None
         base_branch_result: str | None = None
         malformed = _malformed_base(issue_data)
+        pull_request = target.pull_request if target is not None else None
         if malformed is not None:
             base_branch, base_branch_error_issue = malformed
+        elif pull_request is not None:
+            # Detection by head branch could pick up another PR's base.
+            base_branch_result = (
+                issue_data.get("base_branch") if issue_data else None
+            ) or pull_request.base_branch
+            base_branch = base_branch_result
         else:
             base_branch_result = detect_base_branch(
                 project_dir,
@@ -615,7 +637,13 @@ def collect_branch_status(
 
         # 9-11. PR info, unstable recheck, PR merge override, PR feedback
         pr = _collect_pr_section(
-            pr_manager, branch_name, ci_status, rebase_needed, rebase_reason, trusted
+            pr_manager,
+            branch_name,
+            ci_status,
+            rebase_needed,
+            rebase_reason,
+            trusted,
+            pr_number=pull_request.pr.number if pull_request else None,
         )
 
         # 12. Generate recommendations
