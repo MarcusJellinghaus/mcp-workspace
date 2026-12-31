@@ -158,7 +158,7 @@ def _fetch_additional_issues(  # pylint: disable=too-many-arguments,too-many-pos
             continue
 
         try:
-            issue = issue_manager.get_issue(issue_num)
+            issue = issue_manager.find_issue(issue_num)
         except Exception as e:  # pylint: disable=broad-exception-caught  # TODO: narrow exception type
             if (rl := to_rate_limit_error(e)) is not None:
                 raise rl from e
@@ -170,16 +170,18 @@ def _fetch_additional_issues(  # pylint: disable=too-many-arguments,too-many-pos
                 logger.warning(f"Failed to fetch issue #{issue_num}: {e}")
             continue
 
-        if issue["number"] != 0:  # Valid issue
-            if issue_key in cache_data["issues"]:
-                logger.debug(f"Refreshed issue #{issue_num} in cache for {repo_name}")
-            else:
-                logger.debug(f"Fetched additional issue #{issue_num} for {repo_name}")
-            cache_data["issues"][issue_key] = carry_over_links(
-                issue, cache_data["issues"].get(issue_key)
-            )
-            cached_at[issue_key] = now_str
-            fetched.add(issue_key)
+        if issue is None:
+            logger.debug(f"Issue #{issue_num} not found, keeping any cached copy")
+            continue
+        if issue_key in cache_data["issues"]:
+            logger.debug(f"Refreshed issue #{issue_num} in cache for {repo_name}")
+        else:
+            logger.debug(f"Fetched additional issue #{issue_num} for {repo_name}")
+        cache_data["issues"][issue_key] = carry_over_links(
+            issue, cache_data["issues"].get(issue_key)
+        )
+        cached_at[issue_key] = now_str
+        fetched.add(issue_key)
 
     return fetched
 
@@ -199,7 +201,7 @@ def _put_back_session_issues(  # pylint: disable=too-many-arguments,too-many-pos
     Session issues missing from the ``state=open`` list are closed, deleted or
     transferred. Each is re-fetched once to tell them apart, except keys
     already fetched this call (put back with their new stamp). A confirmed
-    issue is stored and stamped with ``now``; a deleted (``number == 0``) or
+    issue is stored and stamped with ``now``; a missing (``None``) or
     transferred (``IssueIdentityMismatchError``) one is left out. Any other
     failure keeps the cached copy and its old stamp.
 
@@ -225,7 +227,7 @@ def _put_back_session_issues(  # pylint: disable=too-many-arguments,too-many-pos
             continue
         if issue_key not in fetched_keys:
             try:
-                issue = issue_manager.get_issue(issue_num)
+                issue = issue_manager.find_issue(issue_num)
             except IssueIdentityMismatchError as e:
                 logger.info(f"Issue #{issue_num} dropped from cache: {e}")
                 continue
@@ -236,7 +238,7 @@ def _put_back_session_issues(  # pylint: disable=too-many-arguments,too-many-pos
                     f"Failed to re-check issue #{issue_num}: {e}, using cached version"
                 )
             else:
-                if issue["number"] == 0:
+                if issue is None:
                     logger.info(f"Issue #{issue_num}: no longer exists in repository")
                     continue
                 cache_data["issues"][issue_key] = carry_over_links(

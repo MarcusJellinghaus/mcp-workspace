@@ -98,7 +98,7 @@ class TestIssueCacheRateLimit:
         _write_cache(cache_file, _OUTSIDE_LAST_CHECKED, {"1": _issue(1)})
         original = _rate_limit()
         mock_cache_issue_manager._list_issues_no_error_handling.side_effect = original
-        mock_cache_issue_manager.get_issue.return_value = _issue(123, "closed")
+        mock_cache_issue_manager.find_issue.return_value = _issue(123, "closed")
 
         with (
             patch(_SAVE_TARGET) as mock_save,
@@ -107,7 +107,7 @@ class TestIssueCacheRateLimit:
             _run(cache_file, mock_cache_issue_manager, additional_issues=[123])
 
         assert info.value.__cause__ is original
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         mock_save.assert_not_called()
 
     @pytest.mark.parametrize(
@@ -119,7 +119,7 @@ class TestIssueCacheRateLimit:
         """Normal and duplicate-protection paths: no save after the raise."""
         cache_file = tmp_path / "cache.json"
         _write_cache(cache_file, last_checked)
-        mock_cache_issue_manager.get_issue.side_effect = [
+        mock_cache_issue_manager.find_issue.side_effect = [
             _issue(122, "closed"),
             _rate_limit(),
         ]
@@ -149,7 +149,7 @@ class TestIssueCacheRateLimit:
         _save_cache_file(cache_file, cache_data)
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
         original = _rate_limit()
-        mock_cache_issue_manager.get_issue.side_effect = original
+        mock_cache_issue_manager.find_issue.side_effect = original
 
         with (
             patch(_SAVE_TARGET) as mock_save,
@@ -158,7 +158,7 @@ class TestIssueCacheRateLimit:
             _run(cache_file, mock_cache_issue_manager, additional_issues=[5])
 
         assert info.value.__cause__ is original
-        mock_cache_issue_manager.get_issue.assert_called_once_with(5)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(5)
         mock_save.assert_not_called()
 
     def test_non_rate_limit_error_returns_stale(

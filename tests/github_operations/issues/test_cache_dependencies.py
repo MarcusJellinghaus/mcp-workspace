@@ -209,7 +209,7 @@ class TestRereadThroughCache:
         """An additional issue fetched in step 2 is not read a second time."""
         cache_file = tmp_path / "cache.json"
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = _issue(7, blocked_by_open=1)
+        mock_cache_issue_manager.find_issue.return_value = _issue(7, blocked_by_open=1)
 
         _run(
             cache_file,
@@ -218,7 +218,8 @@ class TestRereadThroughCache:
             additional_issues=[7],
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(7)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(7)
+        mock_cache_issue_manager.get_issue.assert_not_called()
 
     def test_no_reread_on_full_refresh(
         self, mock_cache_issue_manager: Mock, tmp_path: Path

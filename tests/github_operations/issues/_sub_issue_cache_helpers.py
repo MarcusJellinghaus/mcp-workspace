@@ -155,8 +155,9 @@ def _run(
 
 
 def _reads(manager: Mock, *issues: IssueData) -> None:
-    """Make ``get_issue`` return the given issues by number."""
+    """Make both issue reads return the given issues by number."""
     by_number = {issue["number"]: issue for issue in issues}
+    manager.find_issue.side_effect = lambda n: by_number[n]
     manager.get_issue.side_effect = lambda n: by_number[n]
 
 

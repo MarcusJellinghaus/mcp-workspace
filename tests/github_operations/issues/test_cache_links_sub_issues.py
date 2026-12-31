@@ -413,7 +413,7 @@ class TestRereadKeysTrigger:
             additional_issues=[2],
         )
 
-        manager.get_issue.assert_called_once_with(2)
+        manager.find_issue.assert_called_once_with(2)
         manager.list_sub_issue_refs.assert_called_once_with("owner/repo", 1)
         assert saved["issues"]["1"]["sub_issues"] == [_ref_data(2, "closed")]
 
@@ -439,5 +439,5 @@ class TestRereadKeysTrigger:
             additional_issues=[2],
         )
 
-        manager.get_issue.assert_called_once_with(2)
+        manager.find_issue.assert_called_once_with(2)
         assert _listed_parents(manager) == [1, 3]

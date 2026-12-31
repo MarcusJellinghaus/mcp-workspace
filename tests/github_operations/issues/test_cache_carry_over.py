@@ -259,7 +259,7 @@ class TestCarryOverThroughCache:
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = _issue(
+        mock_cache_issue_manager.find_issue.return_value = _issue(
             5, state="closed", updated_at=_NEW_UPDATED_AT
         )
         seed = _seed({"5": _issue(5, links=True)})
@@ -272,7 +272,7 @@ class TestCarryOverThroughCache:
             additional_issues=[5],
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(5)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(5)
         assert saved["last_full_refresh"] == _NOW_STR
         assert saved["issues"]["5"]["state"] == "closed"
         assert saved["cached_at"]["5"] == _NOW_STR
@@ -287,7 +287,7 @@ class TestCarryOverThroughCache:
         self, last_checked: str, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = _issue(
+        mock_cache_issue_manager.find_issue.return_value = _issue(
             3, state="closed", updated_at=_NEW_UPDATED_AT
         )
 
@@ -302,7 +302,7 @@ class TestCarryOverThroughCache:
             additional_issues=[3],
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(3)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(3)
         assert saved["issues"]["3"]["state"] == "closed"
         assert saved["cached_at"]["3"] == _NOW_STR
         _assert_links(saved["issues"]["3"])

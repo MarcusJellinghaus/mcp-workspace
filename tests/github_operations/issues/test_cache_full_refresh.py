@@ -4,17 +4,20 @@ Split from the original test_issue_cache.py by whole test class.
 """
 
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+from github.GithubException import GithubException
 
 from mcp_workspace.github_operations import IssueIdentityMismatchError
 from mcp_workspace.github_operations.issues import (
     CacheData,
     IssueData,
+    IssueManager,
 )
 from mcp_workspace.github_operations.issues._cache_io import (
     _load_cache_file,
@@ -216,7 +219,7 @@ class TestLastFullRefresh:
     def _run_full_refresh(
         self,
         cache_file: Path,
-        manager: Mock,
+        manager: Mock | IssueManager,
         issues: dict[str, IssueData],
         cached_at: dict[str, str],
         additional_issues: list[int],
@@ -257,7 +260,7 @@ class TestLastFullRefresh:
         old_stamp = "2025-12-31T11:00:00+00:00"
         closed_session = self._issue(123, "closed", "Closed session issue")
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = closed_session
+        mock_cache_issue_manager.find_issue.return_value = closed_session
 
         result = self._run_full_refresh(
             cache_file,
@@ -270,7 +273,7 @@ class TestLastFullRefresh:
         mock_cache_issue_manager._list_issues_no_error_handling.assert_called_once_with(
             state="open", include_pull_requests=False
         )
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert result == [closed_session]
 
         with cache_file.open("r") as f:
@@ -281,10 +284,10 @@ class TestLastFullRefresh:
     def test_full_refresh_drops_deleted_session_issue(
         self, tmp_path: Path, mock_cache_issue_manager: Mock
     ) -> None:
-        """Cached session issue now 404 (get_issue → number 0) → gone from cache."""
+        """Cached session issue now 404 (find_issue → None) → gone from cache."""
         cache_file = tmp_path / "test.json"
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.return_value = self._issue(0)
+        mock_cache_issue_manager.find_issue.return_value = None
 
         result = self._run_full_refresh(
             cache_file,
@@ -294,7 +297,7 @@ class TestLastFullRefresh:
             [123],
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert result == []
         with cache_file.open("r") as f:
             saved = json.load(f)
@@ -307,7 +310,7 @@ class TestLastFullRefresh:
         """Cached session issue transferred (IssueIdentityMismatchError) → gone."""
         cache_file = tmp_path / "test.json"
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.side_effect = IssueIdentityMismatchError(
+        mock_cache_issue_manager.find_issue.side_effect = IssueIdentityMismatchError(
             "issue #123 now belongs to other/repo"
         )
 
@@ -319,40 +322,58 @@ class TestLastFullRefresh:
             [123],
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert result == []
         with cache_file.open("r") as f:
             saved = json.load(f)
         assert "123" not in saved["issues"]
         assert "123" not in saved["cached_at"]
 
-    def test_full_refresh_recheck_failure_keeps_cached_copy(
-        self, tmp_path: Path, mock_cache_issue_manager: Mock
+    @pytest.mark.parametrize(
+        "status, kept, errors",
+        [(404, False, 0), (500, True, 1)],
+        ids=["missing", "failed"],
+    )
+    def test_full_refresh_recheck_missing_or_failed(
+        self,
+        tmp_path: Path,
+        mock_issue_manager: IssueManager,
+        caplog: pytest.LogCaptureFixture,
+        status: int,
+        kept: bool,
+        errors: int,
     ) -> None:
-        """Transient re-check failure → cached copy and old stamp kept."""
+        """A 404 drops the entry quietly; a 5xx keeps the copy and old stamp."""
         cache_file = tmp_path / "test.json"
         old_stamp = "2025-12-31T11:00:00+00:00"
         closed_session = self._issue(123, "closed")
-        mock_cache_issue_manager._list_issues_no_error_handling.return_value = []
-        mock_cache_issue_manager.get_issue.side_effect = ConnectionError("down")
-
-        result = self._run_full_refresh(
-            cache_file,
-            mock_cache_issue_manager,
-            {"123": closed_session},
-            {"123": old_stamp},
-            [123],
+        mock_issue_manager._repository.get_issue.side_effect = GithubException(
+            status, {"message": "error"}, {}
         )
 
-        assert result == [closed_session]
+        with patch.object(
+            mock_issue_manager, "_list_issues_no_error_handling", return_value=[]
+        ):
+            result = self._run_full_refresh(
+                cache_file,
+                mock_issue_manager,
+                {"123": closed_session},
+                {"123": old_stamp},
+                [123],
+            )
+
+        assert result == ([closed_session] if kept else [])
         with cache_file.open("r") as f:
             saved = json.load(f)
-        assert saved["cached_at"] == {"123": old_stamp}
+        assert saved["cached_at"] == ({"123": old_stamp} if kept else {})
+        levels = [r.levelno for r in caplog.records]
+        assert levels.count(logging.ERROR) == errors
+        assert (logging.WARNING in levels) is kept
 
     def test_full_refresh_due_skips_stale_open_session_fetches(
         self, tmp_path: Path, mock_cache_issue_manager: Mock
     ) -> None:
-        """Past cache_refresh_minutes: stale cached open session issues → zero get_issue."""
+        """Past cache_refresh_minutes: stale cached open session issues → zero find_issue."""
         cache_file = tmp_path / "test.json"
         stale_stamp = "2025-12-30T11:00:00+00:00"  # from the last full refresh
         numbers = [101, 102, 103]
@@ -367,7 +388,7 @@ class TestLastFullRefresh:
             numbers,
         )
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
         assert sorted(i["number"] for i in result) == numbers
         with cache_file.open("r") as f:
             saved = json.load(f)
@@ -409,7 +430,7 @@ class TestLastFullRefresh:
             additional_issues=[123],
         )
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
         with cache_file.open("r") as f:
             saved = json.load(f)
         assert saved["issues"]["123"] == listed
