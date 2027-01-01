@@ -16,3 +16,28 @@ tasks
 
 applied
 applied
+
+## Round 2 — 2027-01-01
+
+**Findings**:
+
+Done checking the code; here is the report.
+
+`pr_info/steps/step_1.md:70` — medium — The pseudo-code reads the entry's `token_id` before checking that the entry is a dict, so a non-dict issue-cache `list_etag[url]`, which does not pass through `load_section`, can raise on every poll instead of falling back. Check the type first and add a non-dict entry to the TESTS cases.
+
+`pr_info/steps/step_2.md:23` — low — `_valid_markers` has no stated rule. It should require `by_sha` and `by_branch` to be dicts with string values, because a non-string stored value would raise in the `updated_at >` merge on every 304.
+
+`pr_info/steps/step_4.md:51` — low — The fallback move of `_log_stale_cache_entries` to `_cache_io.py` omits that `issues/__init__.py:31` imports and re-exports it from `.cache`, so that import must move with it.
+
+**Decisions**:
+
+tasks
+
+- In pr_info/steps/step_1.md (around line 70), change the pseudo-code to check that the `list_etag[url]` entry is a dict before reading `token_id`, so a non-dict entry falls back to a normal fetch instead of raising. Add a non-dict entry case to the step's TESTS.
+- In pr_info/steps/step_2.md (around line 23), state the rule for `_valid_markers`: `by_sha` and `by_branch` must be dicts with string values, otherwise the markers are treated as invalid, so a bad stored value cannot raise in the `updated_at >` merge on every 304.
+
+**Changes**:
+
+applied
+applied
+applied
