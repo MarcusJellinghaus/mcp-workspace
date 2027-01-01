@@ -229,6 +229,8 @@ _._default_rules_empty
 _._reset_repository_cache
 # Autouse fixture turning the traffic log off for tests (issue #359, pytest collection only)
 _._traffic_log_off
+# Autouse fixture in tests/test_config.py (referenced by pytest collection only)
+_._config_dir
 # Autouse fixture in TestGetTrafficLogDir (issue #359, pytest collection only)
 _._clear_cache
 # Autouse fixture keeping tests from reading the real read_max_lines config (issue #380, pytest collection only)
