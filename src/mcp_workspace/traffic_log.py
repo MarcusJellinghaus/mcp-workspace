@@ -97,10 +97,11 @@ def log_request(  # pylint: disable=too-many-arguments
         token_id: Token ID from ``make_token_id``, or ``-``.
     """
     global _warned_skip  # noqa: PLW0603  # module-level state, reset by tests
-    directory = config.get_traffic_log_dir()
-    if directory is None:
-        return
+    directory: Path | None = None
     try:
+        directory = config.get_traffic_log_dir()
+        if directory is None:
+            return
         now = datetime.now().astimezone()
         parts = urlsplit(url)
         path = parts.path + ("?" + parts.query if parts.query else "")
@@ -136,7 +137,7 @@ def log_request(  # pylint: disable=too-many-arguments
             logger.warning(
                 "GitHub traffic log line skipped (%s: %s); "
                 "further skipped lines are not reported",
-                directory,
+                directory or "folder not resolved",
                 type(exc).__name__,
             )
         logger.debug("Could not write traffic log line", exc_info=True)

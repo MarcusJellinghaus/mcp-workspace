@@ -152,11 +152,11 @@ def _reset_repository_cache() -> Generator[None, None, None]:
 @pytest.fixture(autouse=True)
 def _traffic_log_off(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Keep tests from reading the real traffic-log config or writing log files."""
-    original = config.get_traffic_log_dir
-    original.cache_clear()
+    config._resolve_traffic_log_dir.cache_clear()
+    monkeypatch.setattr(config, "_last_warning", None)
     monkeypatch.setattr("mcp_workspace.config.get_traffic_log_dir", lambda: None)
     yield
-    original.cache_clear()
+    config._resolve_traffic_log_dir.cache_clear()
 
 
 class GitHubTestSetup(TypedDict):

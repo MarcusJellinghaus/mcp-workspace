@@ -16,6 +16,9 @@ from github import GithubException
 
 from mcp_workspace import traffic_log
 
+# Bound at import time: the autouse fixture replaces the module attribute.
+from mcp_workspace.config import get_traffic_log_dir
+
 
 def _enable(monkeypatch: pytest.MonkeyPatch, directory: Path) -> None:
     monkeypatch.setattr("mcp_workspace.config.get_traffic_log_dir", lambda: directory)
@@ -47,6 +50,47 @@ class TestLogRequestOff:
         monkeypatch.setattr(traffic_log, "_call_chain", _fail)
         traffic_log.log_request("GET", "https://api.github.com/x", "200", {}, 0.0)
         assert not list(tmp_path.iterdir())
+
+
+class TestLogRequestConfig:
+    """Problems with the config never fail the request."""
+
+    def test_folder_lookup_error_does_not_raise(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def _fail() -> Path:
+            raise RuntimeError("no home directory")
+
+        monkeypatch.setattr(traffic_log, "_warned_skip", False)
+        monkeypatch.setattr("mcp_workspace.config.get_traffic_log_dir", _fail)
+
+        with caplog.at_level(logging.WARNING, logger="mcp_workspace.traffic_log"):
+            traffic_log.log_request("GET", "/a", "200", None, None)
+
+        assert "folder not resolved: RuntimeError" in caplog.text
+
+    def test_fixed_config_logs_without_restart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "mcp_workspace.config.get_traffic_log_dir", get_traffic_log_dir
+        )
+        monkeypatch.setattr(
+            "mcp_workspace.config.get_user_app_data_dir", lambda _app: tmp_path
+        )
+        config_file = tmp_path / "config.toml"
+        log_dir = tmp_path / "logs" / "github_traffic"
+
+        config_file.write_text("[github]\ntraffic_log = \n", encoding="utf-8")
+        traffic_log.log_request("GET", "/broken", "200", None, None)
+        assert not log_dir.exists()
+
+        config_file.write_text("[github]\ntraffic_log = true\n", encoding="utf-8")
+        traffic_log.log_request("GET", "/fixed", "200", None, None)
+        (line,) = _lines(log_dir)
+        assert line.split(" | ")[5] == "GET /fixed"
 
 
 class TestLogRequestLine:
