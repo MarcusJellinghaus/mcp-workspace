@@ -89,9 +89,9 @@ def _seed(last_checked: datetime) -> Path:
     return path
 
 
-def _manager(get_issue: Callable[[int], IssueData]) -> Mock:
+def _manager(find_issue: Callable[[int], IssueData]) -> Mock:
     manager = Mock()
-    manager.get_issue.side_effect = get_issue
+    manager.find_issue.side_effect = find_issue
     manager._list_issues_no_error_handling.side_effect = RuntimeError("API down")
     return manager
 
@@ -125,7 +125,7 @@ class TestSaveFetchedKeepingParents:
 
         _run(manager)
 
-        manager.get_issue.assert_called_once_with(_NUMBER)
+        manager.find_issue.assert_called_once_with(_NUMBER)
         entry = _saved_entry(path)
         assert entry["labels"] == ["disk-label"]
         assert entry["title"] == "api title"
@@ -137,7 +137,7 @@ class TestSaveFetchedKeepingParents:
 
         _run(manager)
 
-        manager.get_issue.assert_called_once_with(_NUMBER)
+        manager.find_issue.assert_called_once_with(_NUMBER)
         entry = _saved_entry(path)
         assert entry["labels"] == ["api-label"]
         assert entry["title"] == "api title"
@@ -154,7 +154,7 @@ class TestSaveFetchedKeepingParents:
         with patch(_CACHE_LOCK_TARGET, side_effect=FileLockTimeout("held")):
             result = _run(manager)
 
-        manager.get_issue.assert_called_once_with(_NUMBER)
+        manager.find_issue.assert_called_once_with(_NUMBER)
         assert [(i["title"], i["labels"]) for i in result] == [
             ("api title", ["api-label"])
         ]
@@ -288,11 +288,11 @@ class TestRefreshMerge:
             {"1": _entry(1), "3": _entry(3, blocked_by_open=1, blocked_by_total=1)}
         )
         manager = _poll_manager([])
-        manager.get_issue.side_effect = IssueIdentityMismatchError("transferred")
+        manager.find_issue.side_effect = IssueIdentityMismatchError("transferred")
 
         _poll(manager)
 
-        manager.get_issue.assert_called_once_with(3)
+        manager.find_issue.assert_called_once_with(3)
         data = _disk()
         assert set(data["issues"]) == {"1"}
         assert set(data["cached_at"]) == {"1"}
@@ -322,11 +322,11 @@ class TestRefreshMerge:
             }
 
         manager = _poll_manager([_entry(1)], lambda: _write_disk(change))
-        manager.get_issue.side_effect = RuntimeError("boom")
+        manager.find_issue.side_effect = RuntimeError("boom")
 
         _poll(manager, force_refresh=True, additional_issues=[5])
 
-        manager.get_issue.assert_called_once_with(5)
+        manager.find_issue.assert_called_once_with(5)
         data = _disk()
         assert data["issues"]["5"]["title"] == "cached five"
         assert data["issues"]["5"]["labels"] == ["disk"]
@@ -473,7 +473,7 @@ class TestNoNetworkWhileLocked:
         _seed_cache({"10": parent, "11": child})
         manager = Mock()
         manager._list_issues_no_error_handling.side_effect = unlocked("list", [child])
-        manager.get_issue.side_effect = unlocked("get_issue", _entry(20))
+        manager.find_issue.side_effect = unlocked("find_issue", _entry(20))
         manager.list_dependencies.side_effect = unlocked("list_dependencies", [])
         manager.list_sub_issue_refs.side_effect = unlocked(
             "list_sub_issue_refs", [DependencyRef("owner/repo", 11, "open")]
@@ -499,7 +499,7 @@ class TestNoNetworkWhileLocked:
         assert lock.entered >= 1
         for called in (
             manager._list_issues_no_error_handling,
-            manager.get_issue,
+            manager.find_issue,
             manager.list_dependencies,
             manager.list_sub_issue_refs,
             manager._get_issue_no_error_handling,

@@ -1,5 +1,6 @@
 """Unit tests for IssueManager label operations with mocked dependencies."""
 
+import logging
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -269,7 +270,7 @@ class TestTransitionIssueLabel:
     """Unit tests for IssueManager.transition_issue_label primitive."""
 
     def _build_issue_data(self, number: int, labels: list[str]) -> dict[str, Any]:
-        """Helper to build minimal IssueData-shaped dict for get_issue mock."""
+        """Helper to build minimal IssueData-shaped dict for the read mock."""
         return {
             "number": number,
             "title": "t",
@@ -296,7 +297,9 @@ class TestTransitionIssueLabel:
         updated = self._build_issue_data(issue_number, ["status-07:code-review", "bug"])
 
         with (
-            patch.object(IssueManager, "get_issue", return_value=current) as mock_get,
+            patch.object(
+                IssueManager, "get_issue_or_raise", return_value=current
+            ) as mock_get,
             patch.object(IssueManager, "set_labels", return_value=updated) as mock_set,
         ):
             result = mock_issue_manager.transition_issue_label(
@@ -320,7 +323,7 @@ class TestTransitionIssueLabel:
         current = self._build_issue_data(issue_number, ["status-07:code-review", "bug"])
 
         with (
-            patch.object(IssueManager, "get_issue", return_value=current),
+            patch.object(IssueManager, "get_issue_or_raise", return_value=current),
             patch.object(IssueManager, "set_labels") as mock_set,
         ):
             result = mock_issue_manager.transition_issue_label(
@@ -343,7 +346,7 @@ class TestTransitionIssueLabel:
         updated = self._build_issue_data(issue_number, ["status-07:code-review"])
 
         with (
-            patch.object(IssueManager, "get_issue", return_value=current),
+            patch.object(IssueManager, "get_issue_or_raise", return_value=current),
             patch.object(IssueManager, "set_labels", return_value=updated) as mock_set,
         ):
             result = mock_issue_manager.transition_issue_label(
@@ -367,7 +370,7 @@ class TestTransitionIssueLabel:
         updated = self._build_issue_data(issue_number, ["bug", "status-07:code-review"])
 
         with (
-            patch.object(IssueManager, "get_issue", return_value=current),
+            patch.object(IssueManager, "get_issue_or_raise", return_value=current),
             patch.object(IssueManager, "set_labels", return_value=updated) as mock_set,
         ):
             result = mock_issue_manager.transition_issue_label(
@@ -390,10 +393,10 @@ class TestTransitionIssueLabel:
     def test_transition_auth_error_reraises(
         self, mock_issue_manager: IssueManager
     ) -> None:
-        """GithubException(401) from get_issue → re-raised by decorator."""
+        """GithubException(401) from the read → re-raised by decorator."""
         with patch.object(
             IssueManager,
-            "get_issue",
+            "get_issue_or_raise",
             side_effect=GithubException(401, {"message": "Bad credentials"}, None),
         ):
             with pytest.raises(GithubException):
@@ -412,7 +415,7 @@ class TestTransitionIssueLabel:
         empty = self._build_issue_data(0, [])
 
         with (
-            patch.object(IssueManager, "get_issue", return_value=current),
+            patch.object(IssueManager, "get_issue_or_raise", return_value=current),
             patch.object(IssueManager, "set_labels", return_value=empty),
         ):
             result = mock_issue_manager.transition_issue_label(
@@ -421,23 +424,25 @@ class TestTransitionIssueLabel:
 
         assert result is False
 
-    def test_transition_get_issue_failure_returns_false(
-        self, mock_issue_manager: IssueManager
+    @pytest.mark.parametrize("status", [404, 500])
+    def test_transition_failed_read_returns_false(
+        self,
+        mock_issue_manager: IssueManager,
+        caplog: pytest.LogCaptureFixture,
+        status: int,
     ) -> None:
-        """get_issue returns empty IssueData (number=0) → primitive returns False, set_labels not called."""
-        from mcp_workspace.github_operations.issues.types import (
-            create_empty_issue_data,
+        """A missing issue or a failed read → False, set_labels not called."""
+        mock_issue_manager._repository.get_issue.side_effect = GithubException(
+            status, {"message": "boom"}, None
         )
 
-        with (
-            patch.object(
-                IssueManager, "get_issue", return_value=create_empty_issue_data()
-            ),
-            patch.object(IssueManager, "set_labels") as mock_set,
-        ):
+        with patch.object(IssueManager, "set_labels") as mock_set:
             result = mock_issue_manager.transition_issue_label(
                 1, "status-07:code-review", labels_to_clear=["status-06:implementing"]
             )
 
         assert result is False
         mock_set.assert_not_called()
+        # One from the read, one from the swallowing decorator
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 2

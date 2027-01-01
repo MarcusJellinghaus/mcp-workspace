@@ -53,22 +53,23 @@ def _fetch_issue_data(
     """Fetch the issue linked to ``branch`` via its leading issue number.
 
     Args:
-        issue_manager: IssueManager-like object providing ``get_issue``
+        issue_manager: IssueManager-like object providing ``find_issue``
         branch: Branch name, e.g. ``123-feature``
 
     Returns:
-        The issue data, or None if the branch has no issue number, the fetch
-        failed, or the issue's base branch section is malformed.
+        The issue data, or None if the branch has no issue number, the issue
+        does not exist, the fetch failed, or the issue's base branch section
+        is malformed.
     """
     number = extract_issue_number_from_branch(branch)
     if number is None:
         return None
     try:
-        issue = issue_manager.get_issue(number)
+        issue = issue_manager.find_issue(number)
     except Exception as e:  # pylint: disable=broad-exception-caught
         logger.warning("Failed to fetch issue #%d: %s", number, e)
         return None
-    if issue.get("number", 0) <= 0:
+    if issue is None:
         return None
     if issue.get("base_branch_error"):
         logger.debug(

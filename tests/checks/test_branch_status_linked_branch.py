@@ -205,7 +205,7 @@ class TestLinkedBranchWiring:
         )
         mock_branch.return_value = "255-feature"
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {"number": 255, "labels": []}
+        mock_issue_mgr.find_issue.return_value = {"number": 255, "labels": []}
         mock_issue_mgr_cls.return_value = mock_issue_mgr
         mock_pr_mgr_cls.return_value = MagicMock()
         mock_detect.return_value = "main"
@@ -539,7 +539,7 @@ class TestLinkedBranchSuppressesMergeVerdict:
         ) = mocks
         mock_branch.return_value = "255-feature"
         mock_issue_mgr = MagicMock()
-        mock_issue_mgr.get_issue.return_value = {"number": 255, "labels": []}
+        mock_issue_mgr.find_issue.return_value = {"number": 255, "labels": []}
         mock_issue_mgr_cls.return_value = mock_issue_mgr
         mock_pr_mgr_cls.return_value = MagicMock()
         mock_detect.return_value = "main"

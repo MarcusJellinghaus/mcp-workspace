@@ -198,34 +198,6 @@ class IssueManager(
         return issue_to_data(github_issue)
 
     @log_function_call
-    @_handle_github_errors(default_return=create_empty_issue_data())
-    def get_issue(self, issue_number: int) -> IssueData:
-        """Retrieve issue details by number.
-
-        ``get_issue_or_raise`` is the variant that raises instead of returning
-        an empty IssueData.
-
-        Args:
-            issue_number: Issue number to retrieve
-
-        Returns:
-            IssueData with issue information, or empty IssueData when the
-            repository is unavailable. ``base_branch`` and ``base_branch_error``
-            are both None when neither the author nor the last body editor is
-            trusted.
-
-        Raises:
-            IssueIdentityMismatchError: If GitHub returns an issue from another
-                repository (the issue was transferred) or with a different number.
-
-        Example:
-            >>> issue = manager.get_issue(123)
-            >>> print(f"Issue: {issue['title']}")
-            >>> print(f"Assignees: {issue['assignees']}")
-        """  # noqa: DOC502  # IssueIdentityMismatchError comes from _get_issue_checked
-        return self.get_issue_or_raise(issue_number)
-
-    @log_function_call
     def check_body_trust(self, issue: IssueData) -> BodyTrustResult:
         """Decide whether an issue body is trusted.
 

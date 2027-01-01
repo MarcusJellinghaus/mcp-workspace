@@ -113,7 +113,7 @@ class TestIssueManagerIntegration:
             print("SECTION 1.5: Get Issue Verification")
             print("=" * 60)
 
-            retrieved = issue_manager.get_issue(issue_number)
+            retrieved = issue_manager.get_issue_or_raise(issue_number)
             assert retrieved["number"] == issue_number
             assert retrieved["title"] == issue_title
             assert retrieved["body"] == issue_body

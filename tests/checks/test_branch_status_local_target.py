@@ -46,7 +46,7 @@ def _patched(real_pr_info: bool = False) -> Iterator[_Mocks]:
     """
     pr_manager = MagicMock()
     issue_manager = MagicMock()
-    issue_manager.get_issue.return_value = {"number": 123, "labels": []}
+    issue_manager.find_issue.return_value = {"number": 123, "labels": []}
     issue_manager.get_comments.return_value = []
     with ExitStack() as stack:
         stack.enter_context(
@@ -123,7 +123,7 @@ class TestLocalTarget:
     def test_issue_number_comes_from_target(self) -> None:
         _, mocks = _collect(_target())
 
-        mocks.issue_manager.get_issue.assert_called_once_with(123)
+        mocks.issue_manager.find_issue.assert_called_once_with(123)
         mocks.issue_manager.get_comments.assert_called_once_with(123)
         mocks.extract.assert_not_called()
         mocks.linked.assert_not_called()
@@ -163,7 +163,7 @@ class TestNoTarget:
 
         mocks.linked.assert_called_once_with(_PROJECT, _BRANCH)
         mocks.extract.assert_called_once_with(_BRANCH)
-        mocks.issue_manager.get_issue.assert_called_once_with(456)
+        mocks.issue_manager.find_issue.assert_called_once_with(456)
         assert report.linked_branch_issue_number == 456
 
 
@@ -215,7 +215,7 @@ def _collect_pr_target(
             _pr_data(9),
         ]
         if issue_data is not None:
-            mocks.issue_manager.get_issue.return_value = issue_data
+            mocks.issue_manager.find_issue.return_value = issue_data
         report = collect_branch_status(_PROJECT, target=target)
     return report, mocks
 
@@ -259,7 +259,7 @@ class TestPullRequestTarget:
     def test_no_issue_number_reads_no_issue(self) -> None:
         report, mocks = _collect_pr_target(_pr_target(issue_number=None))
 
-        mocks.issue_manager.get_issue.assert_not_called()
+        mocks.issue_manager.find_issue.assert_not_called()
         mocks.issue_manager.get_comments.assert_not_called()
         mocks.extract.assert_not_called()
         assert report.current_github_label == "unknown"

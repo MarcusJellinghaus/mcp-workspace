@@ -104,7 +104,7 @@ class TestGetIssueOrRaise:
         assert data["base_branch"] is None
 
     def test_accepts_pull_request(self, mock_issue_manager: IssueManager) -> None:
-        """A pull request number is read like an issue, as get_issue does."""
+        """A pull request number is read like any issue number."""
         mock_issue_manager._repository.get_issue.return_value = _issue(
             5, pull_request={"url": "https://api.github.com/repos/test/repo/pulls/5"}
         )
@@ -349,24 +349,7 @@ class TestGetCommentsOrRaise:
 
 
 class TestWrappersKeepDefaults:
-    """``get_issue`` / ``get_comments`` keep their defaults for existing callers."""
-
-    def test_get_issue_404_returns_empty(
-        self, mock_issue_manager: IssueManager
-    ) -> None:
-        """A missing issue still yields number 0."""
-        mock_issue_manager._repository.get_issue.side_effect = GithubException(
-            404, {"message": "Not Found"}, None
-        )
-
-        assert mock_issue_manager.get_issue(5)["number"] == 0
-
-    def test_get_issue_unreachable_returns_empty(
-        self, mock_issue_manager: IssueManager
-    ) -> None:
-        """An unreachable repository still yields number 0."""
-        with _unreachable(mock_issue_manager):
-            assert mock_issue_manager.get_issue(5)["number"] == 0
+    """``get_comments`` keeps its default for existing callers."""
 
     def test_get_comments_500_returns_empty(
         self, mock_issue_manager: IssueManager
@@ -386,15 +369,6 @@ class TestWrappersKeepDefaults:
         """An unreachable repository still yields []."""
         with _unreachable(mock_issue_manager):
             assert mock_issue_manager.get_comments(5) == []
-
-    def test_get_issue_rate_limit_propagates(
-        self, mock_issue_manager: IssueManager
-    ) -> None:
-        """A rate limit is never turned into the default."""
-        mock_issue_manager._repository.get_issue.side_effect = _rate_limit()
-
-        with pytest.raises(GithubException):
-            mock_issue_manager.get_issue(5)
 
     def test_get_comments_rate_limit_propagates(
         self, mock_issue_manager: IssueManager

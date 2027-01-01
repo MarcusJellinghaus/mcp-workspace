@@ -5,12 +5,16 @@ fetched individually, and how fetched issues are saved on early-return paths.
 """
 
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
-from mcp_workspace.github_operations.issues import CacheData, IssueData
+import pytest
+from github.GithubException import GithubException
+
+from mcp_workspace.github_operations.issues import CacheData, IssueData, IssueManager
 from mcp_workspace.github_operations.issues._cache_io import _save_cache_file
 from mcp_workspace.github_operations.issues.cache import (
     CACHE_SCHEMA_VERSION,
@@ -65,7 +69,7 @@ class TestAdditionalIssuesFetchRule:
     def _run(
         self,
         cache_file: Path,
-        manager: Mock,
+        manager: Mock | IssueManager,
         additional_issues: list[int],
         force_refresh: bool = False,
     ) -> list[IssueData]:
@@ -95,14 +99,14 @@ class TestAdditionalIssuesFetchRule:
     def test_fresh_cached_issue_not_fetched(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
-        """Cached with fresh cached_at → get_issue not called, cached issue returned."""
+        """Cached with fresh cached_at → find_issue not called, cached issue returned."""
         cache_file = tmp_path / "cache.json"
         cached = _issue(123, "closed", "Cached")
         self._write_cache(cache_file, {"123": cached}, {"123": _FRESH_STAMP})
 
         result = self._run(cache_file, mock_cache_issue_manager, [123])
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
         assert result == [cached]
 
     def test_stale_cached_issue_fetched_and_restamped(
@@ -113,13 +117,13 @@ class TestAdditionalIssuesFetchRule:
         self._write_cache(
             cache_file, {"123": _issue(123, "open", "Cached")}, {"123": _STALE_STAMP}
         )
-        mock_cache_issue_manager.get_issue.return_value = _issue(
+        mock_cache_issue_manager.find_issue.return_value = _issue(
             123, "closed", "Fetched"
         )
 
         result = self._run(cache_file, mock_cache_issue_manager, [123])
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert [i["title"] for i in result] == ["Fetched"]
         saved = self._saved(cache_file)
         assert saved["issues"]["123"]["state"] == "closed"
@@ -131,11 +135,11 @@ class TestAdditionalIssuesFetchRule:
         """Cached with missing cached_at → fetched."""
         cache_file = tmp_path / "cache.json"
         self._write_cache(cache_file, {"123": _issue(123, title="Cached")}, {})
-        mock_cache_issue_manager.get_issue.return_value = _issue(123, title="Fetched")
+        mock_cache_issue_manager.find_issue.return_value = _issue(123, title="Fetched")
 
         result = self._run(cache_file, mock_cache_issue_manager, [123])
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert [i["title"] for i in result] == ["Fetched"]
         assert self._saved(cache_file)["cached_at"]["123"] == _NOW_STR
 
@@ -147,11 +151,11 @@ class TestAdditionalIssuesFetchRule:
         self._write_cache(
             cache_file, {"123": _issue(123, title="Cached")}, {"123": "not-a-date"}
         )
-        mock_cache_issue_manager.get_issue.return_value = _issue(123, title="Fetched")
+        mock_cache_issue_manager.find_issue.return_value = _issue(123, title="Fetched")
 
         result = self._run(cache_file, mock_cache_issue_manager, [123])
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert [i["title"] for i in result] == ["Fetched"]
         assert self._saved(cache_file)["cached_at"]["123"] == _NOW_STR
 
@@ -165,7 +169,7 @@ class TestAdditionalIssuesFetchRule:
             {"123": _issue(123, "closed", "Cached")},
             {"123": _FRESH_STAMP},
         )
-        mock_cache_issue_manager.get_issue.return_value = _issue(
+        mock_cache_issue_manager.find_issue.return_value = _issue(
             123, "closed", "Fetched"
         )
 
@@ -173,7 +177,7 @@ class TestAdditionalIssuesFetchRule:
             cache_file, mock_cache_issue_manager, [123], force_refresh=True
         )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert [i["title"] for i in result] == ["Fetched"]
         saved = self._saved(cache_file)
         assert saved["issues"]["123"]["title"] == "Fetched"
@@ -182,10 +186,10 @@ class TestAdditionalIssuesFetchRule:
     def test_empty_issue_not_cached_and_fetched_again(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
-        """get_issue returning number == 0 → not cached, fetched again next call."""
+        """find_issue returning None → not cached, fetched again next call."""
         cache_file = tmp_path / "cache.json"
         self._write_cache(cache_file, {}, {})
-        mock_cache_issue_manager.get_issue.return_value = _issue(0)
+        mock_cache_issue_manager.find_issue.return_value = None
 
         self._run(cache_file, mock_cache_issue_manager, [404])
         saved = self._saved(cache_file)
@@ -194,30 +198,64 @@ class TestAdditionalIssuesFetchRule:
 
         result = self._run(cache_file, mock_cache_issue_manager, [404])
 
-        assert mock_cache_issue_manager.get_issue.call_count == 2
+        assert mock_cache_issue_manager.find_issue.call_count == 2
         assert result == []
 
     def test_failed_fetch_keeps_cached_copy_and_stamp(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
-        """get_issue raises for a stale cached issue → cached copy kept, stamp unchanged."""
+        """find_issue raises for a stale cached issue → cached copy kept, stamp unchanged."""
         cache_file = tmp_path / "cache.json"
         cached = _issue(123, "open", "Cached")
         self._write_cache(cache_file, {"123": cached}, {"123": _STALE_STAMP})
-        mock_cache_issue_manager.get_issue.side_effect = Exception("API Error")
+        mock_cache_issue_manager.find_issue.side_effect = Exception("API Error")
 
         result = self._run(cache_file, mock_cache_issue_manager, [123])
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert result == [cached]
         saved = self._saved(cache_file)
         assert saved["issues"]["123"] == cached
         assert saved["cached_at"]["123"] == _STALE_STAMP
 
+    @pytest.mark.parametrize(
+        "status, errors, warns",
+        [(404, 0, False), (500, 1, True)],
+        ids=["missing", "failed"],
+    )
+    def test_missing_or_failed_fetch_keeps_cached_copy(
+        self,
+        mock_issue_manager: IssueManager,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        status: int,
+        errors: int,
+        warns: bool,
+    ) -> None:
+        """404 and 5xx both keep the copy and old stamp; only a 5xx warns."""
+        cache_file = tmp_path / "cache.json"
+        cached = _issue(123, "open", "Cached")
+        self._write_cache(cache_file, {"123": cached}, {"123": _STALE_STAMP})
+        mock_issue_manager._repository.get_issue.side_effect = GithubException(
+            status, {"message": "error"}, {}
+        )
+
+        with patch.object(
+            mock_issue_manager, "_list_issues_no_error_handling", return_value=[]
+        ):
+            result = self._run(cache_file, mock_issue_manager, [123])
+
+        assert result == [cached]
+        saved = self._saved(cache_file)
+        assert saved["cached_at"]["123"] == _STALE_STAMP
+        levels = [r.levelno for r in caplog.records]
+        assert levels.count(logging.ERROR) == errors
+        assert (logging.WARNING in levels) is warns
+
     def test_fresh_open_session_issues_cost_zero_fetches(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
-        """Acceptance: N fresh cached open session issues → zero get_issue calls."""
+        """Acceptance: N fresh cached open session issues → zero find_issue calls."""
         cache_file = tmp_path / "cache.json"
         numbers = [101, 102, 103, 104, 105]
         self._write_cache(
@@ -228,7 +266,7 @@ class TestAdditionalIssuesFetchRule:
 
         result = self._run(cache_file, mock_cache_issue_manager, numbers)
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
         assert sorted(i["number"] for i in result) == numbers
 
 
@@ -285,7 +323,7 @@ class TestSaveFetchedIssuesOnEarlyReturn:
         self, mock_cache_issue_manager: Mock, tmp_path: Path
     ) -> None:
         """Duplicate protection: uncached issue fetched once, saved, timestamps kept."""
-        mock_cache_issue_manager.get_issue.return_value = _issue(123, "closed")
+        mock_cache_issue_manager.find_issue.return_value = _issue(123, "closed")
 
         with (
             patch(
@@ -315,7 +353,7 @@ class TestSaveFetchedIssuesOnEarlyReturn:
                 additional_issues=[123],
             )
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         mock_cache_issue_manager._list_issues_no_error_handling.assert_not_called()
         assert [i["number"] for i in result] == [123]
         mock_save.assert_called_once()
@@ -337,7 +375,7 @@ class TestSaveFetchedIssuesOnEarlyReturn:
             issues={"200": _issue(200)},
             cached_at={"200": _FRESH_STAMP},
         )
-        mock_cache_issue_manager.get_issue.return_value = _issue(123, "closed")
+        mock_cache_issue_manager.find_issue.return_value = _issue(123, "closed")
 
         with (
             patch(
@@ -409,7 +447,7 @@ class TestSaveFetchedIssuesOnEarlyReturn:
                 additional_issues=[123],
             )
 
-        mock_cache_issue_manager.get_issue.assert_not_called()
+        mock_cache_issue_manager.find_issue.assert_not_called()
         mock_save.assert_not_called()
 
     def test_second_call_after_save_does_not_refetch(
@@ -418,12 +456,12 @@ class TestSaveFetchedIssuesOnEarlyReturn:
         """Duplicate protection with a real cache file: second call costs no fetch."""
         cache_file = tmp_path / "cache.json"
         _save_cache_file(cache_file, self._cache(_PROTECTED_LAST_CHECKED))
-        mock_cache_issue_manager.get_issue.return_value = _issue(123, "closed")
+        mock_cache_issue_manager.find_issue.return_value = _issue(123, "closed")
 
         self._run(cache_file, mock_cache_issue_manager, [123])
         result = self._run(cache_file, mock_cache_issue_manager, [123])
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert [i["number"] for i in result] == [123]
         assert self._saved(cache_file)["last_checked"] == _PROTECTED_LAST_CHECKED
 
@@ -443,13 +481,13 @@ class TestSaveFetchedIssuesOnEarlyReturn:
         mock_cache_issue_manager._list_issues_no_error_handling.side_effect = (
             ConnectionError("Network failure")
         )
-        mock_cache_issue_manager.get_issue.return_value = _issue(
+        mock_cache_issue_manager.find_issue.return_value = _issue(
             123, "closed", "Fetched"
         )
 
         result = self._run(cache_file, mock_cache_issue_manager, [123])
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)
         assert {i["number"]: i["title"] for i in result} == {
             100: "Issue",
             123: "Fetched",
@@ -463,4 +501,4 @@ class TestSaveFetchedIssuesOnEarlyReturn:
 
         self._run(cache_file, mock_cache_issue_manager, [123])
 
-        mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+        mock_cache_issue_manager.find_issue.assert_called_once_with(123)

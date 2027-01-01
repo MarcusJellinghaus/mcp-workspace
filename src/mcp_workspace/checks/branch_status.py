@@ -399,9 +399,7 @@ def _collect_issue_context(
     issue_data: IssueData | None = None
     last_marked_comment: CommentData | None = None
     try:
-        fetched = issue_manager.get_issue(issue_number)
-        if fetched and fetched.get("number", 0) > 0:
-            issue_data = fetched
+        issue_data = issue_manager.find_issue(issue_number)
     except IssueIdentityMismatchError as e:
         # Must precede the broad catch: this is a ValueError subclass.
         logger.warning("%s", e)
@@ -419,7 +417,7 @@ def _collect_issue_context(
         ]
         last_marked_comment = find_latest_marked_comment(trusted_comments)
     except IssueIdentityMismatchError as e:
-        # Mirrors the get_issue branch above — same signal (issue
+        # Mirrors the find_issue branch above — same signal (issue
         # transferred or renumbered), so it gets the same warning,
         # not debug.
         logger.warning("%s", e)

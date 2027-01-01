@@ -69,7 +69,7 @@ class TestAdditionalIssuesParameter:
         }
 
         mock_cache_issue_manager.list_issues.return_value = [open_issue]
-        mock_cache_issue_manager.get_issue.return_value = closed_issue
+        mock_cache_issue_manager.find_issue.return_value = closed_issue
         mock_cache_issue_manager.repo_url = "https://github.com/owner/repo"
 
         with (
@@ -94,8 +94,8 @@ class TestAdditionalIssuesParameter:
                 additional_issues=[123],
             )
 
-            # Verify issue #123 was fetched via get_issue
-            mock_cache_issue_manager.get_issue.assert_called_once_with(123)
+            # Verify issue #123 was fetched via find_issue
+            mock_cache_issue_manager.find_issue.assert_called_once_with(123)
 
             # Verify both open and closed issues are in result
             assert len(result) == 2
@@ -160,8 +160,8 @@ class TestAdditionalIssuesParameter:
                 RepoIdentifier.from_full_name("owner/repo"), mock_cache_issue_manager
             )
 
-            # Verify get_issue was NOT called
-            mock_cache_issue_manager.get_issue.assert_not_called()
+            # Verify find_issue was NOT called
+            mock_cache_issue_manager.find_issue.assert_not_called()
 
             # Verify only open issues returned
             assert len(result) == 1
@@ -207,7 +207,7 @@ class TestAdditionalIssuesParameter:
         }
 
         mock_cache_issue_manager.list_issues.return_value = [open_issue]
-        mock_cache_issue_manager.get_issue.side_effect = Exception("API Error")
+        mock_cache_issue_manager.find_issue.side_effect = Exception("API Error")
         mock_cache_issue_manager.repo_url = "https://github.com/owner/repo"
 
         with (
@@ -292,8 +292,8 @@ class TestAdditionalIssuesParameter:
                 additional_issues=[],
             )
 
-            # Verify get_issue was NOT called
-            mock_cache_issue_manager.get_issue.assert_not_called()
+            # Verify find_issue was NOT called
+            mock_cache_issue_manager.find_issue.assert_not_called()
 
             # Verify only open issues returned
             assert len(result) == 1

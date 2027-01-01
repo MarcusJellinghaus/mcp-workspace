@@ -155,9 +155,9 @@ def _run(
 
 
 def _reads(manager: Mock, *issues: IssueData) -> None:
-    """Make ``get_issue`` return the given issues by number."""
+    """Make ``find_issue`` return the given issues by number."""
     by_number = {issue["number"]: issue for issue in issues}
-    manager.get_issue.side_effect = lambda n: by_number[n]
+    manager.find_issue.side_effect = lambda n: by_number[n]
 
 
 def _sub_refs_by_number(manager: Mock, refs: dict[int, list[DependencyRef]]) -> None:

@@ -272,7 +272,7 @@ class TestUpdatesCoveredThrough:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = [
             _make_cursor_issue(10, "2025-12-31T11:30:00Z"),
         ]
-        mock_cache_issue_manager.get_issue.return_value = _make_cursor_issue(
+        mock_cache_issue_manager.find_issue.return_value = _make_cursor_issue(
             99, "2025-12-31T11:59:00Z"
         )
 
@@ -619,7 +619,7 @@ class TestCacheBookkeeping:
         mock_cache_issue_manager._list_issues_no_error_handling.return_value = [
             _make_cursor_issue(10, "2025-12-31T11:30:00Z"),
         ]
-        mock_cache_issue_manager.get_issue.return_value = _make_cursor_issue(
+        mock_cache_issue_manager.find_issue.return_value = _make_cursor_issue(
             99, "2025-12-31T11:59:00Z"
         )
 
