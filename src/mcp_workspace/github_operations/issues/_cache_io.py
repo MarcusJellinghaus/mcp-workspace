@@ -49,6 +49,8 @@ class CacheData(TypedDict):
             a field on IssueData.
         version: Cache-schema version for safe migrations, or None if unset.
         issues: Dictionary mapping issue number (as string) to IssueData
+        list_etag: Stored answer of the last incremental issue list,
+            ``{url: EtagEntry}``; absent if none is stored.
     """
 
     last_checked: str | None
@@ -57,6 +59,7 @@ class CacheData(TypedDict):
     cached_at: NotRequired[dict[str, str]]
     version: NotRequired[int | None]
     issues: dict[str, IssueData]
+    list_etag: NotRequired[dict[str, Any]]
 
 
 def _load_cache_file(cache_file_path: Path) -> CacheData:
@@ -73,7 +76,8 @@ def _load_cache_file(cache_file_path: Path) -> CacheData:
 
     Returns:
         CacheData with ``last_checked``, ``last_full_refresh``,
-        ``updates_covered_through``, ``cached_at``, ``version`` and ``issues``.
+        ``updates_covered_through``, ``cached_at``, ``version`` and ``issues``,
+        plus ``list_etag`` when the file holds a dict there.
         Returns an empty structure (new fields defaulted) on missing files,
         invalid structure or load errors.
     """
@@ -97,7 +101,7 @@ def _load_cache_file(cache_file_path: Path) -> CacheData:
         return empty
 
     # Return as CacheData since we validated the structure
-    return {
+    loaded: CacheData = {
         "last_checked": data.get("last_checked"),
         "last_full_refresh": data.get("last_full_refresh"),
         "updates_covered_through": data.get("updates_covered_through"),
@@ -105,6 +109,9 @@ def _load_cache_file(cache_file_path: Path) -> CacheData:
         "version": data.get("version"),
         "issues": data["issues"],
     }
+    if isinstance(data.get("list_etag"), dict):
+        loaded["list_etag"] = data["list_etag"]
+    return loaded
 
 
 def _parsed_timestamp(value: Any) -> datetime | None:
@@ -172,8 +179,11 @@ def merge_into_cache_file(  # pylint: disable=too-many-arguments
     ``updates_covered_through`` and ``version`` stay as on disk: bumping
     ``last_checked`` would extend the duplicate protection window. With it,
     ``last_checked`` and ``last_full_refresh`` keep the newer of disk and
-    ``metadata``; ``updates_covered_through`` and ``version`` come from
-    ``metadata``. No other ``metadata`` key is read.
+    ``metadata``; ``updates_covered_through``, ``version`` and ``list_etag``
+    come from ``metadata`` (``list_etag`` is removed if ``metadata`` has none),
+    so the stored list always matches the cursor saved with it. Without
+    ``metadata``, ``list_etag`` stays as on disk. No other ``metadata`` key is
+    read.
 
     Args:
         cache_file_path: Path to the cache file
@@ -219,6 +229,10 @@ def merge_into_cache_file(  # pylint: disable=too-many-arguments
             )
             on_disk["updates_covered_through"] = metadata.get("updates_covered_through")
             on_disk["version"] = metadata.get("version")
+            if "list_etag" in metadata:
+                on_disk["list_etag"] = metadata["list_etag"]
+            else:
+                on_disk.pop("list_etag", None)
         return _save_cache_file(cache_file_path, on_disk)
 
     return run_locked(cache_file_path, update)

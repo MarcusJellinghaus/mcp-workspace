@@ -25,6 +25,7 @@ from mcp_workspace.utils.timezone_utils import (
 
 from ..base_manager import IssueIdentityMismatchError
 from ..caching.errors import GitHubRateLimitError, to_rate_limit_error
+from ..caching.etag import list_issues_since
 from ._cache_io import (
     CacheData,
     _get_cache_file_path,
@@ -304,6 +305,8 @@ def _fetch_and_merge_issues(  # pylint: disable=too-many-arguments,too-many-posi
     fixed ``SINCE_OVERLAP_MINUTES`` margin as the ``since`` floor, and the
     returned ``new_cursor`` is the honest high-water mark (max ``updated_at``
     actually observed in the incremental list), never wall-clock ``now``.
+    The incremental list is requested with the stored ETag (``list_etag``); a
+    full refresh drops it.
 
     Args:
         issue_manager: IssueManager for GitHub API calls
@@ -359,6 +362,7 @@ def _fetch_and_merge_issues(  # pylint: disable=too-many-arguments,too-many-posi
         # no longer returned (re-stamped from fresh_dict in get_all_cached_issues).
         cache_data["issues"] = {}
         cache_data["cached_at"] = {}
+        cache_data.pop("list_etag", None)
 
         # A full, unfiltered enumeration is a complete observation.
         new_cursor: datetime | None = now
@@ -371,9 +375,7 @@ def _fetch_and_merge_issues(  # pylint: disable=too-many-arguments,too-many-posi
             f"(cursor={updates_covered_through}, overlap={SINCE_OVERLAP_MINUTES}m, "
             f"last_checked_age={cache_age_minutes}m)"
         )
-        fresh_issues = issue_manager._list_issues_no_error_handling(
-            state="all", include_pull_requests=False, since=since
-        )
+        fresh_issues = list_issues_since(issue_manager, cache_data, since)
         _log_cache_metrics(
             "refresh",
             repo_name,

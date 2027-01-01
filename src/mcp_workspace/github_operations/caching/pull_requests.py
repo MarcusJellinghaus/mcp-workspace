@@ -27,6 +27,13 @@ replaces them on save, and fetches a new snapshot.
 by branch, fingerprint = the branch's run marker. ``save()`` merges them
 separately from ``results``; only expiry prunes them.
 
+A top-level ``etags`` section holds answers by request URL for conditional
+requests (see ``etag``); it is merged per URL and survives new snapshots.
+The open-PR list, base tips and both run listings are requested this way, so an
+unchanged answer costs no rate limit. The PR list is stored as parsed PRs, and
+only if it fits on one page of 100; a run listing is stored reduced to its run
+markers. ``bypass_prs`` ignores the stored answers and replaces them.
+
 Problem results (open alerts, unresolved threads or changes requested,
 ``blocked``, ``unstable`` or ``draft`` merge states) expire after
 ``PROBLEM_MAX_AGE``, all others after ``MAX_AGE``.
@@ -35,10 +42,12 @@ Problem results (open alerts, unresolved threads or changes requested,
 from __future__ import annotations
 
 import logging
+import urllib.parse
 from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from github.PullRequest import PullRequest
 from github.Repository import Repository
 
 from mcp_workspace.constants import DUPLICATE_PROTECTION_SECONDS
@@ -63,7 +72,9 @@ from ._pr_fetch import (
     _fetch_open_prs,
     _fetch_run_markers,
     _mergeable_problem,
+    _parse_pr,
     _valid_branch_ci,
+    _valid_prs,
     _valid_results,
     _valid_snapshot,
 )
@@ -78,6 +89,14 @@ from ._store import (
     run_locked,
 )
 from .errors import GitHubRateLimitError, rate_limit_guard, to_rate_limit_error
+from .etag import (
+    Convert,
+    EtagEntry,
+    conditional_get,
+    load_section,
+    merge_section,
+    page_converter,
+)
 
 if TYPE_CHECKING:
     from ..pr_manager import PullRequestManager
@@ -103,6 +122,22 @@ def _hit(entry: Any, fp: list[Any], now: datetime) -> bool:
     return (
         isinstance(entry, dict) and entry.get("fp") == fp and not is_expired(entry, now)
     )
+
+
+def _valid_tip(data: Any) -> bool:
+    """Return True for a non-empty SHA string."""
+    return isinstance(data, str) and bool(data)
+
+
+def _convert_tip(_headers: dict[str, Any], raw: Any) -> tuple[str, bool] | None:
+    """Reduce a branch answer to its tip SHA.
+
+    Returns:
+        ``(sha, True)``, or None for another shape.
+    """
+    commit = raw.get("commit") if isinstance(raw, dict) else None
+    sha = commit.get("sha") if isinstance(commit, dict) else None
+    return (sha, True) if isinstance(sha, str) and sha else None
 
 
 class PullRequestCache:
@@ -136,6 +171,10 @@ class PullRequestCache:
         self._loaded_branch_ci = _valid_branch_ci(data.get("branch_ci"))
         self._fetched_branch_ci: dict[str, dict[str, Any]] = {}
         self._dropped_branch_ci: set[str] = set()
+        self._loaded_etags = (
+            {} if self._bypass else load_section(data.get("etags"), utc_now())
+        )
+        self._etag_updates: dict[str, EtagEntry | None] = {}
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_dirty = False
         self._rate_limited = False
@@ -330,6 +369,7 @@ class PullRequestCache:
                     "snapshot": snapshot,
                     "results": results,
                     "branch_ci": branch_ci,
+                    "etags": merge_section(disk.get("etags"), self._etag_updates, now),
                 },
             )
 
@@ -371,6 +411,46 @@ class PullRequestCache:
             self._repo = repo
         return self._repo
 
+    def _conditional(
+        self,
+        url: str,
+        parameters: dict[str, Any] | None,
+        *,
+        valid: Callable[[Any], bool],
+        convert: Convert,
+    ) -> Any:
+        """Request ``url`` conditionally.
+
+        Returns:
+            The data, or None to use the unconditional call.
+        """
+        return conditional_get(
+            self._repository().requester,
+            getattr(self._pr_manager, "github_token", None),
+            url,
+            parameters,
+            stored=self._loaded_etags,
+            updates=self._etag_updates,
+            valid=valid,
+            convert=convert,
+        )
+
+    def _list_open_prs(self) -> list[OpenPullRequest]:
+        """Return the open PRs, requesting the list with an ETag if possible."""
+        repo = self._repository()
+        prs: list[OpenPullRequest] | None = self._conditional(
+            f"{repo.url}/pulls",
+            {"state": "open", "per_page": 100},
+            valid=_valid_prs,
+            convert=page_converter(
+                repo.requester,
+                PullRequest,
+                lambda items: [_parse_pr(pr) for pr in items],
+                100,
+            ),
+        )
+        return _fetch_open_prs(repo) if prs is None else prs
+
     def _snapshot_or_fetch(self) -> dict[str, Any]:
         """Return this run's snapshot, reusing a recent loaded one or fetching."""
         if self._snapshot is not None:
@@ -390,7 +470,7 @@ class PullRequestCache:
         ):
             self._snapshot = loaded
         else:
-            prs = _fetch_open_prs(self._repository())
+            prs = self._list_open_prs()
             self._snapshot = {
                 "fetched_at": format_for_cache(now),
                 "prs": {str(pr["number"]): pr for pr in prs},
@@ -414,9 +494,16 @@ class PullRequestCache:
     def _base_tip(self, base_branch: str) -> str:
         base_tips: dict[str, str] = self._snapshot_or_fetch()["base_tips"]
         if base_branch not in base_tips:
-            base_tips[base_branch] = (
-                self._repository().get_branch(base_branch).commit.sha
+            repo = self._repository()
+            sha = self._conditional(
+                f"{repo.url}/branches/{urllib.parse.quote(base_branch)}",
+                None,
+                valid=_valid_tip,
+                convert=_convert_tip,
             )
+            if sha is None:
+                sha = repo.get_branch(base_branch).commit.sha
+            base_tips[base_branch] = sha
             self._snapshot_dirty = True
         return base_tips[base_branch]
 
@@ -424,7 +511,7 @@ class PullRequestCache:
         """Return the snapshot's run markers, listing runs once per snapshot."""
         snapshot = self._snapshot_or_fetch()
         if "runs" not in snapshot:
-            snapshot["runs"] = _fetch_run_markers(self._repository())
+            snapshot["runs"] = _fetch_run_markers(self._repository(), self._conditional)
             self._snapshot_dirty = True
         markers: dict[str, dict[str, str]] = snapshot["runs"]
         return markers

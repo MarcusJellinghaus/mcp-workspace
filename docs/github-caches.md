@@ -36,9 +36,39 @@ All four are safe to delete; they are rebuilt on the next run. A corrupt or vers
 
 `OpenPullRequest` carries `title`, `html_url`, `assignees` and `requested_reviewers` (user logins, pending requests only); the keys are optional, so read them with `.get()` defaults. `PullRequestCache.open_prs()` returns all open PRs of the repo from the snapshot, with no per-PR request.
 
-Run markers come from one repo-wide listing of the newest 100 workflow runs (2 requests per snapshot, only when CI, alerts or branch CI is asked for). A re-run on the same commit is seen once the snapshot is re-fetched (≤ 60 s protection); a head whose runs are not among those listed falls back to the max age.
+Run markers come from one repo-wide listing of the newest 100 workflow runs (2 [conditional requests](#conditional-requests) per snapshot, only when CI, alerts or branch CI is asked for). A re-run on the same commit is seen once the snapshot is re-fetched (≤ 60 s protection); a head whose runs are not among those listed falls back to the max age.
 
 A relabel bumps the issue's `updated_at` and so invalidates every entry for that issue. Creating a branch with `create_remote_branch_for_issue` deletes its branch-lookup entry. The cached `mergeable_state` is reliable for conflict detection (`dirty`) only. `mergeable_state`, `ci_status`, `alerts` and `feedback` accept `issue=None` for a PR without an issue; such entries are not invalidated by a relabel. One entry per PR slot: calls with and without the issue replace each other's entry. `PullRequestCache.load(manager, bypass_prs=frozenset({N}))` re-fetches every slot of PR N for that run and replaces its stored entries with the new final results; a non-empty `bypass_prs` also re-fetches the open-PR snapshot within the 60 s protection.
+
+## Conditional requests
+
+Five poll requests send the ETag of the last answer (`If-None-Match`):
+
+| Request | Stored data | ETags kept in |
+|---|---|---|
+| Incremental issue list | parsed issues | issue cache, `list_etag` (the last URL only) |
+| Open-PR list | parsed PRs | `.prs.json`, `etags` |
+| Newest workflow runs | run markers | `.prs.json`, `etags` |
+| In-progress workflow runs | run markers | `.prs.json`, `etags` |
+| Base-branch tip | SHA | `.prs.json`, `etags` |
+
+If nothing changed, GitHub answers 304, which costs no rate limit. The stored data is used again and counts as freshly checked.
+
+An entry is keyed by the exact URL, query string included, and used only with the token that made it. The issue list URL contains `since`, so the first poll after the cursor moves is unconditional.
+
+Expiry: a `.prs.json` entry gets the 6 h maximum age on a 200 and keeps it on a 304, so the answer is fetched in full again. `list_etag` has none; a full refresh drops it.
+
+When no ETag is sent or stored:
+
+| Case | Sent | Stored |
+|---|---|---|
+| Full refresh of the issue cache | no | no |
+| `bypass_prs` (`.prs.json` requests) | no | yes, replaces the old entry |
+| PR or issue list with a full first page (100 items) or more pages | no (nothing stored) | no |
+| Issue list that needed the trusted-commenters allowlist (a `### Base Branch` section by an author without a trusted role), since a replay would miss a changed allowlist | no (nothing stored) | no |
+| No string token | no | no |
+
+A replayed issue counts as read for the blocked state, so a dependency change is not re-read for it in that poll. The full refresh corrects it at the latest.
 
 ## What stays live
 
@@ -46,4 +76,4 @@ A relabel bumps the issue's `updated_at` and so invalidates every entry for that
 
 ## Concurrency
 
-`save()` runs reload → merge → write under a lock on a `<cache file>.lock` sidecar (`run_locked`). Entries fetched this run overwrite those on disk; everything else on disk is kept; a PR in `bypass_prs` keeps only this run's entries. Deleted entries are not resurrected. A lock not free within 5 s skips the save with a warning.
+`save()` runs reload → merge → write under a lock on a `<cache file>.lock` sidecar (`run_locked`). Entries fetched this run overwrite those on disk; everything else on disk is kept; a PR in `bypass_prs` keeps only this run's entries. `etags` is merged per URL. Deleted entries are not resurrected. A lock not free within 5 s skips the save with a warning.
