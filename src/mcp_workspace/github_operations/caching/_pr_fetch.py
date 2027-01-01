@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from itertools import islice
 from typing import Any, NotRequired, TypedDict
 
@@ -143,7 +144,53 @@ def _fetch_ci_status(
 _RUNS_PARAMS: dict[str, Any] = {"per_page": 100, "exclude_pull_requests": "true"}
 
 
-def _fetch_run_markers(repo: Repository) -> dict[str, dict[str, str]]:
+def _add_marker(markers: dict[str, str], name: object, updated_at: str) -> None:
+    """Keep the newest ``updated_at`` for ``name``; a non-string name is skipped."""
+    if isinstance(name, str) and updated_at > markers.get(name, ""):
+        markers[name] = updated_at
+
+
+def _reduce_runs(runs: list[Any]) -> dict[str, dict[str, str]]:
+    """Return the run markers of one listing answer."""
+    markers: dict[str, dict[str, str]] = {"by_sha": {}, "by_branch": {}}
+    for run in runs:
+        updated_at = run.get("updated_at")
+        if not isinstance(updated_at, str):
+            continue
+        _add_marker(markers["by_sha"], run.get("head_sha"), updated_at)
+        _add_marker(markers["by_branch"], run.get("head_branch"), updated_at)
+    return markers
+
+
+def _convert_runs(
+    _headers: dict[str, Any], raw: Any
+) -> tuple[dict[str, dict[str, str]], bool] | None:
+    """Reduce a run listing answer to its run markers.
+
+    Returns:
+        ``(markers, True)``, or None for another shape.
+    """
+    runs = raw.get("workflow_runs") if isinstance(raw, dict) else None
+    # Storable even with further pages: only page 1 is read.
+    return (_reduce_runs(runs), True) if isinstance(runs, list) else None
+
+
+def _valid_markers(data: Any) -> bool:
+    """Return True for ``by_sha`` and ``by_branch`` dicts with string values.
+
+    Anything else would raise in the marker merge on every 304.
+    """
+    if not isinstance(data, dict):
+        return False
+    return all(
+        isinstance(part, dict) and all(isinstance(v, str) for v in part.values())
+        for part in (data.get("by_sha"), data.get("by_branch"))
+    )
+
+
+def _fetch_run_markers(
+    repo: Repository, conditional: Callable[..., Any] | None = None
+) -> dict[str, dict[str, str]]:
     """Return the newest run ``updated_at`` per head SHA and per branch.
 
     Lists the repo's newest page of workflow runs plus its in-progress runs:
@@ -154,6 +201,9 @@ def _fetch_run_markers(repo: Repository) -> dict[str, dict[str, str]]:
 
     Args:
         repo: Repository to list workflow runs of.
+        conditional: ``conditional(url, parameters, valid=, convert=)``
+            requesting with an ETag; None, or a None result, uses a plain
+            request.
 
     Returns:
         ``{"by_sha": {sha: updated_at}, "by_branch": {branch: updated_at}}``.
@@ -161,17 +211,16 @@ def _fetch_run_markers(repo: Repository) -> dict[str, dict[str, str]]:
     markers: dict[str, dict[str, str]] = {"by_sha": {}, "by_branch": {}}
     url = f"{repo.url}/actions/runs"
     for extra in ({}, {"status": "in_progress"}):
-        _, data = repo.requester.requestJsonAndCheck(
-            "GET", url, parameters={**_RUNS_PARAMS, **extra}
-        )
-        for run in (data or {}).get("workflow_runs") or []:
-            updated_at = run.get("updated_at")
-            if not isinstance(updated_at, str):
-                continue
-            for key, field in (("by_sha", "head_sha"), ("by_branch", "head_branch")):
-                name = run.get(field)
-                if isinstance(name, str) and updated_at > markers[key].get(name, ""):
-                    markers[key][name] = updated_at
+        params = {**_RUNS_PARAMS, **extra}
+        part = None
+        if conditional is not None:
+            part = conditional(url, params, valid=_valid_markers, convert=_convert_runs)
+        if part is None:
+            _, data = repo.requester.requestJsonAndCheck("GET", url, parameters=params)
+            part = _reduce_runs((data or {}).get("workflow_runs") or [])
+        for key, names in markers.items():
+            for name, updated_at in part[key].items():
+                _add_marker(names, name, updated_at)
     return markers
 
 

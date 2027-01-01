@@ -29,7 +29,8 @@ separately from ``results``; only expiry prunes them.
 
 A top-level ``etags`` section holds answers by request URL for conditional
 requests (see ``etag``); it is merged per URL and survives new snapshots.
-Base tips are requested this way, so an unchanged branch costs no rate limit.
+Base tips and both run listings are requested this way, so an unchanged answer
+costs no rate limit; a run listing is stored reduced to its run markers.
 ``bypass_prs`` ignores the stored answers and replaces them.
 
 Problem results (open alerts, unresolved threads or changes requested,
@@ -483,7 +484,7 @@ class PullRequestCache:
         """Return the snapshot's run markers, listing runs once per snapshot."""
         snapshot = self._snapshot_or_fetch()
         if "runs" not in snapshot:
-            snapshot["runs"] = _fetch_run_markers(self._repository())
+            snapshot["runs"] = _fetch_run_markers(self._repository(), self._conditional)
             self._snapshot_dirty = True
         markers: dict[str, dict[str, str]] = snapshot["runs"]
         return markers
