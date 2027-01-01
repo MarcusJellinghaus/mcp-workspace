@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Resets this far apart still belong to one window: GitHub's X-RateLimit-Reset
 # can drift by a second between responses. Same value as RESET_TOLERANCE in
-# tools/traffic_log_report.py; not shared, the report tool runs without the
+# tools/traffic_log_data.py; not shared, the report tool runs without the
 # package installed.
 RESET_TOLERANCE = timedelta(seconds=5)
 
