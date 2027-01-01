@@ -414,7 +414,7 @@ def _save_fetched_keeping_parents(
 
     The link step didn't run, so the file keeps each cached entry's old
     ``parent``; the next poll that re-reads the child still sees the change
-    against ``prev_parents`` and re-lists the old and the new parent.
+    against the cached one and re-lists the old and the new parent.
     ``cache_data`` itself keeps the fetched ``parent``. Runs under the cache
     lock; a label written by another process since the load wins.
 
@@ -661,8 +661,8 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
 
         # Step 5b3: Link lists. Runs on full and incremental refresh and never
         # changes cached_at. A full refresh re-lists every open issue with a
-        # non-zero count, which catches a link swapped for another. Every
-        # issue read in this call triggers a sub-issue re-list of its parent.
+        # non-zero count, which catches a link swapped for another. A read
+        # issue re-lists its parent only when the cached list can be stale.
         reread_keys = set(fresh_dict) | fetched_keys | put_back_keys | blocked_keys
         before_links = dict(cache_data["issues"])
         update_cache_links(
@@ -670,7 +670,7 @@ def get_all_cached_issues(  # pylint: disable=too-many-locals
             repo_identifier,
             cache_data,
             reread_keys,
-            prev_parents,
+            loaded,
             force=was_full_refresh,
         )
 

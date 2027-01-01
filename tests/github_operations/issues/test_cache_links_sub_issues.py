@@ -280,7 +280,7 @@ class TestSubIssueLists:
 
 
 class TestRereadKeysTrigger:
-    """Every way a child is read in a poll triggers its parent."""
+    """Children read in any way can trigger their parent."""
 
     def test_blocked_reread_triggers_parent(
         self, mock_cache_issue_manager: Mock, tmp_path: Path
@@ -377,7 +377,7 @@ class TestRereadKeysTrigger:
         )
 
         assert sorted(c.args[0] for c in manager.find_issue.call_args_list) == [2, 3]
-        manager.list_sub_issue_refs.assert_called_once_with("owner/repo", 1)
+        manager.list_sub_issue_refs.assert_not_called()
         assert saved["cached_at"]["2"] == _NOW_STR
         assert saved["cached_at"]["3"] == _NOW_STR
 

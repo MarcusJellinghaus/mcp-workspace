@@ -240,7 +240,7 @@ class TestUpdateCacheLinksDirect:
         before = copy.deepcopy(snapshot)
 
         calls = update_cache_links(
-            manager, _REPO, cache_data, {"2"}, {"2": _parent(1)}, force=False
+            manager, _REPO, cache_data, {"2"}, snapshot, force=False
         )
 
         assert calls == 2
@@ -264,7 +264,11 @@ class TestUpdateCacheLinksDirect:
             }
         )
 
-        update_cache_links(manager, _REPO, cache_data, {"2", "3"}, {}, force=False)
+        previous = dict(cache_data["issues"])
+
+        update_cache_links(
+            manager, _REPO, cache_data, {"2", "3"}, previous, force=False
+        )
 
         manager.list_sub_issue_refs.assert_not_called()
         assert cache_data["issues"]["1"].get(_PENDING) is True

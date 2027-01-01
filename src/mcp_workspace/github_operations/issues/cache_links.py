@@ -6,10 +6,16 @@ An issue read from the API carries only the payload counts, never the
 ``update_cache_links`` is the poll's link step: ``link_action`` decides per
 entry and kind whether to list, clear or keep, ``apply_link`` does it.
 
-A parent's sub-issue counts lag, so a re-read child (its current and its
-previously cached ``parent``) triggers a re-list of the parent. A triggered
-re-list that fails or is cut off by a rate limit leaves the
-``sub_issues_relist_pending`` marker on the parent; the next poll lists it.
+A parent's sub-issue counts lag, so a re-read child triggers a re-list of its
+parent when the cached list can be stale: the child moved (old and new parent),
+its ``updated_at`` changed, the parent's cached list lacks it at its state, or
+the poll is a full refresh. Reading alone is no reason: every poll returns the
+last changed issue again. ``updated_at`` is compared because activity on one
+child refreshes the whole list; the cached list is compared because
+``update_cached_issue`` and saves that skip the link step store a child's new
+state without listing the parent. A triggered re-list that fails or is cut off
+by a rate limit leaves the ``sub_issues_relist_pending`` marker on the parent;
+the next poll lists it.
 
 ``refresh_issue_in_cache`` re-reads one issue and writes only its entry and
 the sub-issue refs of its old and new parent, through the same gate.
@@ -223,37 +229,78 @@ def apply_link(
     return cast(IssueData, updated)
 
 
+def _cached_parent_key(
+    parent: IssueParentData | None,
+    issues: Mapping[str, IssueData],
+    repo_full_name: str,
+) -> str | None:
+    """Return the cache key of a same-repo, cached parent, else None."""
+    if not parent or parent["repo"].lower() != repo_full_name.lower():
+        return None
+    key = str(parent["number"])
+    return key if key in issues else None
+
+
+def _is_listed(parent: IssueData, repo_full_name: str, child: IssueData) -> bool:
+    """Return True when the parent's cached list has the child at its state."""
+    repo = repo_full_name.lower()
+    return any(
+        ref["repo_full_name"].lower() == repo
+        and ref["number"] == child["number"]
+        and ref["state"] == child["state"]
+        for ref in parent.get("sub_issues") or []
+    )
+
+
 def _parents_to_relist(
     cache_data: CacheData,
     repo_full_name: str,
     reread_keys: set[str],
-    prev_parents: Mapping[str, IssueParentData | None],
+    previous: Mapping[str, IssueData],
+    *,
+    force: bool,
 ) -> set[str]:
-    """Return the keys of cached parents a re-read child triggers a re-list for.
+    """Return the keys of cached parents whose sub-issue list can be stale.
 
-    A child marks both its current ``parent`` and the one cached before this
-    poll, so re-parenting and unlinking re-list the old parent too. Parents in
-    another repo or not cached are skipped; ``link_action`` skips closed ones.
+    A child whose ``parent`` changed marks the old and the new parent. It
+    marks its current parent also when ``force`` is set, its ``updated_at``
+    changed, or the parent's cached list lacks it at its state. Both of the
+    latter are needed: activity on one child refreshes the whole list, and
+    ``update_cached_issue`` / ``_save_fetched_keeping_parents`` store a child's
+    new state without listing the parent. A child with no previous entry counts
+    as neither moved nor updated. Parents in another repo or not cached are
+    skipped; ``link_action`` skips closed ones.
 
     Args:
         cache_data: Cache data after this poll's reads
         repo_full_name: "owner/repo" of the cache
         reread_keys: Keys read from the API in this poll
-        prev_parents: Each key's ``parent`` as cached before this poll
+        previous: The entries as cached before this poll
+        force: The poll is a full refresh
 
     Returns:
         The parent keys to re-list.
     """
     issues = cache_data["issues"]
-    repo = repo_full_name.lower()
     marked: set[str] = set()
     for key in reread_keys & issues.keys():
-        for parent in (issues[key].get("parent"), prev_parents.get(key)):
-            if not parent or parent["repo"].lower() != repo:
-                continue
-            parent_key = str(parent["number"])
-            if parent_key in issues:
-                marked.add(parent_key)
+        child, old = issues[key], previous.get(key)
+        parent = _cached_parent_key(child.get("parent"), issues, repo_full_name)
+        old_parent = (
+            _cached_parent_key(old.get("parent"), issues, repo_full_name)
+            if old is not None
+            else parent
+        )
+        moved = old_parent != parent
+        if moved and old_parent:
+            marked.add(old_parent)
+        if parent and (
+            force
+            or moved
+            or (old is not None and old.get("updated_at") != child.get("updated_at"))
+            or not _is_listed(issues[parent], repo_full_name, child)
+        ):
+            marked.add(parent)
     return marked
 
 
@@ -265,7 +312,7 @@ def keep_cached_parents(
 
     Never mutates an entry. For saves that skip the link step: the file
     keeps the old ``parent``, so the next poll that re-reads the child still
-    sees the change against its ``prev_parents`` and re-lists the old and the
+    sees the change against its previous entry and re-lists the old and the
     new parent.
 
     Args:
@@ -291,15 +338,17 @@ def update_cache_links(
     repo_identifier: RepoIdentifier,
     cache_data: CacheData,
     reread_keys: set[str],
-    prev_parents: Mapping[str, IssueParentData | None],
+    previous: Mapping[str, IssueData],
     *,
     force: bool,
 ) -> int:
     """List, clear or keep the link lists of every cached entry, in place.
 
-    Entries are replaced by new dicts, never written into. Parents of
-    re-read children get a triggered sub-issue re-list; one that fails, or is
-    not reached because a rate limit stopped the step, gets the
+    Entries are replaced by new dicts, never written into. A parent whose
+    sub-issue list a re-read child shows to be possibly stale (see
+    ``_parents_to_relist``: its ``updated_at`` and the cached list are both
+    compared) gets a triggered re-list; one that fails, or is not reached
+    because a rate limit stopped the step, gets the
     ``sub_issues_relist_pending`` marker so the next poll lists it.
 
     Never raises a rate limit: the caller would discard the whole refresh.
@@ -310,7 +359,7 @@ def update_cache_links(
         repo_identifier: The cached repository
         cache_data: Cache data whose entries are updated in place
         reread_keys: Keys read from the API in this poll
-        prev_parents: Each key's ``parent`` as cached before this poll
+        previous: The entries as cached before this poll
         force: Re-list every open entry with a non-zero count (full refresh)
 
     Returns:
@@ -319,7 +368,7 @@ def update_cache_links(
     repo_full_name = repo_identifier.full_name
     issues = cache_data["issues"]
     triggered = _parents_to_relist(
-        cache_data, repo_full_name, reread_keys, prev_parents
+        cache_data, repo_full_name, reread_keys, previous, force=force
     )
     sub_issues_listed: set[str] = set()
     calls = 0
@@ -359,13 +408,10 @@ def _refresh_parent_keys(
     parents: tuple[IssueParentData | None, ...],
 ) -> list[str]:
     """Return the distinct cached same-repo parent keys, never ``key`` itself."""
-    repo = repo_full_name.lower()
     keys: list[str] = []
     for parent in parents:
-        if not parent or parent["repo"].lower() != repo:
-            continue
-        parent_key = str(parent["number"])
-        if parent_key in issues and parent_key != key and parent_key not in keys:
+        parent_key = _cached_parent_key(parent, issues, repo_full_name)
+        if parent_key and parent_key != key and parent_key not in keys:
             keys.append(parent_key)
     return keys
 
