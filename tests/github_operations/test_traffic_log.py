@@ -16,6 +16,9 @@ from github import GithubException
 
 from mcp_workspace import traffic_log
 
+# Bound at import time: the autouse fixture replaces the module attribute.
+from mcp_workspace.config import get_traffic_log_dir
+
 
 def _enable(monkeypatch: pytest.MonkeyPatch, directory: Path) -> None:
     monkeypatch.setattr("mcp_workspace.config.get_traffic_log_dir", lambda: directory)
@@ -49,6 +52,47 @@ class TestLogRequestOff:
         assert not list(tmp_path.iterdir())
 
 
+class TestLogRequestConfig:
+    """Problems with the config never fail the request."""
+
+    def test_folder_lookup_error_does_not_raise(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def _fail() -> Path:
+            raise RuntimeError("no home directory")
+
+        monkeypatch.setattr(traffic_log, "_warned_skip", False)
+        monkeypatch.setattr("mcp_workspace.config.get_traffic_log_dir", _fail)
+
+        with caplog.at_level(logging.WARNING, logger="mcp_workspace.traffic_log"):
+            traffic_log.log_request("GET", "/a", "200", None, None)
+
+        assert "folder not resolved: RuntimeError" in caplog.text
+
+    def test_fixed_config_logs_without_restart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "mcp_workspace.config.get_traffic_log_dir", get_traffic_log_dir
+        )
+        monkeypatch.setattr(
+            "mcp_workspace.config.get_user_app_data_dir", lambda _app: tmp_path
+        )
+        config_file = tmp_path / "config.toml"
+        log_dir = tmp_path / "logs" / "github_traffic"
+
+        config_file.write_text("[github]\ntraffic_log = \n", encoding="utf-8")
+        traffic_log.log_request("GET", "/broken", "200", None, None)
+        assert not log_dir.exists()
+
+        config_file.write_text("[github]\ntraffic_log = true\n", encoding="utf-8")
+        traffic_log.log_request("GET", "/fixed", "200", None, None)
+        (line,) = _lines(log_dir)
+        assert line.split(" | ")[5] == "GET /fixed"
+
+
 class TestLogRequestLine:
     """Field layout of one written line."""
 
@@ -73,7 +117,8 @@ class TestLogRequestLine:
 
         (line,) = _lines(tmp_path)
         fields = line.split(" | ")
-        assert len(fields) == 12
+        assert len(fields) == 13
+        assert fields[12] == "-"
         assert re.fullmatch(
             r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d", fields[0]
         )
@@ -89,6 +134,42 @@ class TestLogRequestLine:
             "1900000000",
             "182ms",
         ]
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ("body", "4"),
+            ("h\u00e9\u20ac", "6"),
+            ("\ud800", "1"),
+            (b"\x00\x01\x02", "3"),
+            ("", "0"),
+            (b"", "0"),
+            (None, "-"),
+            ({"a": 1}, "-"),
+        ],
+    )
+    def test_body_size(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        body: object,
+        expected: str,
+    ) -> None:
+        _enable(monkeypatch, tmp_path)
+        traffic_log.log_request("GET", "/a", "200", None, None, body=body)
+        assert _lines(tmp_path)[0].split(" | ")[12] == expected
+
+    def test_pipe_is_escaped_in_every_field(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _enable(monkeypatch, tmp_path)
+        monkeypatch.setattr(traffic_log, "_command", "run a | b")
+        traffic_log.log_request("GET", "/search?q=a | b", "200", None, None)
+
+        fields = _lines(tmp_path)[0].split(" | ")
+        assert len(fields) == 13
+        assert fields[4] == "run a %7C b"
+        assert fields[5] == "GET /search?q=a %7C b"
 
     def test_started_none_prints_dash(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

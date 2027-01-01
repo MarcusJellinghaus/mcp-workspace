@@ -362,7 +362,15 @@ def _install_traffic_log(
                 _foreign_hop.reset(hop_token)
         if cnx is None and not foreign:
             record_rate_limit(api_host, headers)
-        log_request(verb, logged_url, str(status), headers, start, token_id=token_id)
+        log_request(
+            verb,
+            logged_url,
+            str(status),
+            headers,
+            start,
+            token_id=token_id,
+            body=output,
+        )
         return status, headers, output
 
     requester._Requester__requestRaw = wrapper

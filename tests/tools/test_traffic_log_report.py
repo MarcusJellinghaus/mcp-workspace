@@ -1,319 +1,17 @@
-"""Unit tests for tools/traffic_log_report.py: parsing, windows, flags, CLI."""
+"""Unit tests for tools/traffic_log_report.py: selection, CLI."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
 
-from tools.traffic_log_report import (
-    RESET_JUMP,
-    Line,
-    flag_windows,
-    has_rate_data,
-    heuristic_windows,
-    main,
-    new_windows,
-    normalise_path,
-    parse_line,
-    process_key,
-    selection_bounds,
-)
-
-R = 1_750_000_000  # X-RateLimit-Reset of the test window, epoch seconds
-BASE = datetime.fromtimestamp(R, UTC) - timedelta(minutes=30)
-SOURCE = f"github_requests_{BASE.astimezone():%Y-%m-%d}.log"
-
-
-def _ts(offset_s: float = 0) -> str:
-    moment = BASE + timedelta(seconds=offset_s)
-    return moment.astimezone().isoformat(timespec="milliseconds")
-
-
-def _new(
-    offset_s: float = 0,
-    *,
-    resource: str = "core",
-    remaining: str = "4990",
-    used: int | None = 10,
-    reset: int | None = R,
-    tid: str = "aaaa1111",
-    command: str = "x",
-    host: str = "hostA",
-    pid: str = "111",
-    chain: str = "mod.fn",
-) -> str:
-    return " | ".join(
-        [
-            _ts(offset_s),
-            host,
-            pid,
-            tid,
-            command,
-            "GET /repos/o/r/issues/1",
-            "200",
-            f"{resource} {remaining}",
-            "-" if used is None else str(used),
-            "-" if reset is None else str(reset),
-            "12ms",
-            chain,
-        ]
-    )
-
-
-def _old(
-    offset_s: float = 0,
-    *,
-    resource: str = "core",
-    remaining: str = "4990",
-    command: str = "x",
-    pid: str = "222",
-    chain: str = "mod.fn",
-) -> str:
-    return " | ".join(
-        [
-            _ts(offset_s),
-            pid,
-            command,
-            "GET /repos/o/r/pulls/2",
-            "200",
-            f"{resource} {remaining}",
-            "9ms",
-            chain,
-        ]
-    )
-
-
-def _line(raw: str) -> Line:
-    parsed = parse_line(raw + "\n", SOURCE)
-    assert parsed is not None
-    return parsed
-
-
-def _wide_bounds() -> tuple[datetime, datetime]:
-    return BASE - timedelta(days=1), BASE + timedelta(days=1)
-
-
-# --- parsing ---------------------------------------------------------------
-
-
-def test_parse_new_line_gives_all_fields() -> None:
-    line = _line(_new(used=7, tid="bbbb2222", host="box", pid="42"))
-    assert line.new_format
-    assert line.host == "box"
-    assert line.pid == "42"
-    assert line.token == "bbbb2222"
-    assert line.command == "x"
-    assert (line.method, line.path) == ("GET", "/repos/o/r/issues/1")
-    assert line.status == "200"
-    assert (line.resource, line.remaining) == ("core", 4990)
-    assert (line.used, line.reset) == (7, R)
-    assert line.duration_ms == 12
-    assert line.chain == "mod.fn"
-    assert line.ts == BASE
-
-
-def test_parse_new_line_dash_used_and_reset_give_none() -> None:
-    line = _line(_new(used=None, reset=None))
-    assert line.used is None
-    assert line.reset is None
-
-
-def test_parse_old_line_marks_host_and_token_old() -> None:
-    line = _line(_old())
-    assert not line.new_format
-    assert line.host == "(old)"
-    assert line.token == "(old)"
-    assert (line.used, line.reset) == (None, None)
-    assert line.pid == "222"
-    assert line.remaining == 4990
-
-
-def test_parse_old_line_with_empty_chain_stays_old_format() -> None:
-    raw = _old(chain="")
-    assert raw.endswith(" | ")
-    line = _line(raw)
-    assert not line.new_format
-    assert line.chain == ""
-    assert line.duration_ms == 9
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "a | b | c",
-        _new() + " | extra",
-        "not-a-date" + _old()[len(_ts()) :],
-        "not-a-date" + _new()[len(_ts()) :],
-    ],
-)
-def test_parse_rejects_other_field_counts_and_bad_timestamps(raw: str) -> None:
-    assert parse_line(raw, SOURCE) is None
-
-
-@pytest.mark.parametrize(
-    ("path", "expected"),
-    [
-        ("/repos/o/r/issues/123", "/repos/{o}/{r}/issues/{n}"),
-        ("/repos/o/r/commits/" + "a" * 40, "/repos/{o}/{r}/commits/{sha}"),
-        ("/repos/o/r/branches/feature/x", "/repos/{o}/{r}/branches/{ref}"),
-        ("/search/issues?q=x&per_page=5", "/search/issues?per_page&q"),
-        ("/graphql", "/graphql"),
-    ],
-)
-def test_normalise_path_collapses_ids(path: str, expected: str) -> None:
-    assert normalise_path(path) == expected
-
-
-def test_has_rate_data_false_without_used_and_reset() -> None:
-    assert not has_rate_data(_line(_new(used=None, reset=None)))
-    assert not has_rate_data(_line(_old(remaining="-")))
-    assert has_rate_data(_line(_new()))
-    assert has_rate_data(_line(_old()))
-
-
-def test_process_key_uses_host_or_file_date() -> None:
-    assert process_key(_line(_new(host="box", pid="7"))) == "box 7"
-    assert process_key(_line(_old(pid="9"))) == f"{SOURCE[16:26]} 9"
-
-
-# --- new_windows -----------------------------------------------------------
-
-
-def test_new_windows_merges_resets_within_tolerance() -> None:
-    lines = [_line(_new(0, reset=R)), _line(_new(1, reset=R + 3))]
-    windows = new_windows(lines, "command")
-    assert len(windows) == 1
-    assert windows[0].logged == 2
-    assert windows[0].end == datetime.fromtimestamp(R, UTC)
-
-
-def test_new_windows_splits_resets_further_apart() -> None:
-    lines = [_line(_new(0, reset=R)), _line(_new(1, reset=R + 10))]
-    windows = new_windows(lines, "command")
-    assert len(windows) == 2
-    assert windows[0].start < windows[1].start
-
-
-def test_new_windows_spent_is_max_used() -> None:
-    lines = [_line(_new(i, used=u)) for i, u in enumerate([5, 17, 9])]
-    (window,) = new_windows(lines, "command")
-    assert window.spent == 17
-    assert window.logged == 3
-    assert window.explained == pytest.approx(3 / 17)
-
-
-def test_new_windows_lists_every_token() -> None:
-    lines = [
-        _line(_new(0, tid="aaaa1111")),
-        _line(_new(1, tid="bbbb2222")),
-    ]
-    (window,) = new_windows(lines, "command")
-    assert window.tokens == {"aaaa1111", "bbbb2222"}
-
-
-def test_new_windows_never_groups_core_with_search() -> None:
-    lines = [_line(_new(0, resource="core")), _line(_new(1, resource="search"))]
-    windows = new_windows(lines, "command")
-    assert sorted(w.resource for w in windows) == ["core", "search"]
-
-
-def test_new_windows_search_window_lasts_60_seconds() -> None:
-    (window,) = new_windows([_line(_new(resource="search"))], "command")
-    assert window.end - window.start == timedelta(seconds=60)
-    (core,) = new_windows([_line(_new(resource="core"))], "command")
-    assert core.end - core.start == timedelta(hours=1)
-
-
-def test_new_windows_ignore_lines_without_rate_data() -> None:
-    lines = [_line(_new(used=None)), _line(_new(reset=None)), _line(_old())]
-    assert new_windows(lines, "command") == []
-
-
-def test_new_windows_coverage_runs_from_window_start_to_last_line() -> None:
-    (window,) = new_windows([_line(_new(0))], "command")
-    assert window.coverage == pytest.approx(0.5)
-
-
-# --- heuristic_windows -----------------------------------------------------
-
-
-def test_heuristic_windows_falling_sequence_is_one_window() -> None:
-    lines = [_line(_old(i, remaining=str(r))) for i, r in enumerate([4990, 4985, 4980])]
-    (window,) = heuristic_windows(lines, "command")
-    assert window.fmt == "old"
-    assert window.spent == 11
-    assert window.logged == 3
-    assert window.coverage is None
-    assert window.end - window.start == timedelta(hours=1)
-
-
-def test_heuristic_windows_jump_starts_new_window() -> None:
-    values = [100, 90, 90 + RESET_JUMP + 1]
-    lines = [_line(_old(i, remaining=str(r))) for i, r in enumerate(values)]
-    windows = heuristic_windows(lines, "command")
-    assert [w.logged for w in windows] == [2, 1]
-    assert [w.spent for w in windows] == [11, 1]
-
-
-def test_heuristic_windows_skip_new_format_lines() -> None:
-    assert heuristic_windows([_line(_new())], "command") == []
-
-
-# --- flag_windows ----------------------------------------------------------
-
-
-def test_flag_partial_when_window_starts_before_bounds() -> None:
-    windows = new_windows([_line(_new())], "command")
-    bounds = (BASE - timedelta(minutes=1), BASE + timedelta(days=1))
-    flag_windows(windows, [], bounds, 90)
-    assert "partial" in windows[0].flags
-    assert "<90%" not in windows[0].flags
-
-
-def test_flag_mixed_when_old_core_line_inside_new_window() -> None:
-    windows = new_windows([_line(_new())], "command")
-    old_lines = [_line(_old(5, resource="core")), _line(_old(5, resource="search"))]
-    flag_windows(windows, old_lines, _wide_bounds(), 90)
-    assert "mixed" in windows[0].flags
-
-
-def test_flag_not_mixed_for_old_line_of_other_resource() -> None:
-    windows = new_windows([_line(_new())], "command")
-    flag_windows(windows, [_line(_old(5, resource="search"))], _wide_bounds(), 90)
-    assert "mixed" not in windows[0].flags
-
-
-def test_flag_over_100_when_logged_exceeds_spent() -> None:
-    windows = new_windows([_line(_new(i, used=2)) for i in range(3)], "command")
-    flag_windows(windows, [], _wide_bounds(), 90)
-    assert windows[0].flags == [">100%"]
-
-
-def test_flag_below_min_only_on_new_core_windows() -> None:
-    lines = [_line(_new(0, used=10)), _line(_new(0, resource="search", used=10))]
-    windows = new_windows(lines, "command")
-    flag_windows(windows, [], _wide_bounds(), 90)
-    flags = {w.resource: w.flags for w in windows}
-    assert flags == {"core": ["<90%"], "search": []}
-
-
-def test_flag_below_min_uses_min_explained_value() -> None:
-    windows = new_windows([_line(_new(used=2))], "command")
-    flag_windows(windows, [], _wide_bounds(), 40)
-    assert windows[0].flags == []
-    flag_windows(windows, [], _wide_bounds(), 60)
-    assert windows[0].flags == ["<60%"]
-
-
-@pytest.mark.parametrize("count", [1, 3])
-def test_flag_skips_explained_checks_when_nothing_spent(count: int) -> None:
-    windows = new_windows([_line(_new(i, used=0)) for i in range(count)], "command")
-    flag_windows(windows, [], _wide_bounds(), 90)
-    assert windows[0].explained is None
-    assert windows[0].flags == []
-
+from tests.tools._traffic_log_samples import SOURCE, R, _line, _new, _old
+from tools.traffic_log_report import main, selection_bounds
 
 # --- selection_bounds ------------------------------------------------------
 
@@ -395,9 +93,265 @@ def test_main_windows_count_lines_the_command_filter_drops(
     assert "## By token" in out
 
 
+def _section(out: str, title: str) -> list[list[str]]:
+    """Return the whitespace-split lines below a section title."""
+    block = out.split(f"## {title}", 1)[1].split("\n\n", 1)[0]
+    return [line.split() for line in block.splitlines()[1:]]
+
+
+def test_main_budget_sections_count_304_answers_apart(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(
+        tmp_path,
+        [
+            _new(0, command="x", used=3),
+            _new(1, command="cached", used=3, status="304"),
+            _new(2, command="cached", used=3, status="304"),
+        ],
+    )
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+    out = capsys.readouterr().out
+
+    _, header, row = _section(out, "Budget per resource")
+    assert header[3:6] == ["logged", "304", "spent"]
+    assert row == ["core", "new", "1", "1", "2", "3", "33%"]
+
+    header, row = _section(out, "Budget windows")
+    assert header[3:6] == ["spent", "logged", "304"]
+    assert row[4:7] == ["3", "1", "2"]
+    assert row[-2:] == ["x", "1"]
+    assert "cached" not in row
+
+
+def _write_ranking_log(tmp_path: Path) -> None:
+    """Write commands a (3 lines, one 304), b (2, both 304) and c (1, 304)."""
+    commands = [("c", "304"), ("a", "200"), ("b", "304"), ("a", "304")]
+    commands += [("b", "304"), ("a", "200")]
+    _write_log(
+        tmp_path,
+        [
+            _new(i, command=command, status=status)
+            for i, (command, status) in enumerate(commands)
+        ],
+    )
+
+
+def test_main_rankings_show_how_many_requests_were_304(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_ranking_log(tmp_path)
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+    out = capsys.readouterr().out
+
+    header, *rows = _section(out, "By command  (")
+    assert header == ["count", "share", "per", "h", "304", "bytes", "avg", "key"]
+    # Largest count first, 304 answers included.
+    assert [(row[0], row[3], row[-1]) for row in rows] == [
+        ("3", "1", "a"),
+        ("2", "2", "b"),
+        ("1", "1", "c"),
+    ]
+
+    _, *rows = _section(out, "By status")
+    assert [(row[0], row[3], row[-1]) for row in rows] == [
+        ("4", "4", "304"),
+        ("2", "0", "2xx"),
+    ]
+
+    _, *rows = _section(out, "By repository")
+    assert [(row[0], row[3], row[-1]) for row in rows] == [("6", "4", "o/r")]
+
+
+def test_main_rest_row_counts_the_304_answers_of_cut_off_groups(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_ranking_log(tmp_path)
+    assert main(["--dir", str(tmp_path), "--all", "--top", "1"]) == 0
+    out = capsys.readouterr().out
+
+    assert "## By command  (3 distinct)" in out
+    _, *rows = _section(out, "By command  (")
+    assert [(row[0], row[1], row[3], row[-1]) for row in rows] == [
+        ("3", "50.0%", "1", "a"),
+        ("3", "50.0%", "3", "(rest)"),
+    ]
+
+
+def _write_size_log(tmp_path: Path) -> None:
+    """Write commands with sizes, in the count order many, none, mixed, big.
+
+    ``many`` has 4 small lines, ``none`` 3 lines without a size, ``mixed`` a
+    sized line, a 304 and an unsized line, ``big`` one large line.
+    """
+    lines = [("many", "200", "10")] * 4
+    lines += [("none", "200", "-")] * 3
+    lines += [("mixed", "200", "101"), ("mixed", "304", "0"), ("mixed", "200", "-")]
+    lines += [("big", "200", "5000")]
+    _write_log(
+        tmp_path,
+        [
+            _new(i, command=command, status=status, size=size)
+            for i, (command, status, size) in enumerate(lines)
+        ],
+    )
+
+
+def _size_rows(out: str) -> list[tuple[str, str, str]]:
+    """Return ``(key, bytes, avg)`` of the rows of the command ranking."""
+    _, *rows = _section(out, "By command  (")
+    return [(row[-1], row[4], row[5]) for row in rows]
+
+
+def test_main_rankings_show_total_and_average_size(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_size_log(tmp_path)
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+
+    assert _size_rows(capsys.readouterr().out) == [
+        ("many", "40", "10"),
+        ("none", "-", "-"),
+        # The 304 counts as 0 in the average, the unsized line not at all.
+        ("mixed", "101", "50"),
+        ("big", "5000", "5000"),
+    ]
+
+
+def test_main_sort_size_orders_by_total_with_unsized_groups_last(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_size_log(tmp_path)
+    assert main(["--dir", str(tmp_path), "--all", "--sort", "size"]) == 0
+
+    assert [row[0] for row in _size_rows(capsys.readouterr().out)] == [
+        "big",
+        "mixed",
+        "many",
+        "none",
+    ]
+
+
+def test_main_sort_size_puts_a_group_of_only_304_before_unsized_groups(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(
+        tmp_path,
+        [
+            _new(0, command="none"),
+            _new(1, command="none"),
+            _new(2, command="cached", status="304", size="0"),
+        ],
+    )
+    assert main(["--dir", str(tmp_path), "--all", "--sort", "size"]) == 0
+
+    assert _size_rows(capsys.readouterr().out) == [
+        ("cached", "0", "0"),
+        ("none", "-", "-"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [
+        ("count", [("many", "40", "10"), ("(rest)", "5101", "1700")]),
+        ("size", [("big", "5000", "5000"), ("(rest)", "141", "24")]),
+    ],
+)
+def test_main_sort_decides_what_top_keeps(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    sort: str,
+    expected: list[tuple[str, str, str]],
+) -> None:
+    _write_size_log(tmp_path)
+    args = ["--dir", str(tmp_path), "--all", "--top", "1", "--sort", sort]
+    assert main(args) == 0
+
+    assert _size_rows(capsys.readouterr().out) == expected
+
+
+def test_main_prints_a_dash_for_a_log_without_sizes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(tmp_path, [_new(0), _old(1)])
+    assert main(["--dir", str(tmp_path), "--all", "--sort", "size"]) == 0
+
+    assert _size_rows(capsys.readouterr().out) == [("x", "-", "-")]
+
+
 def test_main_returns_1_when_no_line_matches(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write_log(tmp_path, [_new(0), _old(1)])
     assert main(["--dir", str(tmp_path), "--all", "--command", "nomatch"]) == 1
     assert "No matching lines." in capsys.readouterr().err
+
+
+def _bad_ts() -> str:
+    return "not-a-date | " + _new().split(" | ", 1)[1]
+
+
+def test_main_warns_once_about_unreadable_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(tmp_path, [_new(0), "secret | content", "more secret", _bad_ts()])
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+    err = capsys.readouterr().err
+    assert err.count("WARNING:") == 1
+    assert "WARNING: 3 lines could not be read" in err
+    assert "wrong number of fields: 2" in err
+    assert "unreadable timestamp: 1" in err
+    assert "secret" not in err
+
+
+def test_main_counts_unreadable_lines_that_last_would_not_select(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now().astimezone()
+    old_line = _new().split(" | ", 1)[1]
+    log = tmp_path / f"github_requests_{now.date().isoformat()}.log"
+    log.write_text(
+        f"{(now - timedelta(hours=5)).isoformat()} | {old_line}\nbroken\n",
+        encoding="utf-8",
+    )
+    assert main(["--dir", str(tmp_path), "--last", "1m"]) == 1
+    err = capsys.readouterr().err
+    assert "WARNING: 1 lines could not be read" in err
+    assert err.index("WARNING:") < err.index("No matching lines.")
+
+
+def test_main_says_no_line_could_be_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(tmp_path, ["broken", _bad_ts()])
+    assert main(["--dir", str(tmp_path), "--all"]) == 1
+    err = capsys.readouterr().err
+    assert err.index("WARNING:") < err.index("No line could be read.")
+    assert "No matching lines." not in err
+
+
+def test_main_reads_old_new_and_longer_lines_without_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(tmp_path, [_old(0), _new(1), _new(2) + " | 512"])
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+    captured = capsys.readouterr()
+    assert "3 of 3 lines ranked" in captured.out
+    assert captured.err == ""
+
+
+def test_script_runs_without_the_installed_package(tmp_path: Path) -> None:
+    _write_log(tmp_path, [_new(0), _old(1)])
+    script = Path(__file__).resolve().parents[2] / "tools" / "traffic_log_report.py"
+    # -S hides site-packages, and with them the installed package.
+    result = subprocess.run(
+        [sys.executable, "-S", str(script), "--dir", str(tmp_path), "--all"],
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        encoding="utf-8",
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "## Budget windows" in result.stdout

@@ -3,6 +3,8 @@
 import functools
 import logging
 import os
+import re
+import threading
 import tomllib
 from pathlib import Path
 from typing import Any, Literal
@@ -10,6 +12,56 @@ from typing import Any, Literal
 from mcp_coder_utils.user_app_data import get_user_app_data_dir
 
 logger = logging.getLogger(__name__)
+
+# Only the position is taken from a TOML error message: the rest can quote the file.
+_TOML_POSITION_RE = re.compile(r"\((at line \d+, column \d+|at end of document)\)\Z")
+
+_last_warning: str | None = None
+_warning_lock = threading.Lock()
+
+
+class _ConfigUnreadableError(Exception):
+    """The config file exists but can't be read."""
+
+
+def _read_config() -> dict[str, Any] | None:
+    """Read the user config file, warning when it can't be read.
+
+    Returns:
+        The parsed TOML data, an empty dict if the file is missing, or None if
+        it exists but is unreadable.
+    """
+    global _last_warning  # noqa: PLW0603  # module-level state, reset by tests
+    config_path = get_user_app_data_dir("mcp_coder") / "config.toml"
+    data: dict[str, Any]
+    try:
+        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {}
+    except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+        _warn_unreadable(config_path, exc)
+        return None
+    _last_warning = None
+    return data
+
+
+def _warn_unreadable(path: Path, exc: Exception) -> None:
+    """Warn about an unreadable config file, once until the problem changes.
+
+    The warning never carries the exception message or traceback: both can
+    quote the file, which holds the GitHub token.
+    """
+    global _last_warning  # noqa: PLW0603  # module-level state, reset by tests
+    text = f"Cannot read config file {path}: {type(exc).__name__}"
+    if isinstance(exc, tomllib.TOMLDecodeError):
+        position = _TOML_POSITION_RE.search(str(exc))
+        if position:
+            text += f" {position.group(1)}"
+    with _warning_lock:
+        if text == _last_warning:
+            return
+        _last_warning = text
+    logger.warning("%s", text)
 
 
 def _load_config() -> dict[str, Any]:
@@ -19,13 +71,7 @@ def _load_config() -> dict[str, Any]:
         The parsed TOML data, or an empty dict if the file is missing
         or unreadable.
     """
-    config_path = get_user_app_data_dir("mcp_coder") / "config.toml"
-    if not config_path.exists():
-        return {}
-    try:
-        return tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001  # pylint: disable=broad-exception-caught
-        return {}
+    return _read_config() or {}
 
 
 def _read_config_list(section: str, key: str) -> list[str]:
@@ -79,25 +125,46 @@ def get_enterprise_hosts() -> frozenset[str]:
 
 
 @functools.cache
-def get_traffic_log_dir() -> Path | None:
-    """Resolve the GitHub traffic log directory from ``[github]`` once per process.
-
-    ``traffic_log`` must be the boolean ``true``; any other value turns the
-    log off. A missing, empty or non-string ``traffic_log_dir`` falls back to
-    the default directory; ``~`` in a configured directory is expanded.
-    Callers use ``config.get_traffic_log_dir()`` via the module attribute, so
-    tests can replace it.
+def _resolve_traffic_log_dir() -> Path | None:
+    """Resolve the traffic log directory, cached for a readable or missing config.
 
     Returns:
         The directory when ``traffic_log = true``, else None (log off).
+
+    Raises:
+        _ConfigUnreadableError: The config can't be read. Raising keeps the
+            result out of the cache, so a fixed file is picked up.
     """
-    section = _load_config().get("github", {})
+    data = _read_config()
+    if data is None:
+        raise _ConfigUnreadableError
+    section = data.get("github", {})
     if not isinstance(section, dict) or section.get("traffic_log") is not True:
         return None
     value = section.get("traffic_log_dir")
     if isinstance(value, str) and value:
         return Path(value).expanduser()
     return get_user_app_data_dir("mcp_coder") / "logs" / "github_traffic"
+
+
+def get_traffic_log_dir() -> Path | None:
+    """Resolve the GitHub traffic log directory from ``[github]``.
+
+    ``traffic_log`` must be the boolean ``true``; any other value turns the
+    log off. A missing, empty or non-string ``traffic_log_dir`` falls back to
+    the default directory; ``~`` in a configured directory is expanded.
+    The result is fixed for the process once the config was read or found
+    missing; an unreadable config is read again on the next call.
+    Callers use ``config.get_traffic_log_dir()`` via the module attribute, so
+    tests can replace it.
+
+    Returns:
+        The directory when ``traffic_log = true``, else None (log off).
+    """
+    try:
+        return _resolve_traffic_log_dir()
+    except _ConfigUnreadableError:
+        return None
 
 
 def get_read_max_lines() -> int | None:

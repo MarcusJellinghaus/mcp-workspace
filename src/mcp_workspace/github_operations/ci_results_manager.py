@@ -393,6 +393,7 @@ class CIResultsManager(BaseGitHubManager):
                 first.headers,
                 start,
                 token_id=tid,
+                body=response.content,
             )
             response.raise_for_status()
 

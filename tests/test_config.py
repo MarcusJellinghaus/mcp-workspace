@@ -1,12 +1,16 @@
 """Tests for mcp_workspace.config module."""
 
 import logging
+import threading
+from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from mcp_workspace import config
 from mcp_workspace.config import (
+    _load_config,
     _read_config_list,
     _read_config_value,
     get_enterprise_hosts,
@@ -364,12 +368,137 @@ class TestGetReadMaxLines:
         assert any(r.levelno == logging.WARNING for r in caplog.records)
 
 
+class TestUnreadableConfigWarning:
+    """An existing but unreadable config file is reported once per problem."""
+
+    @pytest.fixture(autouse=True)
+    def _config_dir(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> Generator[None, None, None]:
+        caplog.set_level(logging.WARNING, logger="mcp_workspace.config")
+        with patch(
+            "mcp_workspace.config.get_user_app_data_dir",
+            return_value=tmp_path,
+        ):
+            yield
+
+    def _messages(self, caplog: pytest.LogCaptureFixture) -> list[str]:
+        return [
+            r.getMessage() for r in caplog.records if r.name == "mcp_workspace.config"
+        ]
+
+    def test_syntax_error_names_path_type_and_position(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_config(tmp_path, "[github]\ntoken = \n")
+        assert _load_config() == {}
+        (message,) = self._messages(caplog)
+        assert str(tmp_path / "config.toml") in message
+        assert "TOMLDecodeError" in message
+        assert "at line 2, column 9" in message
+
+    def test_position_at_end_of_document(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_config(tmp_path, '[github]\ntoken = "abc')
+        _load_config()
+        (message,) = self._messages(caplog)
+        assert "at end of document" in message
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '[github]\ntoken = "ghp_secret" junk\n',
+            "ghp_secret = 1\nghp_secret = 2\n",
+            "[ghp_secret]\n[ghp_secret]\n",
+        ],
+        ids=["syntax", "duplicate-key", "duplicate-table"],
+    )
+    def test_no_file_content_in_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, text: str
+    ) -> None:
+        _write_config(tmp_path, text)
+        _load_config()
+        assert len(self._messages(caplog)) == 1
+        assert "ghp_secret" not in caplog.text
+
+    def test_wrong_encoding_warns(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        (tmp_path / "config.toml").write_bytes(b"\xff\xfe")
+        assert _load_config() == {}
+        (message,) = self._messages(caplog)
+        assert "UnicodeDecodeError" in message
+
+    def test_directory_instead_of_file_warns(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        (tmp_path / "config.toml").mkdir()
+        assert _load_config() == {}
+        assert len(self._messages(caplog)) == 1
+
+    def test_missing_file_is_silent(self, caplog: pytest.LogCaptureFixture) -> None:
+        assert _load_config() == {}
+        assert not self._messages(caplog)
+
+    def test_repeated_calls_warn_once(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_config(tmp_path, "a = \n")
+        _load_config()
+        _load_config()
+        assert len(self._messages(caplog)) == 1
+
+    def test_changed_position_or_type_warns_again(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_config(tmp_path, "a = \n")
+        _load_config()
+        _write_config(tmp_path, "b = 1\na = \n")
+        _load_config()
+        (tmp_path / "config.toml").write_bytes(b"\xff\xfe")
+        _load_config()
+        assert len(self._messages(caplog)) == 3
+
+    @pytest.mark.parametrize("fixed", ["a = 1\n", None], ids=["readable", "missing"])
+    def test_successful_read_resets(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, fixed: str | None
+    ) -> None:
+        _write_config(tmp_path, "a = \n")
+        _load_config()
+        if fixed is None:
+            (tmp_path / "config.toml").unlink()
+        else:
+            _write_config(tmp_path, fixed)
+        _load_config()
+        _write_config(tmp_path, "a = \n")
+        _load_config()
+        assert len(self._messages(caplog)) == 2
+
+    def test_concurrent_reads_warn_once(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _write_config(tmp_path, "a = \n")
+        barrier = threading.Barrier(8)
+
+        def _load() -> None:
+            barrier.wait(timeout=10)
+            _load_config()
+
+        threads = [threading.Thread(target=_load) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        assert len(self._messages(caplog)) == 1
+
+
 class TestGetTrafficLogDir:
     """Tests for get_traffic_log_dir()."""
 
     @pytest.fixture(autouse=True)
     def _clear_cache(self) -> None:
-        get_traffic_log_dir.cache_clear()
+        config._resolve_traffic_log_dir.cache_clear()
 
     def _resolve(self, tmp_path: Path) -> Path | None:
         with patch(
@@ -432,6 +561,24 @@ class TestGetTrafficLogDir:
             _write_config(tmp_path, "[github]\ntraffic_log = false\n")
             assert get_traffic_log_dir() == first
         assert first == tmp_path / "logs" / "github_traffic"
+
+    def test_unreadable_config_is_retried(self, tmp_path: Path) -> None:
+        _write_config(tmp_path, "[github]\ntraffic_log = \n")
+        assert self._resolve(tmp_path) is None
+        _write_config(tmp_path, "[github]\ntraffic_log = true\n")
+        assert self._resolve(tmp_path) == tmp_path / "logs" / "github_traffic"
+
+    @pytest.mark.parametrize(
+        "text",
+        [None, "[github]\ntraffic_log = false\n"],
+        ids=["missing-file", "false"],
+    )
+    def test_off_is_cached(self, tmp_path: Path, text: str | None) -> None:
+        if text is not None:
+            _write_config(tmp_path, text)
+        assert self._resolve(tmp_path) is None
+        _write_config(tmp_path, "[github]\ntraffic_log = true\n")
+        assert self._resolve(tmp_path) is None
 
     def test_trusted_commenters_stays_uncached(self, tmp_path: Path) -> None:
         _write_config(
