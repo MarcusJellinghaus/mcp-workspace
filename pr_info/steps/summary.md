@@ -18,7 +18,8 @@ conditional_get(requester, token, url, parameters, *, stored, updates, valid, co
 
 - Returns the converted data, from the answer (200) or from the stored entry (304).
 - Returns `None` for "use today's call": no string token, a broken entry
-  (ETag format or stored data), or an unexpected answer shape.
+  (ETag format or stored data), or an unexpected answer shape, which includes
+  an answer that is not a `(headers, data)` pair.
   Rate limits, connection errors and timeouts raise.
 - Writes `updates[key] = entry` (keep or replace) or `updates[key] = None`
   (remove). `key` is the exact URL including the query string.
@@ -58,7 +59,9 @@ which is safe.
 - Never send `If-None-Match` through a `PaginatedList`.
 - A 304 is `data is None` after an ETag was sent.
 - Only calls that exist in PyGithub 2.10.0.
-- Existing tests pass unchanged: mock managers have no string token.
+- Existing tests pass unchanged: mock managers have no string token, and a real
+  manager with a string token over a mock repository gets an answer that is not
+  a `(headers, data)` pair, so it falls back to today's call.
 - `issues/cache.py` has 738 of 750 lines: add only the calls there.
 
 ## Steps

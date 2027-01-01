@@ -69,12 +69,17 @@ if token is not a str: return None
 key = url + parameters; entry = stored.get(key)
 if entry has another token_id: entry = None
 elif entry is not None and (not a dict, bad etag, or not valid(data)): updates[key] = None; return None
-headers, raw = requestJsonAndCheck("GET", url, parameters, headers=If-None-Match if entry)
+answer = requestJsonAndCheck("GET", url, parameters, headers=If-None-Match if entry)
+if answer is not a tuple of length 2: updates[key] = None; return None   # unexpected shape
+headers, raw = answer
 if entry and raw is None: updates[key] = entry; return copy of entry data
 result = convert(headers, raw) (None if raw is None); if result is None: updates[key] = None; return None
 updates[key] = new entry if storable and headers["etag"] is well formed else None; return data
 ```
 
+- An answer that is not a `(headers, data)` pair must not raise on unpacking:
+  a real manager with a string token over a mock repository (existing tests)
+  has to reach today's call. Nothing is logged above DEBUG on this path.
 - ETag format: `re.fullmatch(r'(W/)?"[\x21\x23-\x7e\x80-\xff]*"', etag)` on a str.
 - Store a deep copy of the data, so later changes by callers don't reach the entry.
 - `merge_section`: start from `load_section(disk, now)`; `None` pops the URL;
@@ -92,7 +97,8 @@ updates[key] = new entry if storable and headers["etag"] is well formed else Non
   sends `If-None-Match` and a 304 returns stored data; 200 with a new ETag
   replaces; `[]` is data, not a miss; non-str token; other token ID; bad ETag
   (non-str, line break, unquoted) and invalid data give `None` and remove; bad
-  shape; `storable=False` removes; missing response ETag removes; a
+  shape; an answer that is not a `(headers, data)` pair (a plain `Mock`) gives
+  `None` without raising; `storable=False` removes; missing response ETag removes; a
   `GithubException` propagates; a fresh header dict per request;
   `merge_section` expiry and per-URL merge.
 - `test_pull_requests_etag.py` (`_Env` with `manager.github_token = "t"` and a

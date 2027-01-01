@@ -69,6 +69,23 @@ convert: data, storable = pages(...); return data, storable and not consulted
 
 Every trust lookup (allowlist or last editor) calls the allowlist first.
 
+## Existing test that takes the new path
+
+`test_missing_or_failed_fetch_keeps_cached_copy`
+(`tests/github_operations/issues/test_cache_additional_fetch.py:226`) runs an
+incremental refresh on a real `IssueManager` with the string token
+`"test-token"` over a mock repository, and patches only
+`_list_issues_no_error_handling`. It must stay green unchanged, both the 404 and
+the 500 case.
+
+It does so through the `None` return: the mock `requestJsonAndCheck` answers
+with a `Mock`, not a `(headers, data)` pair, so `conditional_get` returns `None`
+without raising or logging above DEBUG (step 1). `_list_issues_with_etag`
+returns that `None`, `list_issues_since` calls the patched
+`_list_issues_no_error_handling`, which returns `[]`, and the refresh runs as
+today. No "API fetch failed" warning appears, so the 404 case still logs no
+WARNING.
+
 ## DATA
 
 Entry data: the converted `list[IssueData]`, taken before `carry_over_links`, no
