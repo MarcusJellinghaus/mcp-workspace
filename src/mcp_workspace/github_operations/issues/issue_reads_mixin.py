@@ -213,9 +213,9 @@ class IssueReadsMixin:
 
     @log_function_call
     def get_issue_or_raise(self: "IssueManager", issue_number: int) -> IssueData:
-        """Read one issue; raises instead of returning an empty IssueData.
+        """Read one issue; every failure, a missing issue included, raises.
 
-        Accepts pull request numbers, as ``get_issue`` does.
+        Accepts pull request numbers.
 
         Args:
             issue_number: Issue number to read.
@@ -265,7 +265,6 @@ class IssueReadsMixin:
                 (e.g. 403, rate limit, 5xx).
         """  # noqa: DOC502  # raised inside _read_issue
         # Not get_issue_or_raise: its decorator logs the 404 at ERROR first.
-        # Not get_issue: it hides 5xx and network errors as well.
         try:
             return self._read_issue(issue_number)
         except GithubException as e:
@@ -278,9 +277,6 @@ class IssueReadsMixin:
         self: "IssueManager", issue_number: int
     ) -> IssueData:
         """Read one issue for the cache; pull request numbers are rejected.
-
-        Not ``get_issue``: its error decorator turns 404, 410, 5xx and network
-        errors alike into an empty IssueData, which the cache cannot tell apart.
 
         Args:
             issue_number: Issue number to read.

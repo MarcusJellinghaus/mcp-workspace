@@ -45,7 +45,7 @@ def _malformed_records(
 
 
 class TestGetIssueBaseBranchError:
-    """get_issue surfaces a malformed Base Branch section as data."""
+    """get_issue_or_raise surfaces a malformed Base Branch section as data."""
 
     def test_malformed_section_sets_error(
         self, mock_issue_manager: IssueManager
@@ -54,7 +54,7 @@ class TestGetIssueBaseBranchError:
             1, MALFORMED_BODY
         )
 
-        result = mock_issue_manager.get_issue(1)
+        result = mock_issue_manager.get_issue_or_raise(1)
 
         assert result["base_branch"] is None
         assert result["base_branch_error"] == MALFORMED_MESSAGE
@@ -76,7 +76,7 @@ class TestGetIssueBaseBranchError:
     ) -> None:
         mock_issue_manager._repository.get_issue.return_value = _issue(1, body)
 
-        result = mock_issue_manager.get_issue(1)
+        result = mock_issue_manager.get_issue_or_raise(1)
 
         assert result["base_branch"] == expected_branch
         assert result["base_branch_error"] is None
@@ -110,7 +110,7 @@ class TestListIssuesBaseBranchError:
 
 
 class TestAuthorAssociation:
-    """get_issue and list_issues carry the issue author's association."""
+    """get_issue_or_raise and list_issues carry the issue author's association."""
 
     def test_get_issue_carries_association(
         self, mock_issue_manager: IssueManager
@@ -119,7 +119,7 @@ class TestAuthorAssociation:
         mock_issue.author_association = "CONTRIBUTOR"
         mock_issue_manager._repository.get_issue.return_value = mock_issue
 
-        result = mock_issue_manager.get_issue(1)
+        result = mock_issue_manager.get_issue_or_raise(1)
 
         assert result["author_association"] == "CONTRIBUTOR"
 
@@ -146,8 +146,8 @@ class TestMalformedBaseBranchLogOnce:
             1, MALFORMED_BODY
         )
 
-        mock_issue_manager.get_issue(1)
-        mock_issue_manager.get_issue(1)
+        mock_issue_manager.get_issue_or_raise(1)
+        mock_issue_manager.get_issue_or_raise(1)
 
         assert len(_malformed_records(caplog, logging.WARNING)) == 1
         assert len(_malformed_records(caplog, logging.DEBUG)) == 1
@@ -161,8 +161,8 @@ class TestMalformedBaseBranchLogOnce:
             _issue(2, MALFORMED_BODY),
         ]
 
-        mock_issue_manager.get_issue(1)
-        mock_issue_manager.get_issue(2)
+        mock_issue_manager.get_issue_or_raise(1)
+        mock_issue_manager.get_issue_or_raise(2)
 
         warnings = _malformed_records(caplog, logging.WARNING)
         assert len(warnings) == 2
@@ -187,10 +187,10 @@ def _token_login() -> Iterator[MagicMock]:
 def _fetch_one(
     manager: IssueManager, mock_issue: MagicMock, via: str
 ) -> tuple[str | None, str | None]:
-    """Return (base_branch, base_branch_error) for one issue via get_issue or list_issues."""
-    if via == "get_issue":
+    """Return (base_branch, base_branch_error) for one issue via the ``via`` method."""
+    if via == "get_issue_or_raise":
         manager._repository.get_issue.return_value = mock_issue
-        data = manager.get_issue(mock_issue.number)
+        data = manager.get_issue_or_raise(mock_issue.number)
     else:
         manager._repository.get_issues.return_value = [mock_issue]
         [data] = manager.list_issues()
@@ -198,7 +198,7 @@ def _fetch_one(
 
 
 @pytest.mark.usefixtures("token_login")
-@pytest.mark.parametrize("via", ["get_issue", "list_issues"])
+@pytest.mark.parametrize("via", ["get_issue_or_raise", "list_issues"])
 class TestUntrustedBaseBranch:
     """An untrusted body cannot choose the base branch."""
 
@@ -356,7 +356,7 @@ class TestBaseBranchTrustFailures:
         )
 
         with _failing_graphql(mock_issue_manager) as graphql_query:
-            result = mock_issue_manager.get_issue(3)
+            result = mock_issue_manager.get_issue_or_raise(3)
 
         graphql_query.assert_called_once()
         assert result["number"] == 3
@@ -373,7 +373,7 @@ class TestBaseBranchTrustFailures:
             patch(EDITOR_PATH, return_value="me"),
             patch(LOGIN_PATH, side_effect=GithubException(401, {"message": "x"}, None)),
         ):
-            result = mock_issue_manager.get_issue(3)
+            result = mock_issue_manager.get_issue_or_raise(3)
 
         assert result["number"] == 3
         assert result["base_branch"] is None

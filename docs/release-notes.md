@@ -1,5 +1,20 @@
 # Release notes
 
+## Next minor release — IssueManager.get_issue removed (#536)
+
+- `IssueManager.get_issue` is removed: use `find_issue` (`None` for a missing issue) or `get_issue_or_raise`.
+- Issue cache fix: a failed read keeps the cached issue instead of dropping it; a missing issue is now also dropped by the re-read of cached issues.
+- `github_issue_edit`: when the edited issue cannot be re-read, the reply says it "could not be read".
+- ERROR records per issue read:
+  - missing issue: two → none with `find_issue`
+  - 5xx or network error: two → one
+  - inaccessible repository: three → two with `find_issue`
+  - 401, 403, rate limit: three → one with `find_issue`
+  - transferred issue: two → one with `find_issue`
+  - `transition_issue_label`: stays at two for a missing issue and for a 5xx or network error
+- New WARNING for a failed read: base-branch detection, the issue cache's session issue re-read (was INFO) and its additional issues read (was nothing).
+- The re-read of cached issues keeps its WARNING for a failed read, with a new text; a missing issue is logged at INFO instead.
+
 ## Next minor release — new tool replace_in_files (#534)
 
 - New tool `replace_in_files(pattern, replacement, glob, dry_run=True, expected_count=None)` (group `workspace.write`, `read_only=False`): regex find and replace across the files matching a glob, line by line.

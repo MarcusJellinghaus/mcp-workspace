@@ -60,7 +60,7 @@ class TestIssueManagerCore:
 
         mock_issue_manager._repository.get_issue.return_value = mock_issue
 
-        result = mock_issue_manager.get_issue(issue_number)
+        result = mock_issue_manager.get_issue_or_raise(issue_number)
 
         assert result is not None
         assert result["number"] == issue_number
@@ -75,7 +75,7 @@ class TestIssueManagerCore:
         )
 
         with pytest.raises(IssueIdentityMismatchError, match="was transferred to"):
-            mock_issue_manager.get_issue(72)
+            mock_issue_manager.get_issue_or_raise(72)
 
     def test_create_issue_success(self, mock_issue_manager: IssueManager) -> None:
         """Test successful issue creation."""
@@ -477,7 +477,7 @@ class TestIssueManagerCore:
 
         mock_issue_manager._repository.get_issue.return_value = mock_issue
 
-        result = mock_issue_manager.get_issue(1)
+        result = mock_issue_manager.get_issue_or_raise(1)
 
         assert result["number"] == 1
 
@@ -491,7 +491,7 @@ class TestIssueManagerCore:
 
         mock_issue_manager._repository.get_issue.return_value = mock_issue
 
-        result = mock_issue_manager.get_issue(1)
+        result = mock_issue_manager.get_issue_or_raise(1)
 
         assert result["number"] == 1
 
@@ -505,7 +505,7 @@ class TestIssueManagerCore:
 
         mock_issue_manager._repository.get_issue.return_value = mock_issue
 
-        result = mock_issue_manager.get_issue(1)
+        result = mock_issue_manager.get_issue_or_raise(1)
 
         assert result["number"] == 1
 

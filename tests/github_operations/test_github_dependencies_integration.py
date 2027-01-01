@@ -143,7 +143,10 @@ def test_blocked_by_lifecycle(github_test_setup: "GitHubTestSetup") -> None:
         reply = add(b, a)
         assert f"already blocked by #{a}" in reply, reply
 
-        _poll(lambda: manager.get_issue(b), lambda i: i.get("blocked_by_open") == 1)
+        _poll(
+            lambda: manager.get_issue_or_raise(b),
+            lambda i: i.get("blocked_by_open") == 1,
+        )
         view_text = view(b, include_comments=False)
         blocked_line = next(
             (ln for ln in view_text.splitlines() if ln.startswith("Blocked by:")), ""
@@ -160,7 +163,7 @@ def test_blocked_by_lifecycle(github_test_setup: "GitHubTestSetup") -> None:
         assert reply.startswith(f"Marked #{b} as blocked by #{a} — {b_url}"), reply
         assert manager.close_issue(a)["state"] == "closed"
         _poll(
-            lambda: manager.get_issue(b),
+            lambda: manager.get_issue_or_raise(b),
             lambda i: i.get("blocked_by_open") == 0 and i.get("blocked_by_total") == 1,
         )
     finally:

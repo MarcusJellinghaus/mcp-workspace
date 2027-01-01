@@ -89,9 +89,9 @@ def _seed(last_checked: datetime) -> Path:
     return path
 
 
-def _manager(get_issue: Callable[[int], IssueData]) -> Mock:
+def _manager(find_issue: Callable[[int], IssueData]) -> Mock:
     manager = Mock()
-    manager.find_issue.side_effect = get_issue
+    manager.find_issue.side_effect = find_issue
     manager._list_issues_no_error_handling.side_effect = RuntimeError("API down")
     return manager
 

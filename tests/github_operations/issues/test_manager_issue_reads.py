@@ -124,7 +124,7 @@ def _single_issue(
 
 
 class TestGetIssueNoErrorHandling:
-    """``_get_issue_no_error_handling`` raises where ``get_issue`` returns empty data."""
+    """``_get_issue_no_error_handling`` raises on every failed read."""
 
     def test_returns_issue_data_with_base_branch(
         self, mock_issue_manager: IssueManager
