@@ -6,11 +6,23 @@ import json
 from typing import Any
 
 import pytest
+from github import Github
 
 from mcp_workspace.github_operations.caching.errors import GitHubRateLimitError
+from mcp_workspace.github_operations.caching.pull_requests import OpenPullRequest
 
-from ._pr_cache_test_helpers import _age_snapshot, _Env, _path, _rate_limit, _read
+from ._pr_cache_test_helpers import (
+    _age_snapshot,
+    _Env,
+    _open_pr,
+    _path,
+    _rate_limit,
+    _read,
+)
 
+_PULLS_URL = "https://api.github.com/repos/o/r/pulls"
+_PULLS = f"{_PULLS_URL}?per_page=100&state=open"
+_NEXT_PAGE = f"{_PULLS}&page=2"
 _BRANCHES = "https://api.github.com/repos/o/r/branches"
 _MAIN = f"{_BRANCHES}/main"
 _RUNS = (
@@ -36,6 +48,8 @@ class _EtagRequester:
         _parameters: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[dict[str, str], Any]:
+        if url == _PULLS_URL:
+            return {}, None  # the PR list comes from get_pulls here
         sent = (headers or {}).get("If-None-Match")
         self.sent.append((url, sent))
         etag = f'"{self.env.base_tip}"'
@@ -193,6 +207,8 @@ class _RunsRequester:
         parameters: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[dict[str, str], Any]:
+        if _url == _PULLS_URL:
+            return {}, None  # the PR list comes from get_pulls here
         url = _IN_PROGRESS if "status" in (parameters or {}) else _RUNS
         if url == _IN_PROGRESS and self.error is not None:
             raise self.error
@@ -303,3 +319,194 @@ def test_rate_limit_on_second_listing_saves_nothing() -> None:
     cache.save()
 
     assert _read() == before
+
+
+def _pr_payload(number: int) -> dict[str, Any]:
+    """One item of the open-PR list answer."""
+    return {
+        "number": number,
+        "head": {
+            "ref": f"{number}-x",
+            "sha": f"sha{number}",
+            "label": f"o:{number}-x",
+        },
+        "base": {"ref": "main"},
+        "updated_at": "2026-10-27T10:00:00Z",
+        "user": {"login": "alice"},
+        "author_association": "OWNER",
+        "draft": False,
+        "title": f"PR {number}",
+        "html_url": f"https://github.com/o/r/pull/{number}",
+        "assignees": [],
+        "requested_reviewers": [],
+    }
+
+
+def _parsed(number: int) -> OpenPullRequest:
+    return _open_pr(
+        number,
+        title=f"PR {number}",
+        html_url=f"https://github.com/o/r/pull/{number}",
+        assignees=[],
+        requested_reviewers=[],
+    )
+
+
+class _PullsRequester:
+    """Answer the open-PR list like GitHub: 304 for the current ETag."""
+
+    def __init__(self) -> None:
+        self.items: Any = [_pr_payload(5)]
+        self.next_items: list[dict[str, Any]] = []  # non-empty adds a next link
+        self.etag = '"1"'
+        self.sent: list[tuple[str, str | None]] = []
+        self.answers: list[int] = []
+
+    def __call__(
+        self,
+        _verb: str,
+        url: str,
+        parameters: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[dict[str, str], Any]:
+        sent = (headers or {}).get("If-None-Match")
+        self.sent.append((url, sent))
+        if url == _NEXT_PAGE:
+            return {}, self.next_items
+        if sent == self.etag:
+            self.answers.append(304)
+            return {"etag": self.etag}, None
+        self.answers.append(200)
+        response = {"etag": self.etag}
+        if self.next_items:
+            response["link"] = f'<{_NEXT_PAGE}>; rel="next"'
+        return response, self.items
+
+
+def _pulls_env() -> tuple[_Env, _PullsRequester]:
+    env = _Env()
+    env.manager.github_token = "t"
+    requester = _PullsRequester()
+    # A real requester, so PullRequest objects can be built from the answer.
+    env.repo.requester = Github().requester
+    env.repo.requester.requestJsonAndCheck = requester
+    return env, requester
+
+
+def _prs_run(
+    env: _Env, bypass_prs: frozenset[int] = frozenset()
+) -> list[OpenPullRequest]:
+    """Load, list the open PRs, save."""
+    cache = env.load(bypass_prs)
+    prs = cache.open_prs()
+    cache.save()
+    return prs
+
+
+def test_304_returns_the_stored_prs() -> None:
+    env, requester = _pulls_env()
+    assert _prs_run(env) == [_parsed(5)]
+    stored = _read()["etags"][_PULLS]
+    _age_snapshot()
+    aged = _read()["snapshot"]["fetched_at"]
+
+    assert _prs_run(env) == [_parsed(5)]
+
+    assert requester.sent == [(_PULLS_URL, None), (_PULLS_URL, '"1"')]
+    assert requester.answers == [200, 304]
+    assert _read()["snapshot"]["fetched_at"] > aged
+    assert _read()["etags"][_PULLS] == stored
+    env.repo.get_pulls.assert_not_called()
+
+
+def test_200_replaces_the_stored_prs() -> None:
+    env, requester = _pulls_env()
+    _prs_run(env)
+    _age_snapshot()
+    requester.etag = '"2"'
+    requester.items = [_pr_payload(6)]
+
+    assert _prs_run(env) == [_parsed(6)]
+
+    assert requester.answers == [200, 200]
+    entry = _read()["etags"][_PULLS]
+    assert (entry["etag"], entry["data"]) == ('"2"', [_parsed(6)])
+
+
+def test_empty_pr_list_is_stored_and_reused() -> None:
+    env, requester = _pulls_env()
+    requester.items = []
+    _prs_run(env)
+    assert _read()["etags"][_PULLS]["data"] == []
+    _age_snapshot()
+
+    assert _prs_run(env) == []
+
+    assert requester.answers == [200, 304]
+    env.repo.get_pulls.assert_not_called()
+
+
+def test_further_pages_are_read_and_not_stored() -> None:
+    env, requester = _pulls_env()
+    requester.items = [_pr_payload(n) for n in range(1, 101)]
+    requester.next_items = [_pr_payload(101)]
+
+    prs = _prs_run(env)
+
+    assert [pr["number"] for pr in prs] == list(range(1, 102))
+    assert requester.sent == [(_PULLS_URL, None), (_NEXT_PAGE, None)]
+    assert not _read()["etags"]
+
+    # Page 2 gets no header either when an entry exists from a shorter list.
+    requester.items, requester.next_items = [_pr_payload(5)], []
+    _age_snapshot()
+    _prs_run(env)
+    requester.etag = '"2"'
+    requester.items = [_pr_payload(n) for n in range(1, 101)]
+    requester.next_items = [_pr_payload(101)]
+    _age_snapshot()
+
+    assert len(_prs_run(env)) == 101
+
+    assert requester.sent[-2:] == [(_PULLS_URL, '"1"'), (_NEXT_PAGE, None)]
+    assert not _read()["etags"]
+    env.repo.get_pulls.assert_not_called()
+
+
+@pytest.mark.parametrize("data", [None, {}, ["x"], [{"number": 5}]])
+def test_invalid_stored_prs_are_dropped(data: object) -> None:
+    env, requester = _pulls_env()
+    _prs_run(env)
+    _age_snapshot()
+    content = _read()
+    content["etags"][_PULLS]["data"] = data
+    _path().write_text(json.dumps(content), encoding="utf-8")
+
+    assert _prs_run(env) == [_parsed(5)]
+
+    assert len(requester.sent) == 1
+    env.repo.get_pulls.assert_called_once_with(state="open")
+    assert not _read()["etags"]
+
+
+@pytest.mark.parametrize(
+    "items", [{"message": "x"}, ["x"], [{"title": "t"}], [{"number": "5"}]]
+)
+def test_unexpected_pr_answer_falls_back_to_get_pulls(items: object) -> None:
+    env, requester = _pulls_env()
+    requester.items = items
+
+    assert _prs_run(env) == [_parsed(5)]
+
+    env.repo.get_pulls.assert_called_once_with(state="open")
+    assert not _read()["etags"]
+
+
+def test_bypass_sends_no_header_for_the_pr_list() -> None:
+    env, requester = _pulls_env()
+    _prs_run(env)
+
+    _prs_run(env, bypass_prs=frozenset({5}))
+
+    assert requester.sent[-1] == (_PULLS_URL, None)
+    assert _PULLS in _read()["etags"]

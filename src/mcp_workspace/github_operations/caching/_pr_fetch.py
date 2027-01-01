@@ -99,6 +99,14 @@ def _fetch_open_prs(repo: Repository) -> list[OpenPullRequest]:
     return [_parse_pr(pr) for pr in repo.get_pulls(state="open")]
 
 
+def _valid_prs(data: Any) -> bool:
+    """Return True for a list of dicts with every ``OpenPullRequest`` key."""
+    return isinstance(data, list) and all(
+        isinstance(pr, dict) and OpenPullRequest.__annotations__.keys() <= pr.keys()
+        for pr in data
+    )
+
+
 def _fetch_ci_status(
     repo: Repository, head_sha: str | None, branch: str
 ) -> tuple[CIStatusData, bool]:

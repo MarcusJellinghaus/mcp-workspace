@@ -29,9 +29,10 @@ separately from ``results``; only expiry prunes them.
 
 A top-level ``etags`` section holds answers by request URL for conditional
 requests (see ``etag``); it is merged per URL and survives new snapshots.
-Base tips and both run listings are requested this way, so an unchanged answer
-costs no rate limit; a run listing is stored reduced to its run markers.
-``bypass_prs`` ignores the stored answers and replaces them.
+The open-PR list, base tips and both run listings are requested this way, so an
+unchanged answer costs no rate limit. The PR list is stored as parsed PRs, and
+only if it fits on one page of 100; a run listing is stored reduced to its run
+markers. ``bypass_prs`` ignores the stored answers and replaces them.
 
 Problem results (open alerts, unresolved threads or changes requested,
 ``blocked``, ``unstable`` or ``draft`` merge states) expire after
@@ -46,6 +47,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from github.PullRequest import PullRequest
 from github.Repository import Repository
 
 from mcp_workspace.constants import DUPLICATE_PROTECTION_SECONDS
@@ -70,7 +72,9 @@ from ._pr_fetch import (
     _fetch_open_prs,
     _fetch_run_markers,
     _mergeable_problem,
+    _parse_pr,
     _valid_branch_ci,
+    _valid_prs,
     _valid_results,
     _valid_snapshot,
 )
@@ -85,7 +89,14 @@ from ._store import (
     run_locked,
 )
 from .errors import GitHubRateLimitError, rate_limit_guard, to_rate_limit_error
-from .etag import Convert, EtagEntry, conditional_get, load_section, merge_section
+from .etag import (
+    Convert,
+    EtagEntry,
+    conditional_get,
+    load_section,
+    merge_section,
+    page_converter,
+)
 
 if TYPE_CHECKING:
     from ..pr_manager import PullRequestManager
@@ -424,6 +435,22 @@ class PullRequestCache:
             convert=convert,
         )
 
+    def _list_open_prs(self) -> list[OpenPullRequest]:
+        """Return the open PRs, requesting the list with an ETag if possible."""
+        repo = self._repository()
+        prs: list[OpenPullRequest] | None = self._conditional(
+            f"{repo.url}/pulls",
+            {"state": "open", "per_page": 100},
+            valid=_valid_prs,
+            convert=page_converter(
+                repo.requester,
+                PullRequest,
+                lambda items: [_parse_pr(pr) for pr in items],
+                100,
+            ),
+        )
+        return _fetch_open_prs(repo) if prs is None else prs
+
     def _snapshot_or_fetch(self) -> dict[str, Any]:
         """Return this run's snapshot, reusing a recent loaded one or fetching."""
         if self._snapshot is not None:
@@ -443,7 +470,7 @@ class PullRequestCache:
         ):
             self._snapshot = loaded
         else:
-            prs = _fetch_open_prs(self._repository())
+            prs = self._list_open_prs()
             self._snapshot = {
                 "fetched_at": format_for_cache(now),
                 "prs": {str(pr["number"]): pr for pr in prs},

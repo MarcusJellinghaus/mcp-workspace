@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, MutableMapping
 from datetime import datetime
 from typing import Any, NotRequired, TypedDict, cast
 
+from github.PaginatedList import PaginatedList
 from github.Requester import Requester
 
 from mcp_workspace.traffic_log import make_token_id
@@ -118,6 +119,52 @@ def conditional_get(
         else None
     )
     return data
+
+
+def _next_url(link: object) -> str | None:
+    """Return the ``rel="next"`` URL of a ``link`` response header, else None."""
+    if not isinstance(link, str):
+        return None
+    match = re.search(r'<([^>]*)>; rel="next"', link)
+    return match.group(1) if match else None
+
+
+def page_converter(
+    requester: Any,
+    content_class: type[Any],
+    parse: Callable[[list[Any]], list[Any]],
+    per_page: int,
+) -> Convert:
+    """Return the converter of a list answer whose items have a ``number``.
+
+    Further pages are read from the next-page link through a ``PaginatedList``,
+    which sends no ``If-None-Match``.
+
+    Args:
+        requester: PyGithub requester of the repository.
+        content_class: PyGithub class of one item.
+        parse: Turns the PyGithub objects of all pages into the data.
+        per_page: Page size of the request.
+
+    Returns:
+        A converter giving ``(data, storable)``, storable only if the first
+        page holds the whole list, or None for another shape.
+    """
+
+    def convert(headers: dict[str, Any], raw: Any) -> tuple[Any, bool] | None:
+        if not isinstance(raw, list) or not all(
+            isinstance(item, dict) and isinstance(item.get("number"), int)
+            for item in raw
+        ):
+            return None
+        items = [content_class(requester, headers, item) for item in raw]
+        next_url = _next_url(headers.get("link"))
+        if next_url:
+            items += list(PaginatedList(content_class, requester, next_url))
+        # The ETag covers page 1 only, so a longer list must not be stored.
+        return parse(items), next_url is None and len(raw) < per_page
+
+    return convert
 
 
 def load_section(value: object, now: datetime) -> dict[str, Any]:
