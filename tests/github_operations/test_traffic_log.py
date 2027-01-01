@@ -117,7 +117,8 @@ class TestLogRequestLine:
 
         (line,) = _lines(tmp_path)
         fields = line.split(" | ")
-        assert len(fields) == 12
+        assert len(fields) == 13
+        assert fields[12] == "-"
         assert re.fullmatch(
             r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d", fields[0]
         )
@@ -133,6 +134,42 @@ class TestLogRequestLine:
             "1900000000",
             "182ms",
         ]
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ("body", "4"),
+            ("h\u00e9\u20ac", "6"),
+            ("\ud800", "1"),
+            (b"\x00\x01\x02", "3"),
+            ("", "0"),
+            (b"", "0"),
+            (None, "-"),
+            ({"a": 1}, "-"),
+        ],
+    )
+    def test_body_size(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        body: object,
+        expected: str,
+    ) -> None:
+        _enable(monkeypatch, tmp_path)
+        traffic_log.log_request("GET", "/a", "200", None, None, body=body)
+        assert _lines(tmp_path)[0].split(" | ")[12] == expected
+
+    def test_pipe_is_escaped_in_every_field(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _enable(monkeypatch, tmp_path)
+        monkeypatch.setattr(traffic_log, "_command", "run a | b")
+        traffic_log.log_request("GET", "/search?q=a | b", "200", None, None)
+
+        fields = _lines(tmp_path)[0].split(" | ")
+        assert len(fields) == 13
+        assert fields[4] == "run a %7C b"
+        assert fields[5] == "GET /search?q=a %7C b"
 
     def test_started_none_prints_dash(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -176,6 +176,7 @@ class TestDownloadTrafficLog:
             "GET /repos/test/repo/actions/runs/123/logs | 200 | core 4100" in (lines[0])
         )
         assert "CIResultsManager._download_and_extract_zip" in lines[0]
+        assert lines[0].split(" | ")[12] == str(len(zip_buffer.getvalue()))
 
     @patch("mcp_workspace.github_operations.ci_results_manager.requests.get")
     def test_request_exception_logs_err_line(
@@ -211,6 +212,7 @@ class TestDownloadTrafficLog:
         """A 404 response logs one line with status 404 and returns {}."""
         mock_response = Mock()
         mock_response.status_code = 404
+        mock_response.content = b'{"message": "Not Found"}'
         mock_response.headers = {}
         mock_response.history = []
         mock_response.raise_for_status.side_effect = requests.exceptions.HTTPError(
@@ -224,6 +226,7 @@ class TestDownloadTrafficLog:
         lines = self._lines(log_dir)
         assert len(lines) == 1
         assert "GET /repos/test/repo/actions/runs/123/logs | 404 | - - | " in lines[0]
+        assert lines[0].split(" | ")[12] == str(len(mock_response.content))
 
     @patch("mcp_workspace.github_operations.ci_results_manager.requests.get")
     def test_log_off_writes_no_file(

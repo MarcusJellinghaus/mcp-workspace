@@ -3,7 +3,7 @@
 Stdlib only (plus ``mcp_workspace.config`` and the stdlib-only
 ``mcp_workspace.utils.file_lock``): ``main.py`` imports this module and must not
 load PyGithub or ``requests``. Never writes tokens, auth headers or
-request/response bodies.
+request/response bodies; of a response body, only its size is written.
 
 The file lock sits on the shared high-offset byte of ``file_lock``. An older
 install locked byte 0, so an old and a new install writing the same log don't
@@ -80,6 +80,7 @@ def log_request(  # pylint: disable=too-many-arguments
     started: float | None,
     *,
     token_id: str = "-",  # noqa: S107  # sha256 prefix, not a secret
+    body: object = None,
 ) -> None:
     """Append one traffic line when the log is on. Never raises.
 
@@ -95,6 +96,8 @@ def log_request(  # pylint: disable=too-many-arguments
         headers: Response headers, or None when there is no response.
         started: ``time.monotonic()`` taken before the request, or None.
         token_id: Token ID from ``make_token_id``, or ``-``.
+        body: Response body. Only its size in bytes is written, never its content;
+            anything but ``str`` or ``bytes`` prints ``-``.
     """
     global _warned_skip  # noqa: PLW0603  # module-level state, reset by tests
     directory: Path | None = None
@@ -114,22 +117,23 @@ def log_request(  # pylint: disable=too-many-arguments
             f"{_header(headers, 'x-ratelimit-resource')} "
             f"{_header(headers, 'x-ratelimit-remaining')}"
         )
-        line = " | ".join(
-            [
-                now.isoformat(timespec="milliseconds"),
-                _HOST,
-                str(os.getpid()),
-                token_id,
-                _command,
-                f"{method} {path}",
-                status,
-                rate,
-                _header(headers, "x-ratelimit-used"),
-                _header(headers, "x-ratelimit-reset"),
-                duration,
-                _call_chain(),
-            ]
-        )
+        fields = [
+            now.isoformat(timespec="milliseconds"),
+            _HOST,
+            str(os.getpid()),
+            token_id,
+            _command,
+            f"{method} {path}",
+            status,
+            rate,
+            _header(headers, "x-ratelimit-used"),
+            _header(headers, "x-ratelimit-reset"),
+            duration,
+            _call_chain(),
+            _body_size(body),
+        ]
+        # "|" separates the fields, so it must not appear inside one.
+        line = " | ".join(field.replace("|", "%7C") for field in fields)
         _append(directory, now.strftime("%Y-%m-%d"), line)
     except Exception as exc:  # pylint: disable=broad-exception-caught
         if not _warned_skip:
@@ -174,6 +178,15 @@ def _call_chain() -> str:
             names.append(f"{module.rpartition('.')[2]}.{qual}")
         frame = frame.f_back
     return " > ".join(reversed(names))
+
+
+def _body_size(body: object) -> str:
+    """Return the size of ``body`` in bytes, or ``-`` if it is not ``str`` or ``bytes``."""
+    if isinstance(body, str):
+        return str(len(body.encode("utf-8", "replace")))
+    if isinstance(body, bytes):
+        return str(len(body))
+    return "-"
 
 
 def _header(headers: Mapping[str, Any] | None, name: str) -> str:

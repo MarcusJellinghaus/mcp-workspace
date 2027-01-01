@@ -111,6 +111,66 @@ def test_logs_each_hop(monkeypatch: pytest.MonkeyPatch, log_dir: Path) -> None:
     assert "GET /x | 200 |" in lines[1]
 
 
+def _size(line: str) -> str:
+    """Return the size field of a traffic line."""
+    return line.split(" | ")[12]
+
+
+@pytest.mark.parametrize(
+    ("status", "output", "expected"),
+    [
+        (200, '{"name": "\u00e9"}', "14"),
+        (304, "", "0"),
+        (200, io.BytesIO(b"streamed"), "-"),
+    ],
+)
+def test_logs_response_size(
+    monkeypatch: pytest.MonkeyPatch,
+    log_dir: Path,
+    status: int,
+    output: object,
+    expected: str,
+) -> None:
+    """The line ends in the size of the returned body, or ``-`` without one."""
+
+    def fake(*args: Any, **kwargs: Any) -> tuple[int, dict[str, Any], object]:
+        return status, {}, output
+
+    monkeypatch.setattr(Requester, RAW, fake)
+
+    _request()
+
+    (line,) = _lines(log_dir)
+    assert _size(line) == expected
+
+
+def test_redirect_hops_show_final_size(
+    monkeypatch: pytest.MonkeyPatch, log_dir: Path
+) -> None:
+    """Both hops of a redirect show the size of the final response."""
+
+    def fake(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self: Requester,
+        cnx: Any,
+        verb: str,
+        url: str,
+        requestHeaders: Any,
+        input: Any,  # pylint: disable=redefined-builtin
+    ) -> tuple[int, dict[str, Any], str]:
+        if url == "/x":
+            result: tuple[int, dict[str, Any], str] = getattr(self, RAW)(
+                cnx, verb, "/y", requestHeaders, input
+            )
+            return result
+        return 200, {}, "final"
+
+    monkeypatch.setattr(Requester, RAW, fake)
+
+    _request()
+
+    assert [_size(line) for line in _lines(log_dir)] == ["5", "5"]
+
+
 def test_logs_exception(monkeypatch: pytest.MonkeyPatch, log_dir: Path) -> None:
     """A raised GithubException writes one ERR line and is re-raised."""
 
@@ -125,6 +185,7 @@ def test_logs_exception(monkeypatch: pytest.MonkeyPatch, log_dir: Path) -> None:
     lines = _lines(log_dir)
     assert len(lines) == 1
     assert "GET /x | ERR GithubException 403 |" in lines[0]
+    assert _size(lines[0]) == "-"
 
 
 def test_exception_after_hop_logged_once(
@@ -286,6 +347,7 @@ def test_increment_logs_retry_without_response(log_dir: Path) -> None:
     lines = _lines(log_dir)
     assert len(lines) == 1
     assert "GET /x | retry ReadTimeoutError | - - | - |" in lines[0]
+    assert _size(lines[0]) == "-"
 
 
 def test_increment_rate_limit_over_cap_writes_nothing(log_dir: Path) -> None:
@@ -347,6 +409,7 @@ def test_increment_api_host_keeps_query(log_dir: Path) -> None:
     lines = _lines(log_dir)
     assert len(lines) == 1
     assert "GET /x?page=2 | retry 500 | core 4211 | - |" in lines[0]
+    assert _size(lines[0]) == "-"
 
 
 def test_new_keeps_api_host() -> None:
