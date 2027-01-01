@@ -23,7 +23,7 @@ def _read_config() -> dict[str, Any] | None: ...      # None = exists but unread
 def _warn_unreadable(path: Path, exc: Exception) -> None: ...
 def _load_config() -> dict[str, Any]: ...             # _read_config() or {}
 @functools.cache
-def _resolve_traffic_log_dir() -> Path | None: ...    # today's get_traffic_log_dir body
+def _resolve_traffic_log_dir() -> Path | None: ...    # raises _ConfigUnreadableError, so it isn't cached
 def get_traffic_log_dir() -> Path | None: ...         # no cache decorator
 ```
 
@@ -45,6 +45,9 @@ _read_config: try tomllib.loads(path.read_text("utf-8"))   # no exists() check
 _warn_unreadable: text = path + type name (+ position, TOMLDecodeError only, via regex)
     under lock: if text == _last_warning: return; _last_warning = text
     logger.warning(text)              # never str(exc), never exc_info
+_resolve_traffic_log_dir: data = _read_config()        # not _load_config(), which hides None as {}
+    data is None -> raise _ConfigUnreadableError
+    else today's get_traffic_log_dir logic on data
 get_traffic_log_dir: return _resolve_traffic_log_dir(); on _ConfigUnreadableError return None
 ```
 
