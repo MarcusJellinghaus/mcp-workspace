@@ -1,0 +1,164 @@
+"""Conditional GET requests (ETag) and the stored entries behind them.
+
+A request sends the ETag of the last answer; GitHub answers 304 without
+counting it against the rate limit when nothing changed, and the stored data
+is used again. An entry is ``{etag, token_id, data, expires_at}``, keyed by
+the exact URL including its query string. ``data`` is the converted form,
+never the raw answer.
+
+This module imports nothing from ``pull_requests``, and nothing from
+``issues`` at runtime, to stay free of import cycles.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from collections.abc import Callable, Mapping, MutableMapping
+from datetime import datetime
+from typing import Any, NotRequired, TypedDict, cast
+
+from github.Requester import Requester
+
+from mcp_workspace.traffic_log import make_token_id
+
+from ._store import is_expired, new_expiry
+
+
+class EtagEntry(TypedDict):
+    """Stored answer of one URL."""
+
+    etag: str
+    token_id: str
+    data: Any
+    expires_at: NotRequired[str]
+
+
+# (response headers, raw JSON) -> (data, storable), or None for a wrong shape
+Convert = Callable[[dict[str, Any], Any], tuple[Any, bool] | None]
+
+# An entity tag; anything else must not reach a request header.
+_ETAG = re.compile(r'(W/)?"[\x21\x23-\x7e\x80-\xff]*"')
+
+
+def _is_etag(value: object) -> bool:
+    return isinstance(value, str) and _ETAG.fullmatch(value) is not None
+
+
+def conditional_get(
+    requester: Any,
+    token: object,
+    url: str,
+    parameters: dict[str, Any] | None,
+    *,
+    stored: Mapping[str, Any],
+    updates: MutableMapping[str, EtagEntry | None],
+    valid: Callable[[Any], bool],
+    convert: Convert,
+) -> Any:
+    """GET ``url``, conditionally if an entry for it is stored.
+
+    Args:
+        requester: PyGithub requester of the repository.
+        token: GitHub token; entries are only used with the token that made them.
+        url: Request URL without the query string of ``parameters``.
+        parameters: Query parameters, or None.
+        stored: Loaded entries by URL.
+        updates: Receives the entry to keep or replace for this URL, or None to
+            remove it.
+        valid: Whether stored data can be used.
+        convert: Turns the answer into ``(data, storable)``, or None for a
+            wrong shape.
+
+    Returns:
+        The data, from the answer or the stored entry, or None when the caller
+        has to use its unconditional call. Test with ``is None``: empty data is
+        a valid answer.
+
+    Raises:
+        GithubException: For an error status, including rate limits.
+    """  # noqa: DOC502  # raised by the requester
+    if not isinstance(token, str):
+        return None
+    key = Requester.add_parameters_to_url(url, parameters or {})
+    token_id = make_token_id(token)
+    entry = stored.get(key)
+    if entry is not None:
+        if not isinstance(entry, dict):
+            updates[key] = None
+            return None
+        if entry.get("token_id") != token_id:
+            entry = None
+        elif not (_is_etag(entry.get("etag")) and valid(entry.get("data"))):
+            updates[key] = None
+            return None
+
+    # A new dict per request: the requester adds the authorization to it.
+    headers = None if entry is None else {"If-None-Match": entry["etag"]}
+    answer = requester.requestJsonAndCheck("GET", url, parameters, headers=headers)
+    # Not a (headers, data) pair: e.g. a stand-in repository object.
+    if not isinstance(answer, tuple) or len(answer) != 2:
+        updates[key] = None
+        return None
+    response_headers, raw = answer
+    # A 304 has no body.
+    if entry is not None and raw is None:
+        updates[key] = cast(EtagEntry, entry)
+        return copy.deepcopy(entry.get("data"))
+
+    result = None if raw is None else convert(response_headers, raw)
+    if result is None:
+        updates[key] = None
+        return None
+    data, storable = result
+    etag = response_headers.get("etag")
+    updates[key] = (
+        EtagEntry(etag=etag, token_id=token_id, data=copy.deepcopy(data))
+        if storable and _is_etag(etag)
+        else None
+    )
+    return data
+
+
+def load_section(value: object, now: datetime) -> dict[str, Any]:
+    """Return the entries of a loaded section that are dicts and not expired.
+
+    Args:
+        value: The section as read from disk, of any type.
+        now: Current time.
+
+    Returns:
+        Entries by URL; ``{}`` if ``value`` is not a dict.
+    """
+    if not isinstance(value, dict):
+        return {}
+    return {
+        url: entry
+        for url, entry in value.items()
+        if isinstance(entry, dict) and not is_expired(entry, now)
+    }
+
+
+def merge_section(
+    disk: object, updates: Mapping[str, EtagEntry | None], now: datetime
+) -> dict[str, Any]:
+    """Apply a run's updates to the section on disk, URL by URL.
+
+    A new entry gets an expiry; a revalidated one keeps its old expiry, so a
+    stored answer is fetched in full again at some point.
+
+    Args:
+        disk: The section currently on disk, of any type.
+        updates: Entries to set, or None to remove a URL.
+        now: Current time.
+
+    Returns:
+        The section to save.
+    """
+    merged = load_section(disk, now)
+    for url, entry in updates.items():
+        if entry is None:
+            merged.pop(url, None)
+        else:
+            merged[url] = {"expires_at": new_expiry(now), **entry}
+    return merged

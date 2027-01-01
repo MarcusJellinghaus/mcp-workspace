@@ -27,6 +27,11 @@ replaces them on save, and fetches a new snapshot.
 by branch, fingerprint = the branch's run marker. ``save()`` merges them
 separately from ``results``; only expiry prunes them.
 
+A top-level ``etags`` section holds answers by request URL for conditional
+requests (see ``etag``); it is merged per URL and survives new snapshots.
+Base tips are requested this way, so an unchanged branch costs no rate limit.
+``bypass_prs`` ignores the stored answers and replaces them.
+
 Problem results (open alerts, unresolved threads or changes requested,
 ``blocked``, ``unstable`` or ``draft`` merge states) expire after
 ``PROBLEM_MAX_AGE``, all others after ``MAX_AGE``.
@@ -35,6 +40,7 @@ Problem results (open alerts, unresolved threads or changes requested,
 from __future__ import annotations
 
 import logging
+import urllib.parse
 from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -78,6 +84,7 @@ from ._store import (
     run_locked,
 )
 from .errors import GitHubRateLimitError, rate_limit_guard, to_rate_limit_error
+from .etag import Convert, EtagEntry, conditional_get, load_section, merge_section
 
 if TYPE_CHECKING:
     from ..pr_manager import PullRequestManager
@@ -103,6 +110,22 @@ def _hit(entry: Any, fp: list[Any], now: datetime) -> bool:
     return (
         isinstance(entry, dict) and entry.get("fp") == fp and not is_expired(entry, now)
     )
+
+
+def _valid_tip(data: Any) -> bool:
+    """Return True for a non-empty SHA string."""
+    return isinstance(data, str) and bool(data)
+
+
+def _convert_tip(_headers: dict[str, Any], raw: Any) -> tuple[str, bool] | None:
+    """Reduce a branch answer to its tip SHA.
+
+    Returns:
+        ``(sha, True)``, or None for another shape.
+    """
+    commit = raw.get("commit") if isinstance(raw, dict) else None
+    sha = commit.get("sha") if isinstance(commit, dict) else None
+    return (sha, True) if isinstance(sha, str) and sha else None
 
 
 class PullRequestCache:
@@ -136,6 +159,10 @@ class PullRequestCache:
         self._loaded_branch_ci = _valid_branch_ci(data.get("branch_ci"))
         self._fetched_branch_ci: dict[str, dict[str, Any]] = {}
         self._dropped_branch_ci: set[str] = set()
+        self._loaded_etags = (
+            {} if self._bypass else load_section(data.get("etags"), utc_now())
+        )
+        self._etag_updates: dict[str, EtagEntry | None] = {}
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_dirty = False
         self._rate_limited = False
@@ -330,6 +357,7 @@ class PullRequestCache:
                     "snapshot": snapshot,
                     "results": results,
                     "branch_ci": branch_ci,
+                    "etags": merge_section(disk.get("etags"), self._etag_updates, now),
                 },
             )
 
@@ -370,6 +398,30 @@ class PullRequestCache:
                 )
             self._repo = repo
         return self._repo
+
+    def _conditional(
+        self,
+        url: str,
+        parameters: dict[str, Any] | None,
+        *,
+        valid: Callable[[Any], bool],
+        convert: Convert,
+    ) -> Any:
+        """Request ``url`` conditionally.
+
+        Returns:
+            The data, or None to use the unconditional call.
+        """
+        return conditional_get(
+            self._repository().requester,
+            getattr(self._pr_manager, "github_token", None),
+            url,
+            parameters,
+            stored=self._loaded_etags,
+            updates=self._etag_updates,
+            valid=valid,
+            convert=convert,
+        )
 
     def _snapshot_or_fetch(self) -> dict[str, Any]:
         """Return this run's snapshot, reusing a recent loaded one or fetching."""
@@ -414,9 +466,16 @@ class PullRequestCache:
     def _base_tip(self, base_branch: str) -> str:
         base_tips: dict[str, str] = self._snapshot_or_fetch()["base_tips"]
         if base_branch not in base_tips:
-            base_tips[base_branch] = (
-                self._repository().get_branch(base_branch).commit.sha
+            repo = self._repository()
+            sha = self._conditional(
+                f"{repo.url}/branches/{urllib.parse.quote(base_branch)}",
+                None,
+                valid=_valid_tip,
+                convert=_convert_tip,
             )
+            if sha is None:
+                sha = repo.get_branch(base_branch).commit.sha
+            base_tips[base_branch] = sha
             self._snapshot_dirty = True
         return base_tips[base_branch]
 
