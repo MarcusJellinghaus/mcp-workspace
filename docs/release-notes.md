@@ -1,5 +1,11 @@
 # Release notes
 
+## Next minor release — conditional requests on the poll calls (#543)
+
+- The incremental issue list, the open-PR list, both workflow-run listings and the base-branch tip are requested with the stored ETag. An unchanged answer (304) costs no rate limit. See [GitHub caches](github-caches.md#conditional-requests).
+- The PR list and the incremental issue list ask for `per_page=100`.
+- New cache keys: `etags` in `.prs.json`, `list_etag` in the issue cache. Cache versions are unchanged; older installs drop the keys when they save.
+
 ## Next minor release — traffic log: config warning, response size, 304 answers (#542)
 
 - Traffic lines have a 13th field, the response body size in bytes. Parsers that require exactly 12 fields must change.

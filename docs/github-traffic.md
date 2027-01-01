@@ -85,7 +85,7 @@ Per window:
 
 - **Spent**: `max(X-RateLimit-Used)` over the window's lines — the budget GitHub reports as used.
 - **Logged**: the number of lines in the window, without 304 answers.
-- **304**: the number of 304 answers. GitHub's documentation says they are free; that is not measured yet ([#543](https://github.com/MarcusJellinghaus/mcp-workspace/issues/543)). They are left out of logged, explained and the "top" column, but their `used` value still counts for spent.
+- **304**: the number of 304 answers. They are free: in a probe on 2027-01-01, 304 answers left `x-ratelimit-used` unchanged, while each 200 cost 1. They are left out of logged, explained and the "top" column, but their `used` value still counts for spent.
 - **Explained**: logged / spent. It is an upper bound: `used` is seen only up to the window's last line, so budget spent after it, unlogged, is not in spent either.
 - **Coverage**: (last line, 304 answers included, − window start) / window length. A low coverage means the window's later part is not seen, so the explained share says little about it.
 
