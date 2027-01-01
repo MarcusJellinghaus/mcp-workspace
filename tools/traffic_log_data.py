@@ -21,11 +21,13 @@ Budget windows (one per resource and rate-limit window):
         above ``RESET_JUMP`` starts a new window (a heuristic).
     spent     budget the headers report as used: ``max(used)`` (new),
               ``high - low + 1`` of remaining (old).
-    logged    lines of the window in this log.
+    logged    lines of the window in this log, without 304 answers: GitHub does
+              not charge those to the budget.
+    304       lines of the window answered with 304.
     explained logged / spent. Below 100 %: the token spent requests this log
               did not see (other tools, other machines, logging off).
-    coverage  share of the window from its start to its last logged line
-              (new format only).
+    coverage  share of the window from its start to its last line, 304 answers
+              included (new format only).
 Windows are built from every selected line; ``--command`` and ``--filter``
 narrow the rankings only. Lines without rate-limit headers never join a
 window; they are counted per hour.
@@ -94,12 +96,34 @@ class Window:  # pylint: disable=too-many-instance-attributes
     fmt: str
     start: datetime
     end: datetime
-    spent: int
-    logged: int
-    last_ts: datetime
-    tokens: set[str] = field(default_factory=set)
-    counter: Counter[str] = field(default_factory=Counter)
+    spent: int = 0
+    lines: list[Line] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
+
+    @property
+    def logged_lines(self) -> list[Line]:
+        """Lines that count as logged: all but the 304 answers."""
+        return [ln for ln in self.lines if ln.status != "304"]
+
+    @property
+    def logged(self) -> int:
+        """Number of logged lines, 304 answers left out."""
+        return len(self.logged_lines)
+
+    @property
+    def not_modified(self) -> int:
+        """Number of 304 answers."""
+        return len(self.lines) - self.logged
+
+    @property
+    def tokens(self) -> set[str]:
+        """Tokens of all lines."""
+        return {ln.token for ln in self.lines}
+
+    @property
+    def last_ts(self) -> datetime:
+        """Time of the latest line, 304 answers included."""
+        return max(ln.ts for ln in self.lines)
 
     @property
     def explained(self) -> float | None:
@@ -108,7 +132,7 @@ class Window:  # pylint: disable=too-many-instance-attributes
 
     @property
     def coverage(self) -> float | None:
-        """Share of the window up to its last logged line; None for old windows."""
+        """Share of the window up to its last line; None for old windows."""
         length = (self.end - self.start).total_seconds()
         if self.fmt != "new" or length <= 0:
             return None
@@ -249,7 +273,7 @@ def window_key(line: Line, key: str) -> str:
     return line.command
 
 
-def new_windows(lines: list[Line], key: str) -> list[Window]:
+def new_windows(lines: list[Line]) -> list[Window]:
     """Group new-format lines with rate data by resource and reset time.
 
     A line joins the current group while its reset lies at most
@@ -278,10 +302,7 @@ def new_windows(lines: list[Line], key: str) -> list[Window]:
                     start=end - window_length(resource),
                     end=end,
                     spent=max(used for _, used, _ in group),
-                    logged=len(group),
-                    last_ts=max(ln.ts for _, _, ln in group),
-                    tokens={ln.token for _, _, ln in group},
-                    counter=Counter(window_key(ln, key) for _, _, ln in group),
+                    lines=[ln for _, _, ln in group],
                 )
             )
     return sorted(windows, key=lambda w: w.start)
@@ -297,7 +318,7 @@ class _Track:
     last: int
 
 
-def heuristic_windows(lines: list[Line], key: str) -> list[Window]:
+def heuristic_windows(lines: list[Line]) -> list[Window]:
     """Split old-format lines into windows by the fall of ``remaining``.
 
     Several windows can be open at once: two tokens (two budgets) answer
@@ -330,17 +351,11 @@ def heuristic_windows(lines: list[Line], key: str) -> list[Window]:
                 fmt="old",
                 start=line.ts,
                 end=line.ts + length,
-                spent=0,
-                logged=0,
-                last_ts=line.ts,
             )
             cur = _Track(window, rem, rem, rem)
             tracks.append(cur)
             active.append(cur)
-        cur.window.logged += 1
-        cur.window.last_ts = line.ts
-        cur.window.tokens.add(line.token)
-        cur.window.counter[window_key(line, key)] += 1
+        cur.window.lines.append(line)
         open_tracks[line.resource] = active
     for track in tracks:
         track.window.spent = max(track.high - track.low + 1, 0)

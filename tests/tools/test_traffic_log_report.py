@@ -93,6 +93,37 @@ def test_main_windows_count_lines_the_command_filter_drops(
     assert "## By token" in out
 
 
+def _section(out: str, title: str) -> list[list[str]]:
+    """Return the whitespace-split lines below a section title."""
+    block = out.split(f"## {title}", 1)[1].split("\n\n", 1)[0]
+    return [line.split() for line in block.splitlines()[1:]]
+
+
+def test_main_budget_sections_count_304_answers_apart(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(
+        tmp_path,
+        [
+            _new(0, command="x", used=3),
+            _new(1, command="cached", used=3, status="304"),
+            _new(2, command="cached", used=3, status="304"),
+        ],
+    )
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+    out = capsys.readouterr().out
+
+    _, header, row = _section(out, "Budget per resource")
+    assert header[3:6] == ["logged", "304", "spent"]
+    assert row == ["core", "new", "1", "1", "2", "3", "33%"]
+
+    header, row = _section(out, "Budget windows")
+    assert header[3:6] == ["spent", "logged", "304"]
+    assert row[4:7] == ["3", "1", "2"]
+    assert row[-2:] == ["x", "1"]
+    assert "cached" not in row
+
+
 def test_main_returns_1_when_no_line_matches(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

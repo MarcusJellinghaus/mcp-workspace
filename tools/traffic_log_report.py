@@ -37,6 +37,7 @@ from tools.traffic_log_data import (
     process_key,
     read_lines,
     repo_of,
+    window_key,
 )
 
 DEFAULT_DIR = Path.home() / ".mcp_coder" / "logs" / "github_traffic"
@@ -155,34 +156,34 @@ def report_windows(
     all_lines: list[Line], bounds: tuple[datetime, datetime], args: argparse.Namespace
 ) -> None:
     """Print the budget sections, built from every selected line."""
-    windows = new_windows(all_lines, args.window_key) + heuristic_windows(
-        all_lines, args.window_key
-    )
+    windows = new_windows(all_lines) + heuristic_windows(all_lines)
     old_lines = [ln for ln in all_lines if not ln.new_format]
     flag_windows(windows, old_lines, bounds, args.min_explained)
 
     print("\n## Budget per resource")
     print("spent = budget the headers report; explained = logged / spent")
     print(
-        f"{'resource':<10} {'fmt':<4} {'windows':>7} {'logged':>7} {'spent':>7} "
-        f"{'explained':>9}"
+        f"{'resource':<10} {'fmt':<4} {'windows':>7} {'logged':>7} {'304':>5} "
+        f"{'spent':>7} {'explained':>9}"
     )
     groups: dict[tuple[str, str], list[Window]] = defaultdict(list)
     for w in windows:
         groups[(w.resource, w.fmt)].append(w)
     for (resource, fmt), items in sorted(groups.items()):
         logged = sum(w.logged for w in items)
+        not_modified = sum(w.not_modified for w in items)
         spent = sum(w.spent for w in items)
         explained = logged / spent if spent else None
         print(
-            f"{resource:<10} {fmt:<4} {len(items):>7} {logged:>7} {spent:>7} "
-            f"{_share(explained):>9}"
+            f"{resource:<10} {fmt:<4} {len(items):>7} {logged:>7} {not_modified:>5} "
+            f"{spent:>7} {_share(explained):>9}"
         )
 
     print(f"\n## Budget windows (last {args.windows} per resource, local time)")
     print(
         f"{'resource':<8} {'fmt':<4} {'start':>14}-{'end':<8} {'spent':>6} "
-        f"{'logged':>6} {'expl':>5} {'cover':>5} {'tokens':<17} {'flags':<20} "
+        f"{'logged':>6} {'304':>5} {'expl':>5} {'cover':>5} {'tokens':<17} "
+        f"{'flags':<20} "
         f"top {args.window_key}"
     )
     by_resource: dict[str, list[Window]] = defaultdict(list)
@@ -190,11 +191,13 @@ def report_windows(
         by_resource[w.resource].append(w)
     for resource in sorted(by_resource):
         for w in by_resource[resource][-args.windows :]:
-            lead = ", ".join(f"{c} {n}" for c, n in w.counter.most_common(4))
+            counts = Counter(window_key(ln, args.window_key) for ln in w.logged_lines)
+            lead = ", ".join(f"{c} {n}" for c, n in counts.most_common(4))
             print(
                 f"{resource:<8} {w.fmt:<4} {w.start.astimezone():%m-%d %H:%M:%S}-"
                 f"{w.end.astimezone():%H:%M:%S} {w.spent:>6} {w.logged:>6} "
-                f"{_share(w.explained):>5} {_share(w.coverage):>5} "
+                f"{w.not_modified:>5} {_share(w.explained):>5} "
+                f"{_share(w.coverage):>5} "
                 f"{','.join(sorted(w.tokens)):<17} {','.join(w.flags):<20} {lead}"
             )
 

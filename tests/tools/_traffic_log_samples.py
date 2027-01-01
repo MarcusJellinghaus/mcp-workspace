@@ -28,6 +28,7 @@ def _new(
     host: str = "hostA",
     pid: str = "111",
     chain: str = "mod.fn",
+    status: str = "200",
 ) -> str:
     return " | ".join(
         [
@@ -37,7 +38,7 @@ def _new(
             tid,
             command,
             "GET /repos/o/r/issues/1",
-            "200",
+            status,
             f"{resource} {remaining}",
             "-" if used is None else str(used),
             "-" if reset is None else str(reset),
@@ -55,6 +56,7 @@ def _old(
     command: str = "x",
     pid: str = "222",
     chain: str = "mod.fn",
+    status: str = "200",
 ) -> str:
     return " | ".join(
         [
@@ -62,7 +64,7 @@ def _old(
             pid,
             command,
             "GET /repos/o/r/pulls/2",
-            "200",
+            status,
             f"{resource} {remaining}",
             "9ms",
             chain,

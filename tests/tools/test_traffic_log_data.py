@@ -143,7 +143,7 @@ def test_process_key_uses_host_or_file_date() -> None:
 
 def test_new_windows_merges_resets_within_tolerance() -> None:
     lines = [_line(_new(0, reset=R)), _line(_new(1, reset=R + 3))]
-    windows = new_windows(lines, "command")
+    windows = new_windows(lines)
     assert len(windows) == 1
     assert windows[0].logged == 2
     assert windows[0].end == datetime.fromtimestamp(R, UTC)
@@ -151,17 +151,30 @@ def test_new_windows_merges_resets_within_tolerance() -> None:
 
 def test_new_windows_splits_resets_further_apart() -> None:
     lines = [_line(_new(0, reset=R)), _line(_new(1, reset=R + 10))]
-    windows = new_windows(lines, "command")
+    windows = new_windows(lines)
     assert len(windows) == 2
     assert windows[0].start < windows[1].start
 
 
 def test_new_windows_spent_is_max_used() -> None:
     lines = [_line(_new(i, used=u)) for i, u in enumerate([5, 17, 9])]
-    (window,) = new_windows(lines, "command")
+    (window,) = new_windows(lines)
     assert window.spent == 17
     assert window.logged == 3
     assert window.explained == pytest.approx(3 / 17)
+
+
+def test_new_windows_keep_304_lines_out_of_logged_but_not_out_of_spent() -> None:
+    lines = [
+        _line(_new(0, used=5)),
+        _line(_new(1, used=17, status="304", tid="bbbb2222")),
+    ]
+    (window,) = new_windows(lines)
+    assert window.logged_lines == lines[:1]
+    assert (window.logged, window.not_modified) == (1, 1)
+    assert window.spent == 17
+    assert window.explained == pytest.approx(1 / 17)
+    assert window.tokens == {"aaaa1111", "bbbb2222"}
 
 
 def test_new_windows_lists_every_token() -> None:
@@ -169,31 +182,38 @@ def test_new_windows_lists_every_token() -> None:
         _line(_new(0, tid="aaaa1111")),
         _line(_new(1, tid="bbbb2222")),
     ]
-    (window,) = new_windows(lines, "command")
+    (window,) = new_windows(lines)
     assert window.tokens == {"aaaa1111", "bbbb2222"}
 
 
 def test_new_windows_never_groups_core_with_search() -> None:
     lines = [_line(_new(0, resource="core")), _line(_new(1, resource="search"))]
-    windows = new_windows(lines, "command")
+    windows = new_windows(lines)
     assert sorted(w.resource for w in windows) == ["core", "search"]
 
 
 def test_new_windows_search_window_lasts_60_seconds() -> None:
-    (window,) = new_windows([_line(_new(resource="search"))], "command")
+    (window,) = new_windows([_line(_new(resource="search"))])
     assert window.end - window.start == timedelta(seconds=60)
-    (core,) = new_windows([_line(_new(resource="core"))], "command")
+    (core,) = new_windows([_line(_new(resource="core"))])
     assert core.end - core.start == timedelta(hours=1)
 
 
 def test_new_windows_ignore_lines_without_rate_data() -> None:
     lines = [_line(_new(used=None)), _line(_new(reset=None)), _line(_old())]
-    assert new_windows(lines, "command") == []
+    assert new_windows(lines) == []
 
 
 def test_new_windows_coverage_runs_from_window_start_to_last_line() -> None:
-    (window,) = new_windows([_line(_new(0))], "command")
+    (window,) = new_windows([_line(_new(0))])
     assert window.coverage == pytest.approx(0.5)
+
+
+def test_new_windows_coverage_counts_a_trailing_304() -> None:
+    lines = [_line(_new(0)), _line(_new(900, status="304"))]
+    (window,) = new_windows(lines)
+    assert window.last_ts == lines[1].ts
+    assert window.coverage == pytest.approx(0.75)
 
 
 # --- heuristic_windows -----------------------------------------------------
@@ -201,7 +221,7 @@ def test_new_windows_coverage_runs_from_window_start_to_last_line() -> None:
 
 def test_heuristic_windows_falling_sequence_is_one_window() -> None:
     lines = [_line(_old(i, remaining=str(r))) for i, r in enumerate([4990, 4985, 4980])]
-    (window,) = heuristic_windows(lines, "command")
+    (window,) = heuristic_windows(lines)
     assert window.fmt == "old"
     assert window.spent == 11
     assert window.logged == 3
@@ -212,20 +232,32 @@ def test_heuristic_windows_falling_sequence_is_one_window() -> None:
 def test_heuristic_windows_jump_starts_new_window() -> None:
     values = [100, 90, 90 + RESET_JUMP + 1]
     lines = [_line(_old(i, remaining=str(r))) for i, r in enumerate(values)]
-    windows = heuristic_windows(lines, "command")
+    windows = heuristic_windows(lines)
     assert [w.logged for w in windows] == [2, 1]
     assert [w.spent for w in windows] == [11, 1]
 
 
+def test_heuristic_windows_keep_304_lines_out_of_logged_but_not_out_of_spent() -> None:
+    lines = [
+        _line(_old(0, remaining="4990")),
+        _line(_old(1, remaining="4980", status="304")),
+    ]
+    (window,) = heuristic_windows(lines)
+    assert window.logged_lines == lines[:1]
+    assert (window.logged, window.not_modified) == (1, 1)
+    assert window.spent == 11
+    assert window.last_ts == lines[1].ts
+
+
 def test_heuristic_windows_skip_new_format_lines() -> None:
-    assert heuristic_windows([_line(_new())], "command") == []
+    assert heuristic_windows([_line(_new())]) == []
 
 
 # --- flag_windows ----------------------------------------------------------
 
 
 def test_flag_partial_when_window_starts_before_bounds() -> None:
-    windows = new_windows([_line(_new())], "command")
+    windows = new_windows([_line(_new())])
     bounds = (BASE - timedelta(minutes=1), BASE + timedelta(days=1))
     flag_windows(windows, [], bounds, 90)
     assert "partial" in windows[0].flags
@@ -233,34 +265,41 @@ def test_flag_partial_when_window_starts_before_bounds() -> None:
 
 
 def test_flag_mixed_when_old_core_line_inside_new_window() -> None:
-    windows = new_windows([_line(_new())], "command")
+    windows = new_windows([_line(_new())])
     old_lines = [_line(_old(5, resource="core")), _line(_old(5, resource="search"))]
     flag_windows(windows, old_lines, _wide_bounds(), 90)
     assert "mixed" in windows[0].flags
 
 
 def test_flag_not_mixed_for_old_line_of_other_resource() -> None:
-    windows = new_windows([_line(_new())], "command")
+    windows = new_windows([_line(_new())])
     flag_windows(windows, [_line(_old(5, resource="search"))], _wide_bounds(), 90)
     assert "mixed" not in windows[0].flags
 
 
 def test_flag_over_100_when_logged_exceeds_spent() -> None:
-    windows = new_windows([_line(_new(i, used=2)) for i in range(3)], "command")
+    windows = new_windows([_line(_new(i, used=2)) for i in range(3)])
     flag_windows(windows, [], _wide_bounds(), 90)
     assert windows[0].flags == [">100%"]
 
 
+def test_flag_over_100_is_not_raised_by_304_lines() -> None:
+    lines = [_line(_new(i, used=2, status="304")) for i in range(3)]
+    windows = new_windows([*lines, _line(_new(3, used=2)), _line(_new(4, used=2))])
+    flag_windows(windows, [], _wide_bounds(), 90)
+    assert windows[0].flags == []
+
+
 def test_flag_below_min_only_on_new_core_windows() -> None:
     lines = [_line(_new(0, used=10)), _line(_new(0, resource="search", used=10))]
-    windows = new_windows(lines, "command")
+    windows = new_windows(lines)
     flag_windows(windows, [], _wide_bounds(), 90)
     flags = {w.resource: w.flags for w in windows}
     assert flags == {"core": ["<90%"], "search": []}
 
 
 def test_flag_below_min_uses_min_explained_value() -> None:
-    windows = new_windows([_line(_new(used=2))], "command")
+    windows = new_windows([_line(_new(used=2))])
     flag_windows(windows, [], _wide_bounds(), 40)
     assert windows[0].flags == []
     flag_windows(windows, [], _wide_bounds(), 60)
@@ -269,7 +308,7 @@ def test_flag_below_min_uses_min_explained_value() -> None:
 
 @pytest.mark.parametrize("count", [1, 3])
 def test_flag_skips_explained_checks_when_nothing_spent(count: int) -> None:
-    windows = new_windows([_line(_new(i, used=0)) for i in range(count)], "command")
+    windows = new_windows([_line(_new(i, used=0)) for i in range(count)])
     flag_windows(windows, [], _wide_bounds(), 90)
     assert windows[0].explained is None
     assert windows[0].flags == []
