@@ -67,8 +67,9 @@ def _conditional(self, url, parameters, *, valid, convert) -> Any: ...
 ```
 if token is not a str: return None
 key = url + parameters; entry = stored.get(key)
+if entry is not None and not a dict: updates[key] = None; return None   # before reading token_id
 if entry has another token_id: entry = None
-elif entry is not None and (not a dict, bad etag, or not valid(data)): updates[key] = None; return None
+elif entry is not None and (bad etag, or not valid(data)): updates[key] = None; return None
 answer = requestJsonAndCheck("GET", url, parameters, headers=If-None-Match if entry)
 if answer is not a tuple of length 2: updates[key] = None; return None   # unexpected shape
 headers, raw = answer
@@ -96,8 +97,8 @@ updates[key] = new entry if storable and headers["etag"] is well formed else Non
 - `test_etag.py` (mock requester): first call sends no header and stores; second
   sends `If-None-Match` and a 304 returns stored data; 200 with a new ETag
   replaces; `[]` is data, not a miss; non-str token; other token ID; bad ETag
-  (non-str, line break, unquoted) and invalid data give `None` and remove; bad
-  shape; an answer that is not a `(headers, data)` pair (a plain `Mock`) gives
+  (non-str, line break, unquoted), invalid data and a non-dict entry give `None`
+  and remove, without raising; bad shape; an answer that is not a `(headers, data)` pair (a plain `Mock`) gives
   `None` without raising; `storable=False` removes; missing response ETag removes; a
   `GithubException` propagates; a fresh header dict per request;
   `merge_section` expiry and per-URL merge.

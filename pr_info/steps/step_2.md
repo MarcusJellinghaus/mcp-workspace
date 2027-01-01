@@ -40,6 +40,9 @@ for extra in ({}, {"status": "in_progress"}):
     merge part into markers: newest updated_at per SHA and per branch
 ```
 
+- `_valid_markers`: `True` only if `data` is a dict whose `by_sha` and
+  `by_branch` are both dicts with string values. Anything else is invalid, so a
+  bad stored value can't raise in the `updated_at >` merge on every 304.
 - `_convert_runs`: `None` unless `raw` is a dict with a list `workflow_runs`;
   always storable (page 1 only, by design).
 - The plain request stays as tolerant as today (`(data or {}).get(...) or []`).
