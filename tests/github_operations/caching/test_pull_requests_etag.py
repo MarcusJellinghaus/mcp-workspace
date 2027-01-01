@@ -388,8 +388,12 @@ def _pulls_env() -> tuple[_Env, _PullsRequester]:
     env.manager.github_token = "t"
     requester = _PullsRequester()
     # A real requester, so PullRequest objects can be built from the answer.
-    env.repo.requester = Github().requester
-    env.repo.requester.requestJsonAndCheck = requester
+    # Set through configure_mock: pylint applies a plain assignment to the
+    # `requester` of other mocks too and reports no-member in unrelated tests.
+    env.repo.configure_mock(
+        requester=Github().requester,
+        **{"requester.requestJsonAndCheck": requester},
+    )
     return env, requester
 
 

@@ -72,8 +72,12 @@ class _Env:
         self.repo.full_name = "test/repo"
         self.repo.url = _REPO_URL
         # A real requester, so Issue objects can be built from the answer.
-        self.repo.requester = Github().requester
-        self.repo.requester.requestJsonAndCheck = self._request
+        # Set through configure_mock: pylint applies a plain assignment to the
+        # `requester` of other mocks too and reports no-member in unrelated tests.
+        self.repo.configure_mock(
+            requester=Github().requester,
+            **{"requester.requestJsonAndCheck": self._request},
+        )
         self.repo.get_issues.return_value = []
         self.manager._repository = self.repo
 
