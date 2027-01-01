@@ -16,3 +16,17 @@ tasks
 
 applied
 applied
+
+## Round 2 — 2027-01-01
+
+**Findings**:
+
+`pr_info/steps/summary.md:25` — low — An unusable `traffic_log_dir` is re-read on every request because `expanduser()` raising is not cached. The issue says only a failed read or parse of the config is retried. Either cache this case as "off" in `_resolve_traffic_log_dir` (step_1), or keep it as an accepted deviation (today's code does not cache this exception either).
+
+**Decisions**:
+
+dismiss
+
+**Changes**:
+
+dismiss
