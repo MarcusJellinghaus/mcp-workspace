@@ -1,5 +1,10 @@
 # Release notes
 
+## Next minor release — fewer sub-issue listings (#544)
+
+- The issue cache lists a parent's sub-issues only when the cached list can be stale, no longer each time one of its children is read. A poll that returns an unchanged issue again costs no listing call.
+- Accepted delay: a changed sibling order, and changes no read child reveals (a child in another repository, a deleted child, a link change that doesn't move `updated_at`), can show up later, at the latest with the full refresh.
+
 ## Next minor release — IssueManager.get_issue removed (#536)
 
 - `IssueManager.get_issue` is removed: use `find_issue` (`None` for a missing issue) or `get_issue_or_raise`.
