@@ -6,7 +6,7 @@ for managing GitHub issues through the PyGithub library.
 
 import functools
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, MutableMapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -16,8 +16,10 @@ from github.Repository import Repository
 from mcp_coder_utils.log_utils import log_function_call
 
 from mcp_workspace import config
+from mcp_workspace.utils.timezone_utils import parse_iso_timestamp
 
 from ..base_manager import BaseGitHubManager, _handle_github_errors
+from ..caching.etag import EtagEntry, conditional_get, page_converter
 from ..trust import normalize_author_association
 from . import body_trust
 from .base import (
@@ -99,6 +101,23 @@ def _parse_base_branch_fields(
     _warned_malformed_base_branch.add(key)
     logger.log(level, "Issue #%d has malformed base branch: %s", number, message)
     return None, message
+
+
+def _valid_issue_list(data: Any) -> bool:
+    """Return True if stored data can be used as an incremental issue list."""
+    if not isinstance(data, list):
+        return False
+    for issue in data:
+        if not isinstance(issue, dict) or not isinstance(issue.get("number"), int):
+            return False
+        updated_at = issue.get("updated_at")
+        if not isinstance(updated_at, str):
+            return False
+        try:
+            parse_iso_timestamp(updated_at)
+        except ValueError:
+            return False
+    return True
 
 
 class IssueManager(
@@ -276,17 +295,101 @@ class IssueManager(
                 if is_blocked != blocked:
                     continue
 
-            # Convert to IssueData and parse base_branch from body
-            data = issue_to_data(issue)
-            data["base_branch"], data["base_branch_error"] = _parse_base_branch_fields(
-                self, repo, issue, allowlist
-            )
-            issues_list.append(data)
+            issues_list.append(self._to_issue_data(repo, issue, allowlist))
 
             if max_results is not None and len(issues_list) >= max_results:
                 break
 
         return issues_list
+
+    def _to_issue_data(
+        self,
+        repo: Repository,
+        issue: Issue,
+        allowlist: Callable[[], frozenset[str]],
+    ) -> IssueData:
+        """Convert a listed issue to IssueData, with base_branch from its body.
+
+        Args:
+            repo: Repository the issue belongs to
+            issue: Listed issue
+            allowlist: Zero-argument callable returning the lowercased allowlist
+
+        Returns:
+            IssueData including ``base_branch`` and ``base_branch_error``.
+        """
+        data = issue_to_data(issue)
+        data["base_branch"], data["base_branch_error"] = _parse_base_branch_fields(
+            self, repo, issue, allowlist
+        )
+        return data
+
+    def _list_issues_with_etag(
+        self,
+        since: datetime,
+        stored: Mapping[str, Any],
+        updates: MutableMapping[str, EtagEntry | None],
+    ) -> list[IssueData] | None:
+        """List the issues updated since ``since``, conditionally (ETag).
+
+        The answer is the one of ``_list_issues_no_error_handling(state="all",
+        since=since)``. A list is not stored if it needed the trust allowlist:
+        a replay would not notice a changed allowlist.
+
+        Args:
+            since: Only issues updated after this time
+            stored: Loaded entries by URL
+            updates: Receives the entry to keep or replace, or None to remove it
+
+        Returns:
+            The issues, or None when the caller has to use its unconditional
+            call. Raises on API failure.
+
+        Raises:
+            RuntimeError: If the repository cannot be resolved.
+        """  # noqa: DOC502  # RuntimeError comes from _require_repository
+        repo = self._require_repository()
+        cached_allowlist = functools.cache(config.get_trusted_commenters)
+        consulted = False
+
+        def allowlist() -> frozenset[str]:
+            nonlocal consulted
+            consulted = True
+            return cached_allowlist()
+
+        def parse(issues: list[Issue]) -> list[IssueData]:
+            return [
+                self._to_issue_data(repo, issue, allowlist)
+                for issue in issues
+                # pylint: disable-next=protected-access
+                if "pull_request" not in issue._rawData
+            ]
+
+        pages = page_converter(repo.requester, Issue, parse, 100)
+
+        def convert(headers: dict[str, Any], raw: Any) -> tuple[Any, bool] | None:
+            result = pages(headers, raw)
+            if result is None:
+                return None
+            data, storable = result
+            return data, storable and not consulted
+
+        issues: list[IssueData] | None = conditional_get(
+            repo.requester,
+            self.github_token,
+            f"{repo.url}/issues",
+            {
+                "state": "all",
+                # PyGithub's format, so both calls ask for the same window
+                "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "per_page": 100,
+            },
+            stored=stored,
+            updates=updates,
+            valid=_valid_issue_list,
+            convert=convert,
+        )
+        return issues
 
     @log_function_call
     @_handle_github_errors(default_return=[])

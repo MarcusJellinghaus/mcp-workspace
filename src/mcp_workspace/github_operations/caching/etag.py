@@ -16,7 +16,7 @@ import copy
 import re
 from collections.abc import Callable, Mapping, MutableMapping
 from datetime import datetime
-from typing import Any, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from github.PaginatedList import PaginatedList
 from github.Requester import Requester
@@ -24,6 +24,11 @@ from github.Requester import Requester
 from mcp_workspace.traffic_log import make_token_id
 
 from ._store import is_expired, new_expiry
+
+if TYPE_CHECKING:
+    from ..issues._cache_io import CacheData
+    from ..issues.manager import IssueManager
+    from ..issues.types import IssueData
 
 
 class EtagEntry(TypedDict):
@@ -165,6 +170,42 @@ def page_converter(
         return parse(items), next_url is None and len(raw) < per_page
 
     return convert
+
+
+def list_issues_since(
+    issue_manager: IssueManager, cache_data: CacheData, since: datetime
+) -> list[IssueData]:
+    """List the issues updated since ``since``, conditionally if possible.
+
+    Without a string token, or when the conditional request is unusable, the
+    manager's unconditional call is made.
+
+    Args:
+        issue_manager: IssueManager for GitHub API calls
+        cache_data: Issue cache data; ``list_etag`` is replaced in place
+        since: Only issues updated after this time
+
+    Returns:
+        The issues of all states, without pull requests.
+    """
+    updates: dict[str, EtagEntry | None] = {}
+    issues: list[IssueData] | None = None
+    if isinstance(getattr(issue_manager, "github_token", None), str):
+        # pylint: disable-next=protected-access
+        issues = issue_manager._list_issues_with_etag(
+            since, cache_data.get("list_etag", {}), updates
+        )
+    entries = {url: entry for url, entry in updates.items() if entry is not None}
+    if entries:
+        cache_data["list_etag"] = entries
+    else:
+        cache_data.pop("list_etag", None)
+    if issues is None:
+        # pylint: disable-next=protected-access
+        issues = issue_manager._list_issues_no_error_handling(
+            state="all", include_pull_requests=False, since=since
+        )
+    return issues
 
 
 def load_section(value: object, now: datetime) -> dict[str, Any]:
