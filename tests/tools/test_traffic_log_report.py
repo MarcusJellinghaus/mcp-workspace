@@ -145,22 +145,22 @@ def test_main_rankings_show_how_many_requests_were_304(
     out = capsys.readouterr().out
 
     header, *rows = _section(out, "By command  (")
-    assert header == ["count", "share", "per", "h", "304", "key"]
+    assert header == ["count", "share", "per", "h", "304", "bytes", "avg", "key"]
     # Largest count first, 304 answers included.
-    assert [(row[0], row[3], row[4]) for row in rows] == [
+    assert [(row[0], row[3], row[-1]) for row in rows] == [
         ("3", "1", "a"),
         ("2", "2", "b"),
         ("1", "1", "c"),
     ]
 
     _, *rows = _section(out, "By status")
-    assert [(row[0], row[3], row[4]) for row in rows] == [
+    assert [(row[0], row[3], row[-1]) for row in rows] == [
         ("4", "4", "304"),
         ("2", "0", "2xx"),
     ]
 
     _, *rows = _section(out, "By repository")
-    assert [(row[0], row[3], row[4]) for row in rows] == [("6", "4", "o/r")]
+    assert [(row[0], row[3], row[-1]) for row in rows] == [("6", "4", "o/r")]
 
 
 def test_main_rest_row_counts_the_304_answers_of_cut_off_groups(
@@ -172,10 +172,112 @@ def test_main_rest_row_counts_the_304_answers_of_cut_off_groups(
 
     assert "## By command  (3 distinct)" in out
     _, *rows = _section(out, "By command  (")
-    assert [(row[0], row[1], row[3], row[4]) for row in rows] == [
+    assert [(row[0], row[1], row[3], row[-1]) for row in rows] == [
         ("3", "50.0%", "1", "a"),
         ("3", "50.0%", "3", "(rest)"),
     ]
+
+
+def _write_size_log(tmp_path: Path) -> None:
+    """Write commands with sizes, in the count order many, none, mixed, big.
+
+    ``many`` has 4 small lines, ``none`` 3 lines without a size, ``mixed`` a
+    sized line, a 304 and an unsized line, ``big`` one large line.
+    """
+    lines = [("many", "200", "10")] * 4
+    lines += [("none", "200", "-")] * 3
+    lines += [("mixed", "200", "101"), ("mixed", "304", "0"), ("mixed", "200", "-")]
+    lines += [("big", "200", "5000")]
+    _write_log(
+        tmp_path,
+        [
+            _new(i, command=command, status=status, size=size)
+            for i, (command, status, size) in enumerate(lines)
+        ],
+    )
+
+
+def _size_rows(out: str) -> list[tuple[str, str, str]]:
+    """Return ``(key, bytes, avg)`` of the rows of the command ranking."""
+    _, *rows = _section(out, "By command  (")
+    return [(row[-1], row[4], row[5]) for row in rows]
+
+
+def test_main_rankings_show_total_and_average_size(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_size_log(tmp_path)
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+
+    assert _size_rows(capsys.readouterr().out) == [
+        ("many", "40", "10"),
+        ("none", "-", "-"),
+        # The 304 counts as 0 in the average, the unsized line not at all.
+        ("mixed", "101", "50"),
+        ("big", "5000", "5000"),
+    ]
+
+
+def test_main_sort_size_orders_by_total_with_unsized_groups_last(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_size_log(tmp_path)
+    assert main(["--dir", str(tmp_path), "--all", "--sort", "size"]) == 0
+
+    assert [row[0] for row in _size_rows(capsys.readouterr().out)] == [
+        "big",
+        "mixed",
+        "many",
+        "none",
+    ]
+
+
+def test_main_sort_size_puts_a_group_of_only_304_before_unsized_groups(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(
+        tmp_path,
+        [
+            _new(0, command="none"),
+            _new(1, command="none"),
+            _new(2, command="cached", status="304", size="0"),
+        ],
+    )
+    assert main(["--dir", str(tmp_path), "--all", "--sort", "size"]) == 0
+
+    assert _size_rows(capsys.readouterr().out) == [
+        ("cached", "0", "0"),
+        ("none", "-", "-"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [
+        ("count", [("many", "40", "10"), ("(rest)", "5101", "1700")]),
+        ("size", [("big", "5000", "5000"), ("(rest)", "141", "24")]),
+    ],
+)
+def test_main_sort_decides_what_top_keeps(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    sort: str,
+    expected: list[tuple[str, str, str]],
+) -> None:
+    _write_size_log(tmp_path)
+    args = ["--dir", str(tmp_path), "--all", "--top", "1", "--sort", sort]
+    assert main(args) == 0
+
+    assert _size_rows(capsys.readouterr().out) == expected
+
+
+def test_main_prints_a_dash_for_a_log_without_sizes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(tmp_path, [_new(0), _old(1)])
+    assert main(["--dir", str(tmp_path), "--all", "--sort", "size"]) == 0
+
+    assert _size_rows(capsys.readouterr().out) == [("x", "-", "-")]
 
 
 def test_main_returns_1_when_no_line_matches(

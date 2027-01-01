@@ -10,6 +10,7 @@ Usage:
     python tools/traffic_log_report.py --last 2h        # last 2 hours
     python tools/traffic_log_report.py --date 2026-12-17 --top 25
     python tools/traffic_log_report.py --command "hub" --filter issues
+    python tools/traffic_log_report.py --sort size      # largest responses first
 """
 
 from __future__ import annotations
@@ -125,6 +126,11 @@ def hours_between(lines: list[Line]) -> float:
     return max(span, 60.0) / 3600
 
 
+def _sizes(lines: list[Line]) -> list[int]:
+    """Return the response sizes of the lines that recorded one."""
+    return [ln.size for ln in lines if ln.size is not None]
+
+
 def table(
     title: str,
     lines: list[Line],
@@ -132,27 +138,44 @@ def table(
     hours: float,
     top: int,
     width: int,
+    sort: str,
 ) -> None:
-    """Print one ranking: count, share, requests/hour, 304 answers, key.
+    """Print one ranking: count, share, requests/hour, 304 answers, sizes, key.
 
     The count includes the 304 answers; the ``304`` column says how many.
+    ``bytes`` is the total response size and ``avg`` the average, both over the
+    lines that recorded a size, ``-`` when none did. ``sort`` is ``count`` or
+    ``size``; by size, groups without any size come last.
     """
     groups: dict[str, list[Line]] = defaultdict(list)
     for line in lines:
         groups[key(line)].append(line)
-    # A stable sort: equal counts stay in order of first appearance.
-    ordered = sorted(groups.items(), key=lambda kv: -len(kv[1]))
+
+    def rank(item: tuple[str, list[Line]]) -> tuple[bool, int]:
+        if sort == "size":
+            sizes = _sizes(item[1])
+            return (not sizes, -sum(sizes))
+        return (False, -len(item[1]))
+
+    # A stable sort: equal groups stay in order of first appearance.
+    ordered = sorted(groups.items(), key=rank)
 
     def row(members: list[Line], label: str) -> None:
         count = len(members)
         not_modified = sum(ln.status == "304" for ln in members)
+        sizes = _sizes(members)
+        total = str(sum(sizes)) if sizes else "-"
+        average = str(round(sum(sizes) / len(sizes))) if sizes else "-"
         print(
             f"{count:>7} {count / len(lines):>6.1%} {count / hours:>7.1f} "
-            f"{not_modified:>5}  {label}"
+            f"{not_modified:>5} {total:>11} {average:>8}  {label}"
         )
 
     print(f"\n## {title}  ({len(groups)} distinct)")
-    print(f"{'count':>7} {'share':>6} {'per h':>7} {'304':>5}  key")
+    print(
+        f"{'count':>7} {'share':>6} {'per h':>7} {'304':>5} "
+        f"{'bytes':>11} {'avg':>8}  key"
+    )
     for name, members in ordered[:top]:
         row(members, name if len(name) <= width else name[: width - 1] + "…")
     rest = [ln for _, members in ordered[top:] for ln in members]
@@ -270,7 +293,7 @@ def report(
         ),
     ]
     for title, key in rankings:
-        table(title, ranked, key, hours, top, width)
+        table(title, ranked, key, hours, top, width, args.sort)
 
     print("\n## By process (host or file date, pid)")
     procs: dict[str, list[Line]] = defaultdict(list)
@@ -325,6 +348,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--filter", help="rank only lines whose path or chain contains this"
     )
     parser.add_argument("--top", type=int, default=15, help="rows per ranking")
+    parser.add_argument(
+        "--sort",
+        default="count",
+        choices=["count", "size"],
+        help="order rankings by request count or total response size (default count)",
+    )
     parser.add_argument("--depth", type=int, default=2, help="frames in 'By caller'")
     parser.add_argument("--bucket", type=int, default=60, choices=[5, 10, 15, 30, 60])
     parser.add_argument("--width", type=int, default=140, help="max key width")

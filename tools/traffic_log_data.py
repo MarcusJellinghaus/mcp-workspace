@@ -3,11 +3,12 @@
 Line formats, told apart by the field count:
     new (12 or more): timestamp | host | pid | token | command | METHOD path
               | status | resource remaining | used | reset | duration
-              | call chain
+              | call chain | response size in bytes
     old (8):  timestamp | pid | command | METHOD path | status
               | resource remaining | duration | call chain
-Fields after the twelfth are ignored. Old lines show host and token as
-``(old)``. Any other line is unreadable and is counted by reason.
+The size is optional: without it a new line has 12 fields. Fields after the
+thirteenth are ignored. Old lines show host and token as ``(old)``. Any other
+line is unreadable and is counted by reason.
 
 Endpoints are normalised so that one kind of request groups as one row:
 numbers become ``{n}``, commit SHAs ``{sha}``, branch names ``{ref}``,
@@ -86,6 +87,7 @@ class Line:
     chain: str
     source: str
     new_format: bool
+    size: int | None
 
 
 @dataclass
@@ -184,6 +186,7 @@ def parse_line(raw: str, source: str) -> Line | str:
         chain=chain,
         source=source,
         new_format=new_format,
+        size=_int(parts[12]) if len(parts) > 12 else None,
     )
 
 

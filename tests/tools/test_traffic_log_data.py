@@ -80,9 +80,18 @@ def test_parse_old_line_with_empty_chain_stays_old_format() -> None:
     assert line.duration_ms == 9
 
 
-@pytest.mark.parametrize("extra", [" | 512", " | 512 | b | c"])
-def test_parse_ignores_fields_after_the_twelfth(extra: str) -> None:
-    assert _line(_new() + extra) == _line(_new())
+@pytest.mark.parametrize(("size", "expected"), [("512", 512), ("0", 0), ("-", None)])
+def test_parse_reads_the_size_field(size: str, expected: int | None) -> None:
+    assert _line(_new(size=size)).size == expected
+
+
+@pytest.mark.parametrize("raw", [_new(), _old()])
+def test_parse_line_without_a_size_field_gives_no_size(raw: str) -> None:
+    assert _line(raw).size is None
+
+
+def test_parse_ignores_fields_after_the_size() -> None:
+    assert _line(_new(size="512") + " | b | c") == _line(_new(size="512"))
 
 
 @pytest.mark.parametrize(

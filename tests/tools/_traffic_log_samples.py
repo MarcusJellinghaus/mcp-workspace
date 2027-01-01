@@ -29,6 +29,7 @@ def _new(
     pid: str = "111",
     chain: str = "mod.fn",
     status: str = "200",
+    size: str | None = None,
 ) -> str:
     return " | ".join(
         [
@@ -44,6 +45,7 @@ def _new(
             "-" if reset is None else str(reset),
             "12ms",
             chain,
+            *([] if size is None else [size]),
         ]
     )
 
