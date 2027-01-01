@@ -124,6 +124,60 @@ def test_main_budget_sections_count_304_answers_apart(
     assert "cached" not in row
 
 
+def _write_ranking_log(tmp_path: Path) -> None:
+    """Write commands a (3 lines, one 304), b (2, both 304) and c (1, 304)."""
+    commands = [("c", "304"), ("a", "200"), ("b", "304"), ("a", "304")]
+    commands += [("b", "304"), ("a", "200")]
+    _write_log(
+        tmp_path,
+        [
+            _new(i, command=command, status=status)
+            for i, (command, status) in enumerate(commands)
+        ],
+    )
+
+
+def test_main_rankings_show_how_many_requests_were_304(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_ranking_log(tmp_path)
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+    out = capsys.readouterr().out
+
+    header, *rows = _section(out, "By command  (")
+    assert header == ["count", "share", "per", "h", "304", "key"]
+    # Largest count first, 304 answers included.
+    assert [(row[0], row[3], row[4]) for row in rows] == [
+        ("3", "1", "a"),
+        ("2", "2", "b"),
+        ("1", "1", "c"),
+    ]
+
+    _, *rows = _section(out, "By status")
+    assert [(row[0], row[3], row[4]) for row in rows] == [
+        ("4", "4", "304"),
+        ("2", "0", "2xx"),
+    ]
+
+    _, *rows = _section(out, "By repository")
+    assert [(row[0], row[3], row[4]) for row in rows] == [("6", "4", "o/r")]
+
+
+def test_main_rest_row_counts_the_304_answers_of_cut_off_groups(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_ranking_log(tmp_path)
+    assert main(["--dir", str(tmp_path), "--all", "--top", "1"]) == 0
+    out = capsys.readouterr().out
+
+    assert "## By command  (3 distinct)" in out
+    _, *rows = _section(out, "By command  (")
+    assert [(row[0], row[1], row[3], row[4]) for row in rows] == [
+        ("3", "50.0%", "1", "a"),
+        ("3", "50.0%", "3", "(rest)"),
+    ]
+
+
 def test_main_returns_1_when_no_line_matches(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

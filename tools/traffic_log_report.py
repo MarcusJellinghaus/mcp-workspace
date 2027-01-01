@@ -18,6 +18,7 @@ import argparse
 import re
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
@@ -126,21 +127,37 @@ def hours_between(lines: list[Line]) -> float:
 
 def table(
     title: str,
-    counter: Counter[str],
-    total: int,
+    lines: list[Line],
+    key: Callable[[Line], str],
     hours: float,
     top: int,
     width: int,
 ) -> None:
-    """Print one ranking: count, share, requests/hour, key."""
-    print(f"\n## {title}  ({len(counter)} distinct)")
-    print(f"{'count':>7} {'share':>6} {'per h':>7}  key")
-    for key, count in counter.most_common(top):
-        shown = key if len(key) <= width else key[: width - 1] + "…"
-        print(f"{count:>7} {count / total:>6.1%} {count / hours:>7.1f}  {shown}")
-    rest = sum(counter.values()) - sum(c for _, c in counter.most_common(top))
+    """Print one ranking: count, share, requests/hour, 304 answers, key.
+
+    The count includes the 304 answers; the ``304`` column says how many.
+    """
+    groups: dict[str, list[Line]] = defaultdict(list)
+    for line in lines:
+        groups[key(line)].append(line)
+    # A stable sort: equal counts stay in order of first appearance.
+    ordered = sorted(groups.items(), key=lambda kv: -len(kv[1]))
+
+    def row(members: list[Line], label: str) -> None:
+        count = len(members)
+        not_modified = sum(ln.status == "304" for ln in members)
+        print(
+            f"{count:>7} {count / len(lines):>6.1%} {count / hours:>7.1f} "
+            f"{not_modified:>5}  {label}"
+        )
+
+    print(f"\n## {title}  ({len(groups)} distinct)")
+    print(f"{'count':>7} {'share':>6} {'per h':>7} {'304':>5}  key")
+    for name, members in ordered[:top]:
+        row(members, name if len(name) <= width else name[: width - 1] + "…")
+    rest = [ln for _, members in ordered[top:] for ln in members]
     if rest:
-        print(f"{rest:>7} {rest / total:>6.1%} {rest / hours:>7.1f}  (rest)")
+        row(rest, "(rest)")
 
 
 def chain_entry(chain: str) -> str:
@@ -231,38 +248,29 @@ def report(
 
     report_windows(all_lines, bounds, args)
 
-    rankings: list[tuple[str, Counter[str]]] = [
-        ("By status", Counter(status_class(ln.status) for ln in ranked)),
-        ("By resource", Counter(ln.resource for ln in ranked)),
-        ("By command", Counter(ln.command for ln in ranked)),
-        ("By host", Counter(ln.host for ln in ranked)),
-        ("By token", Counter(ln.token for ln in ranked)),
+    rankings: list[tuple[str, Callable[[Line], str]]] = [
+        ("By status", lambda ln: status_class(ln.status)),
+        ("By resource", lambda ln: ln.resource),
+        ("By command", lambda ln: ln.command),
+        ("By host", lambda ln: ln.host),
+        ("By token", lambda ln: ln.token),
         (
             "By endpoint",
-            Counter(
-                f"{ln.method} {normalise_path(ln.path, args.keep_repo)}"
-                for ln in ranked
-            ),
+            lambda ln: f"{ln.method} {normalise_path(ln.path, args.keep_repo)}",
         ),
-        ("By repository", Counter(repo_of(ln.path) for ln in ranked)),
-        (
-            "By entry point (outermost caller)",
-            Counter(chain_entry(ln.chain) for ln in ranked),
-        ),
+        ("By repository", lambda ln: repo_of(ln.path)),
+        ("By entry point (outermost caller)", lambda ln: chain_entry(ln.chain)),
         (
             f"By caller (innermost {args.depth} frames)",
-            Counter(chain_leaf(ln.chain, args.depth) for ln in ranked),
+            lambda ln: chain_leaf(ln.chain, args.depth),
         ),
         (
             "By command + endpoint",
-            Counter(
-                f"{ln.command} :: {ln.method} {normalise_path(ln.path)}"
-                for ln in ranked
-            ),
+            lambda ln: f"{ln.command} :: {ln.method} {normalise_path(ln.path)}",
         ),
     ]
-    for title, counter in rankings:
-        table(title, counter, total, hours, top, width)
+    for title, key in rankings:
+        table(title, ranked, key, hours, top, width)
 
     print("\n## By process (host or file date, pid)")
     procs: dict[str, list[Line]] = defaultdict(list)
