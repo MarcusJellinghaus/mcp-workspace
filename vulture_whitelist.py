@@ -152,8 +152,9 @@ _.mode
 _.type
 _.sha
 _.path
-# CacheData TypedDict field - accessed via subscript
+# CacheData TypedDict fields - accessed via subscript
 _.cached_at
+_.list_etag
 # IssueData link fields - cache entries, accessed via subscript / .get()
 _.sub_issues_total
 _.sub_issues_completed
