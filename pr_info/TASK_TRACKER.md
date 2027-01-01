@@ -85,9 +85,9 @@ Detail: [step_7.md](./steps/step_7.md)
 
 Detail: [step_8.md](./steps/step_8.md)
 
-- [ ] Implementation (docs and stale docstrings; no new tests)
-- [ ] Quality checks — fix all issues
-- [ ] Commit message prepared
+- [x] Implementation (docs and stale docstrings; no new tests)
+- [x] Quality checks — fix all issues
+- [x] Commit message prepared
 
 ## Pull Request
 

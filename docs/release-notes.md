@@ -1,5 +1,16 @@
 # Release notes
 
+## Next minor release — traffic log: config warning, response size, 304 answers (#542)
+
+- Traffic lines have a 13th field, the response body size in bytes. Parsers that require exactly 12 fields must change.
+- A `|` inside a field is written as `%7C`.
+- An unreadable `config.toml` now logs a warning (once per problem, without file content), and the traffic log reads it again on the next request instead of staying off for the process.
+- `tools/traffic_log_report.py`:
+  - 304 answers no longer count as logged or explained; budget sections and rankings show them in a `304` column.
+  - Rankings show total (`bytes`) and average (`avg`) response size; `--sort size` orders by total.
+  - Unreadable lines are reported on stderr instead of being dropped silently.
+  - The script now needs `tools/traffic_log_data.py` next to it.
+
 ## Next minor release — fewer sub-issue listings (#544)
 
 - The issue cache lists a parent's sub-issues only when the cached list can be stale, no longer each time one of its children is read. A poll that returns an unchanged issue again costs no listing call.

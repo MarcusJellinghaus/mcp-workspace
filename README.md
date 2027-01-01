@@ -111,7 +111,7 @@ GitHub settings are read from `~/.mcp_coder/config.toml` (the user app-data dire
 - `test_repo_url`: repository used by integration tests. The `GITHUB_TEST_REPO_URL` environment variable takes precedence.
 - `trusted_commenters`: list of GitHub logins trusted as authors (their comments are shown to the agent) and as issue body editors (see [Commenter trust](#commenter-trust)). List bots as `<slug>[bot]`, e.g. `github-advanced-security[bot]` for code scanning. There is no environment-variable override.
 - `enterprise_hosts`: list of GitHub Enterprise Server hosts, e.g. `["ghe.corp.com"]`. The token is sent only to `github.com`, `*.ghe.com` and these hosts; a repository whose remote points elsewhere gets an error instead. There is no environment-variable override.
-- `traffic_log`: `true` writes one line per GitHub HTTP request to a daily file (see [GitHub traffic log](#github-traffic-log)). Off by default. Read once per process; no environment-variable override; independent of `--log-level`.
+- `traffic_log`: `true` writes one line per GitHub HTTP request to a daily file (see [GitHub traffic log](#github-traffic-log)). Off by default. Read once per process, except that an unreadable `config.toml` logs a warning and is read again on the next request; no environment-variable override; independent of `--log-level`.
 - `traffic_log_dir`: folder for the traffic log files; `~` is expanded. Default `logs/github_traffic/` in the same app-data directory (`~/.mcp_coder/logs/github_traffic/`).
 
 ```toml
@@ -148,7 +148,7 @@ An author is trusted if their GitHub association is `OWNER`, `MEMBER` or `COLLAB
 
 With `traffic_log = true`, every GitHub HTTP attempt is appended as one line to `github_requests_YYYY-MM-DD.log` (local date) in `traffic_log_dir`. Several processes and machines may append to the same folder. Each line is written in one call under a file lock, so concurrent appends don't mix or overwrite lines. A line is skipped when the lock can't be taken in time or the write fails (for example, the folder isn't writable by this account); the first skipped line logs a warning once per process. The request itself is never affected.
 
-The token, auth headers and request/response bodies are never written. Line format, fields and status values, how to switch the log on for every account and machine, and how to read the budget report: [docs/github-traffic.md](docs/github-traffic.md).
+The token, auth headers and request/response bodies are never written; of a response body, only its size is. Line format, fields and status values, how to switch the log on for every account and machine, and how to read the budget report: [docs/github-traffic.md](docs/github-traffic.md).
 
 ## GitHub caches
 
