@@ -72,5 +72,5 @@ def _old(
 
 def _line(raw: str) -> Line:
     parsed = parse_line(raw + "\n", SOURCE)
-    assert parsed is not None
+    assert isinstance(parsed, Line)
     return parsed

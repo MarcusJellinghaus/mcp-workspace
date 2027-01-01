@@ -347,7 +347,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No traffic-log files selected in {folder}", file=sys.stderr)
         return 1
     now = datetime.now().astimezone()
-    all_lines = sorted(read_lines(files), key=lambda ln: ln.ts)
+    skipped: Counter[str] = Counter()
+    all_lines = sorted(read_lines(files, skipped), key=lambda ln: ln.ts)
+    if skipped:
+        # Reasons and counts only: a broken line may hold anything.
+        reasons = ", ".join(f"{reason}: {n}" for reason, n in skipped.most_common())
+        print(
+            f"WARNING: {sum(skipped.values())} lines could not be read ({reasons}); "
+            "counted over the selected files, not --last",
+            file=sys.stderr,
+        )
+        if not all_lines:
+            print("No line could be read.", file=sys.stderr)
+            return 1
     if args.last is not None:
         cutoff = now - args.last
         all_lines = [ln for ln in all_lines if ln.ts >= cutoff]

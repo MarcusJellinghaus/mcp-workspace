@@ -101,6 +101,59 @@ def test_main_returns_1_when_no_line_matches(
     assert "No matching lines." in capsys.readouterr().err
 
 
+def _bad_ts() -> str:
+    return "not-a-date | " + _new().split(" | ", 1)[1]
+
+
+def test_main_warns_once_about_unreadable_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(tmp_path, [_new(0), "secret | content", "more secret", _bad_ts()])
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+    err = capsys.readouterr().err
+    assert err.count("WARNING:") == 1
+    assert "WARNING: 3 lines could not be read" in err
+    assert "wrong number of fields: 2" in err
+    assert "unreadable timestamp: 1" in err
+    assert "secret" not in err
+
+
+def test_main_counts_unreadable_lines_that_last_would_not_select(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now().astimezone()
+    old_line = _new().split(" | ", 1)[1]
+    log = tmp_path / f"github_requests_{now.date().isoformat()}.log"
+    log.write_text(
+        f"{(now - timedelta(hours=5)).isoformat()} | {old_line}\nbroken\n",
+        encoding="utf-8",
+    )
+    assert main(["--dir", str(tmp_path), "--last", "1m"]) == 1
+    err = capsys.readouterr().err
+    assert "WARNING: 1 lines could not be read" in err
+    assert err.index("WARNING:") < err.index("No matching lines.")
+
+
+def test_main_says_no_line_could_be_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(tmp_path, ["broken", _bad_ts()])
+    assert main(["--dir", str(tmp_path), "--all"]) == 1
+    err = capsys.readouterr().err
+    assert err.index("WARNING:") < err.index("No line could be read.")
+    assert "No matching lines." not in err
+
+
+def test_main_reads_old_new_and_longer_lines_without_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_log(tmp_path, [_old(0), _new(1), _new(2) + " | 512"])
+    assert main(["--dir", str(tmp_path), "--all"]) == 0
+    captured = capsys.readouterr()
+    assert "3 of 3 lines ranked" in captured.out
+    assert captured.err == ""
+
+
 def test_script_runs_without_the_installed_package(tmp_path: Path) -> None:
     _write_log(tmp_path, [_new(0), _old(1)])
     script = Path(__file__).resolve().parents[2] / "tools" / "traffic_log_report.py"

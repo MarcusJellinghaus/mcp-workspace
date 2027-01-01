@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +18,8 @@ from tests.tools._traffic_log_samples import (
     _ts,
 )
 from tools.traffic_log_data import (
+    BAD_FIELDS,
+    BAD_TIMESTAMP,
     RESET_JUMP,
     flag_windows,
     has_rate_data,
@@ -24,6 +28,7 @@ from tools.traffic_log_data import (
     normalise_path,
     parse_line,
     process_key,
+    read_lines,
 )
 
 
@@ -75,17 +80,36 @@ def test_parse_old_line_with_empty_chain_stays_old_format() -> None:
     assert line.duration_ms == 9
 
 
+@pytest.mark.parametrize("extra", [" | 512", " | 512 | b | c"])
+def test_parse_ignores_fields_after_the_twelfth(extra: str) -> None:
+    assert _line(_new() + extra) == _line(_new())
+
+
 @pytest.mark.parametrize(
     "raw",
     [
+        "",
         "a | b | c",
-        _new() + " | extra",
-        "not-a-date" + _old()[len(_ts()) :],
-        "not-a-date" + _new()[len(_ts()) :],
+        _old() + " | extra",
+        _new().rsplit(" | ", 1)[0],
     ],
 )
-def test_parse_rejects_other_field_counts_and_bad_timestamps(raw: str) -> None:
-    assert parse_line(raw, SOURCE) is None
+def test_parse_gives_the_reason_for_a_wrong_field_count(raw: str) -> None:
+    assert parse_line(raw, SOURCE) == BAD_FIELDS
+
+
+@pytest.mark.parametrize("raw", [_old(), _new(), _new() + " | 512"])
+def test_parse_gives_the_reason_for_a_bad_timestamp(raw: str) -> None:
+    assert parse_line("not-a-date" + raw[len(_ts()) :], SOURCE) == BAD_TIMESTAMP
+
+
+def test_read_lines_counts_unreadable_lines_by_reason(tmp_path: Path) -> None:
+    path = tmp_path / SOURCE
+    bad_ts = "not-a-date" + _new()[len(_ts()) :]
+    path.write_text("\n".join([_new(), "a | b", bad_ts, "c"]) + "\n", encoding="utf-8")
+    skipped: Counter[str] = Counter()
+    assert len(list(read_lines([path], skipped))) == 1
+    assert skipped == {BAD_FIELDS: 2, BAD_TIMESTAMP: 1}
 
 
 @pytest.mark.parametrize(

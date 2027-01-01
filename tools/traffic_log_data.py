@@ -1,11 +1,13 @@
 """Parse GitHub traffic-log lines and group them into budget windows.
 
 Line formats, told apart by the field count:
-    new (12): timestamp | host | pid | token | command | METHOD path | status
-              | resource remaining | used | reset | duration | call chain
+    new (12 or more): timestamp | host | pid | token | command | METHOD path
+              | status | resource remaining | used | reset | duration
+              | call chain
     old (8):  timestamp | pid | command | METHOD path | status
               | resource remaining | duration | call chain
-Old lines show host and token as ``(old)``.
+Fields after the twelfth are ignored. Old lines show host and token as
+``(old)``. Any other line is unreadable and is counted by reason.
 
 Endpoints are normalised so that one kind of request groups as one row:
 numbers become ``{n}``, commit SHAs ``{sha}``, branch names ``{ref}``,
@@ -57,6 +59,9 @@ RESET_TOLERANCE = 5
 WINDOW_SECONDS = {"search": 60, "core": 3600, "graphql": 3600}
 DEFAULT_WINDOW_SECONDS = 3600
 OLD = "(old)"
+# Reasons why a line could not be read.
+BAD_FIELDS = "wrong number of fields"
+BAD_TIMESTAMP = "unreadable timestamp"
 
 
 @dataclass(frozen=True)
@@ -114,25 +119,26 @@ def _int(text: str) -> int | None:
     return int(text) if text.isdigit() else None
 
 
-def parse_line(raw: str, source: str) -> Line | None:
-    """Parse one line of either format; return None for anything else.
+def parse_line(raw: str, source: str) -> Line | str:
+    """Parse one line of either format; for anything else return the reason.
 
     Only the newline is stripped: an old line with an empty call chain ends
     in ``" | "`` and must keep its eighth, empty field.
     """
     parts = raw.rstrip("\n").split(" | ")
-    if len(parts) == 12:
+    new_format = len(parts) >= 12
+    if new_format:
         ts_text, host, pid, token, command, request, status, rate = parts[:8]
-        used, reset, duration, chain = parts[8:]
+        used, reset, duration, chain = parts[8:12]
     elif len(parts) == 8:
         ts_text, pid, command, request, status, rate, duration, chain = parts
         host, token, used, reset = OLD, OLD, "-", "-"
     else:
-        return None
+        return BAD_FIELDS
     try:
         ts = datetime.fromisoformat(ts_text)
     except ValueError:
-        return None
+        return BAD_TIMESTAMP
     if ts.tzinfo is None:
         ts = ts.astimezone()
     method, _, path = request.partition(" ")
@@ -153,7 +159,7 @@ def parse_line(raw: str, source: str) -> Line | None:
         duration_ms=_int(duration[:-2]) if duration.endswith("ms") else None,
         chain=chain,
         source=source,
-        new_format=len(parts) == 12,
+        new_format=new_format,
     )
 
 
@@ -194,14 +200,20 @@ def repo_of(path: str) -> str:
     return "(graphql)" if segs[:1] == ["graphql"] else "(other)"
 
 
-def read_lines(files: Iterable[Path]) -> Iterator[Line]:
-    """Yield the parsed lines of all files; skip unparseable lines."""
+def read_lines(files: Iterable[Path], skipped: Counter[str]) -> Iterator[Line]:
+    """Yield the parsed lines of all files.
+
+    Unreadable lines are counted into ``skipped`` by reason; the counts are
+    complete once the iterator is exhausted.
+    """
     for path in files:
         with path.open(encoding="utf-8", errors="replace") as handle:
             for raw in handle:
-                line = parse_line(raw, path.name)
-                if line is not None:
-                    yield line
+                parsed = parse_line(raw, path.name)
+                if isinstance(parsed, Line):
+                    yield parsed
+                else:
+                    skipped[parsed] += 1
 
 
 def window_length(resource: str) -> timedelta:
